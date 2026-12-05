@@ -12,6 +12,9 @@ function statusBadge(status) {
   if (status === 'Admitted') return 'status-badge--available';
   return 'status-badge--maintenance';
 }
+function statusIcon(status) {
+  return status === 'Admitted' ? 'ri-hotel-bed-line' : 'ri-logout-box-r-line';
+}
 
 function render() {
   let rows = Store.patientsView();
@@ -25,9 +28,9 @@ function render() {
     return `
     <tr>
       <td class="font-mono">${Number(patient.patient_id)}</td>
-      <td><strong>${patientName}</strong>${patient.is_contagious ? '<span class="contagion-badge">Contagious</span>' : ''}</td>
+      <td><strong>${patientName}</strong>${patient.is_contagious ? '<span class="contagion-badge"><i class="ri-virus-line" aria-hidden="true"></i> Contagious</span>' : ''}</td>
       <td>${patient.contact_number ? escapeHTML(patient.contact_number) : '—'}</td>
-      <td><span class="status-badge ${statusBadge(patient.admission_status)}">${escapeHTML(patient.admission_status)}</span></td>
+      <td><span class="status-badge ${statusBadge(patient.admission_status)}"><i class="${statusIcon(patient.admission_status)}" aria-hidden="true"></i> ${escapeHTML(patient.admission_status)}</span></td>
       <td class="font-mono">${patient.current_room ? escapeHTML(patient.current_room) + (patient.current_bed ? ` · Bed ${Number(patient.current_bed)}` : '') : '—'}</td>
       <td>${Number(patient.total_admissions)}</td>
       <td class="text-right">

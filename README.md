@@ -244,6 +244,14 @@ Isolation unit, the API returns HTTP 409 with a message like:
 Because occupancy is updated atomically within the same transaction as the
 admission/discharge, the counts can never drift out of sync.
 
+## UI design
+
+Both clients (`docs/` and `public/`) share one calm clinical design system: solid
+content surfaces, glass only on navigation chrome and the toast (with opaque
+fallbacks for reduced transparency, increased contrast and forced colors),
+status shown by icon plus text, 44px touch targets, visible keyboard focus, and
+reduced-motion support. Tokens and rules are in [DESIGN.md](DESIGN.md).
+
 ---
 
 ## Notes

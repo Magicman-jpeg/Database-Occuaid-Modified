@@ -31,7 +31,7 @@ function render() {
             <span aria-hidden="true">→</span>
             <span class="font-mono">${roomNumber}${admission.bed_number ? ` · Bed ${Number(admission.bed_number)}` : ''}</span>
           </h3>
-          <span class="status-badge ${badge}">${escapeHTML(admission.status)}</span>
+          <span class="status-badge ${badge}"><i class="${active ? 'ri-hotel-bed-line' : 'ri-logout-box-r-line'}" aria-hidden="true"></i> ${escapeHTML(admission.status)}</span>
         </div>
         <p class="timeline-card__meta">${escapeHTML(admission.room_type)} · ${escapeHTML(admission.department_name)}</p>
         <div class="timeline-card__dates">

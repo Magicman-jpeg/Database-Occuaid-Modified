@@ -131,7 +131,7 @@ function amenityBadges(room) {
 
 function contagionBadge(patient) {
   return patient.is_contagious
-    ? '<span class="contagion-badge" title="Contagious"><i class="ri-shield-cross-line" aria-hidden="true"></i> Contagious</span>'
+    ? '<span class="contagion-badge" title="Contagious"><i class="ri-virus-line" aria-hidden="true"></i> Contagious</span>'
     : '';
 }
 
@@ -200,6 +200,8 @@ function renderRooms(rooms) {
         </button>
       </li>`).join('');
 
+    const pips = Array.from({ length: cap }, (_, i) =>
+      `<span class="bed-pip${i < occ ? ' bed-pip--on' : ''}"></span>`).join('');
     const canAdmit = room.status !== 'Maintenance' && avail > 0;
 
     return `
@@ -215,9 +217,10 @@ function renderRooms(rooms) {
         </div>
         ${amenityBadges(room)}
         <div class="capacity-line">
-          <span>Beds occupied</span>
-          <span class="capacity-count"><strong>${occ}</strong> / ${cap}</span>
+          <span class="capacity-count"><strong>${occ}</strong> / ${cap} beds</span>
+          <span>${pct}% full</span>
         </div>
+        <div class="bed-pips" aria-hidden="true">${pips}</div>
         <div class="gauge-track" title="${pct}% occupied">
           <div class="gauge-fill ${style.bar}" style="width:${pct}%"></div>
         </div>
@@ -637,7 +640,7 @@ function showToast(message, type = 'success') {
   const toast = $('#toast');
   toast.textContent = message;
   toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
-  toast.classList.remove('hidden');
+  toast.className = `toast ${type === 'error' ? 'toast--err' : 'toast--ok'}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.add('hidden'), 4000);
 }

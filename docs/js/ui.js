@@ -92,7 +92,7 @@ function mountChrome(active) {
   toast.id = 'toast';
   toast.setAttribute('aria-live', 'polite');
   toast.setAttribute('aria-atomic', 'true');
-  toast.className = 'fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] hidden px-5 py-3 text-sm font-medium';
+  toast.className = 'toast hidden';
   document.body.appendChild(toast);
 }
 
@@ -102,8 +102,7 @@ export function toast(message, kind = 'ok') {
   if (!element) return;
   element.setAttribute('role', kind === 'ok' ? 'status' : 'alert');
   element.textContent = message;
-  element.className = 'fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-5 py-3 text-sm font-medium';
-  element.classList.remove('hidden');
+  element.className = `toast ${kind === 'ok' ? 'toast--ok' : 'toast--err'}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => element.classList.add('hidden'), 2600);
 }

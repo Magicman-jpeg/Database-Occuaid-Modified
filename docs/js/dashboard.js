@@ -57,19 +57,28 @@ function renderRooms() {
     const roomType = escapeHTML(room.room_type);
     const department = escapeHTML(room.department_name);
 
+    const isolation = room.room_type === 'Isolation' || room.is_isolation_unit;
+    const pips = Array.from({ length: room.max_capacity }, (_, i) =>
+      `<span class="bed-pip${i < room.current_occupancy ? ' bed-pip--on' : ''}"></span>`).join('');
+
     return `
     <article class="room-card ${style.card}">
       <div class="room-card__header">
         <div>
           <h3 class="room-card__title">${roomNumber}</h3>
-          <p class="room-card__meta">${roomType} · ${department}</p>
+          <p class="room-card__meta">${department}</p>
         </div>
         <span class="status-badge ${style.badge}"><i class="${style.icon}" aria-hidden="true"></i> ${style.label}</span>
+      </div>
+      <div class="chip-row">
+        <span class="chip">${roomType}</span>
+        ${isolation ? '<span class="chip chip--isolation"><i class="ri-shield-cross-line" aria-hidden="true"></i> Isolation unit</span>' : ''}
       </div>
       <div class="capacity-line">
         <span class="capacity-count"><strong>${room.current_occupancy}</strong> / ${room.max_capacity} beds</span>
         <span>${room.occupancy_pct}% full</span>
       </div>
+      <div class="bed-pips" aria-hidden="true">${pips}</div>
       <div class="gauge-track" role="progressbar" aria-valuenow="${room.occupancy_pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${roomNumber} occupancy">
         <div class="gauge-fill ${style.bar}" style="width:${room.occupancy_pct}%"></div>
       </div>
@@ -80,7 +89,7 @@ function renderRooms() {
           const patientName = `${escapeHTML(patient.first_name)} ${escapeHTML(patient.last_name)}`;
           return `
           <li class="patient-row">
-            <span><i class="ri-user-line" aria-hidden="true"></i> ${patientName}${patient.is_contagious ? '<span class="contagion-badge">Contagious</span>' : ''}${patient.bed_number ? `<span class="bed-tag">Bed ${Number(patient.bed_number)}</span>` : ''}</span>
+            <span><i class="ri-user-line" aria-hidden="true"></i> ${patientName}${patient.is_contagious ? '<span class="contagion-badge"><i class="ri-virus-line" aria-hidden="true"></i> Contagious</span>' : ''}${patient.bed_number ? `<span class="bed-tag">Bed ${Number(patient.bed_number)}</span>` : ''}</span>
             <button data-discharge="${Number(patient.admission_id)}" aria-label="Discharge ${patientName} from ${roomNumber}" class="button button--quiet">Discharge</button>
           </li>`;
         }).join('')}

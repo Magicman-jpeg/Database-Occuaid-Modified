@@ -98,14 +98,14 @@
         <label for="contact_number" class="field-label">Contact number
           <input id="contact_number" name="contact_number" class="field-control" />
         </label>
-        <label class="checkbox-row" for="is_contagious">
+        <label class="checkbox-row contagion-panel" for="is_contagious">
           <input type="checkbox" id="is_contagious" name="is_contagious" />
           <span>Contagious patient <span class="field-hint">(only empty single-bed Isolation rooms)</span></span>
         </label>
-        <label for="room_id" class="field-label">Step 1 · Assign room <span id="room-label-hint">(eligible only)</span>
+        <label for="room_id" class="field-label field-label--step" data-step="1">Step 1 · Assign room <span id="room-label-hint">(eligible only)</span>
           <select id="room_id" name="room_id" required class="field-control"><option value="">Select a room…</option></select>
         </label>
-        <label for="bed_id" class="field-label">Step 2 · Assign bed <span id="bed-label-hint">(select a room first)</span>
+        <label for="bed_id" class="field-label field-label--step" data-step="2">Step 2 · Assign bed <span id="bed-label-hint">(select a room first)</span>
           <select id="bed_id" name="bed_id" required disabled aria-describedby="bed-label-hint" class="field-control"><option value="">Select a room first…</option></select>
         </label>
         <p id="modal-error" role="alert" class="hidden error-text"></p>

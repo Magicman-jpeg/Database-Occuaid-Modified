@@ -1,0 +1,106 @@
+# Occuaid Design System
+
+Calm clinical interface for hospital staff. Operate mode: scanability and precision over expression. The deployed client lives in `docs/` (tokens in `docs/css/style.css`). `public/` is ported to the same system separately.
+
+## 1. Principles
+
+1. Status is never color alone. Every status shows an icon plus a text label.
+2. Glass is chrome only: the sticky header, the mobile nav and the toast. Tables, forms, modals, room cards and room data are always solid.
+3. One signature interaction: a single entrance (fade and 14px rise) on the landing hero. Everything else is quiet: a 2px card lift on hover and a 1px press on buttons.
+4. One system, equal edges: one radius scale, one shadow scale, one spacing scale.
+5. The site must work if the Tailwind CDN fails. Layout utilities the markup uses (`hidden`, `flex`, `fixed`, `inset-0`, `sr-only` and similar) are redefined in `style.css`.
+
+## 2. Tokens
+
+### Color
+
+| Token | Value | Use |
+|---|---|---|
+| `--paper` | `#f4f7f6` | Page background |
+| `--surface` | `#ffffff` | Cards, tables, forms, modal |
+| `--surface-sunk` | `#eef2f0` | Chips, table head, patient rows |
+| `--ink` | `#13231e` | Body text (about 15:1 on paper) |
+| `--muted` | `#55655e` | Secondary text (about 5.6:1 on paper) |
+| `--line` / `--line-strong` | `#d6dfdb` / `#a9b8b1` | Dividers / control borders |
+| `--blue`, `--blue-dark`, `--blue-soft` | `#005ea8`, `#004477`, `#e8f2fa` | Primary action, links, focus |
+| `--green`, `--green-dark`, `--green-soft` | `#147d64`, `#0c5c49`, `#e8f5f0` | Available, success |
+| `--amber`, `--amber-dark`, `--amber-soft` | `#8a5700`, `#674100`, `#fff3d6` | Near full |
+| `--red`, `--red-dark`, `--red-soft` | `#b42318`, `#861c14`, `#fcebea` | Full, isolation, contagion, errors |
+
+Text on tinted badges uses the `-dark` variant on the `-soft` background (all above 7:1).
+
+### Radius, spacing, elevation
+
+- Radius: `--r-sm` 8px (controls, buttons), `--r-md` 12px (cards, panels), `--r-lg` 16px (modal, snapshot, metric strip). Badges and chips are pills.
+- Spacing: `--s-1` .25rem, `--s-2` .5rem, `--s-3` .75rem, `--s-4` 1rem, `--s-5` 1.5rem, `--s-6` 2rem, `--s-7` 3rem.
+- Elevation: `--shadow-1` resting cards, `--shadow-2` hover and toast, `--shadow-3` modal.
+- Touch target: `--touch` 2.75rem (44px) for every button, input, select, nav link and icon button.
+
+### Type
+
+IBM Plex Sans for text, IBM Plex Mono for room numbers and small labels. Two body steps plus display:
+
+- `--fs-sm` .875rem: labels, metadata, table cells.
+- `--fs-base` 1rem: body and form values.
+- `--fs-display` `clamp(2.5rem, 6vw, 4.75rem)` with `--track-display` -.045em tracking, weight 600, line height .98. Page headers use a smaller clamp. Metric values use large tabular figures.
+
+All numbers use `font-variant-numeric: tabular-nums` (set on `body`).
+
+## 3. Components
+
+- **Site header**: sticky, 4px blue top rule, glass background. Nav links are 44px tall with a 2px underline for `aria-current`. Below 640px a 44px menu button opens a mobile nav (same glass, 44px rows).
+- **Buttons**: `button--primary` (one or two per view), `--secondary`, `--quiet` (underlined link style), `--danger-quiet`. Hover steps color, press moves 1px and scales .985.
+- **Fields**: label above, 44px control, 8px radius, 3px focus ring plus soft halo. Disabled controls use a dashed border and diagonal hatch so they read as locked without color.
+- **Metric tiles**: label, index, large tabular value. Tone classes `metric--blue|green|red`.
+- **Room card**: large mono room number, department, status badge (icon plus text), chip row (room type, Isolation unit chip with shield icon), bed count, bed pips (filled square = occupied), gauge, patient rows, admit action pinned to the bottom. Top border color follows status. Hover lifts 2px.
+- **Status badge**: pill with icon and word: Available, Near full, Full, Maintenance, Admitted, Discharged, Active.
+- **Contagion badge**: red pill with virus icon and the word Contagious.
+- **Admit modal**: solid panel, solid dimmed backdrop (no blur). Stepper: numbered circles for Step 1 (room) and Step 2 (bed) with a connector. `#bed_id` stays disabled until a room is chosen. `#modal-error` is an alert with a warning glyph and text. The contagious checkbox sits in a red-soft panel.
+- **Toast**: glass chrome, left border and glyph per kind (check for ok, warning for error), plus text.
+- **Hero**: static CSS radial gradient mesh (three radial gradients, masked to fade at the edges) behind the landing hero only. The snapshot card stays solid.
+
+## 4. Do and don't
+
+Do
+- Pair every status color with an icon and a word.
+- Keep tables, forms and room data on solid surfaces.
+- Put essential layout in `style.css`, not only in Tailwind utilities.
+- Keep element IDs, `data-` attributes and the room-first admit flow untouched.
+- Use tabular numbers for any count.
+
+Don't
+- Don't use `backdrop-filter` on anything containing a table, field or room data.
+- Don't add more than one entrance animation, tilt effects, carousels or parallax.
+- Don't add WebGL, shaders, React, animation libraries or vendored third-party code.
+- Don't color-code without text.
+- Don't write copy or CSS copied from the references.
+
+## 5. Accessibility rules
+
+- Contrast: body text and badge text meet WCAG AA (4.5:1). Large numerals exceed 3:1.
+- Focus: 3px solid blue outline with 3px offset on every link, button, input, select and focusable scroll region.
+- Skip link first in the tab order. `aria-current="page"` on the active nav item. Modal traps focus, marks the background inert, closes on Escape.
+- Scrollable table region has `role="region"`, an `aria-label` and `tabindex="0"`.
+- Reflow: no horizontal page scroll at 320px. Wide tables scroll inside their own container.
+- Glass fallbacks: `@supports not (backdrop-filter)`, `@media (prefers-reduced-transparency: reduce)`, `@media (prefers-contrast: more)` and `@media (forced-colors: active)` all give a solid header and toast with visible borders.
+- Motion: `@media (prefers-reduced-motion: reduce)` removes all animation, transitions, hover lift and press transforms.
+- Content renders without JS where it did before; the hero entrance is CSS only.
+
+## 6. Reference study
+
+Eight external references were read. Notes are in my own words; nothing was copied.
+
+| Reference | Observed | Inferred | Unknown | Transferable principle | Adaptation here |
+|---|---|---|---|---|---|
+| apple-design-skill (liquid glass notes) | Glass belongs to the functional layer, not content. Opaque fallbacks for Reduce Transparency and Increase Contrast. Few tinted actions per view. Large hit targets. | Content legibility beats effect. | How it behaves on Android or older browsers. | Glass on chrome only, with fallbacks. | Header, mobile nav and toast only, with four fallback paths. 44px targets. One primary action per area. |
+| impeccable | Operate mode favors precision, restraint and checking the rendered result. | Tools used all day need calm density. | Its exact scoring rubric. | Verify at shipped sizes. | Screenshots at 1280, 768 and 320 reviewed for every change. |
+| awesome-design-md | A DESIGN.md that records tokens and rules for agents. | A written system keeps later edits consistent. | How each listed brand maps to code. | Document the system in the repo. | This file. |
+| taste-skill | One system, equal edges, quiet hover, one entrance moment. | Restraint reads as quality. | Which rules apply only to marketing sites. | Small, consistent micro-interactions. | 2px card lift, 1px button press, one hero entrance. |
+| ponytail | Smallest complete change, no new dependencies. | Fewer moving parts means fewer regressions. | Its tooling details. | Prefer CSS over scripts. | CSS only. JS touched only to add icons, pips and chips to rendered markup. |
+
+Deliberately not used
+- liquid-glass-js: WebGL and html2canvas, heavy, and it would sit over content.
+- shadergradient: needs React and three.js. A static CSS mesh gives the same calm backdrop.
+- liquid-logo: a WebGL logo effect, a gimmick for an Operate tool.
+- taste-skill photo, shader and scene requirements: aimed at marketing sites.
+- agent-reach, graphify, icm-architect, awesome-mcp-servers: not UI references.

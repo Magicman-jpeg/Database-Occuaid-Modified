@@ -283,7 +283,7 @@
         <label for="medical_case" class="field-label">Medical case / diagnosis
           <input id="medical_case" name="medical_case" class="field-control" placeholder="e.g. Cardiac arrhythmia" />
         </label>
-        <label class="field-label contagion-toggle">
+        <label class="field-label contagion-toggle contagion-panel">
           <span>Contagious patient</span>
           <label class="checkbox-row">
             <input type="checkbox" id="is_contagious" name="is_contagious" />
@@ -295,11 +295,11 @@
           <i class="ri-shield-cross-line" aria-hidden="true"></i>
           Only Isolation rooms (1 bed) are available for contagious patients.
         </div>
-        <label for="room_id" class="field-label">Step 1 · Assign room <span id="room-label-hint">(eligible only)</span>
+        <label for="room_id" class="field-label field-label--step" data-step="1">Step 1 · Assign room <span id="room-label-hint">(eligible only)</span>
           <select id="room_id" name="room_id" required class="field-control"><option value="">Select a room…</option></select>
         </label>
         <div id="room-amenities-preview" class="hidden amenity-preview"></div>
-        <label for="bed_id" class="field-label">Step 2 · Assign bed <span id="bed-label-hint">(select a room first)</span>
+        <label for="bed_id" class="field-label field-label--step" data-step="2">Step 2 · Assign bed <span id="bed-label-hint">(select a room first)</span>
           <select id="bed_id" name="bed_id" required disabled aria-describedby="bed-label-hint" class="field-control"><option value="">Select a room first…</option></select>
         </label>
         <p id="modal-error" role="alert" class="hidden error-text"></p>
@@ -311,7 +311,7 @@
     </div>
   </div>
 
-  <div id="toast" aria-live="polite" aria-atomic="true" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] hidden px-5 py-3 text-sm font-medium"></div>
+  <div id="toast" aria-live="polite" aria-atomic="true" class="toast hidden"></div>
   <script src="app.js"></script>
 </body>
 </html>
