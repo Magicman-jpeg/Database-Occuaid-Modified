@@ -47,7 +47,7 @@ Based on professor feedback, three targeted improvements were made:
   checkboxes (Aircon / TV / Bathroom).
 
 ### 3. Entity Balance (Minimalist)
-- The schema has exactly four entities: `room_types`, `rooms`, `patients`,
+- The schema has exactly five entities: `room_types`, `rooms`, `beds`, `patients`,
   `admissions` — nothing superfluous, nothing missing ("walang labis, walang kulang").
 - The old `departments` table was removed; `bed_capacity` was normalised into
   `room_types` so each room inherits its capacity from its type.
@@ -115,7 +115,7 @@ database (your local `hospital.db` is never touched) and runs
 maintenance rooms, discharge, filters and validation. It then runs
 `tests/room-first.test.mjs` on a second fresh database: 18 checks covering
 eligible rooms, bed lists, wrong-room and occupied beds, and bed release on discharge. Latest run: all 21 and all 18
-passed. `docs/paper/test-results.txt` holds the 21-check run cited in the paper. `tests/node-api.test.mjs` also reads
+passed. `docs/paper/test-results.txt` holds the full 39-check run (21 + 18) cited in the paper. `tests/node-api.test.mjs` also reads
 `BASE` from the environment (`BASE=http://localhost:8000 node tests/node-api.test.mjs`).
 
 ---
