@@ -58,7 +58,7 @@
         <label for="f-type" class="field-label">
           Room type
           <select id="f-type" class="field-control">
-            <option value="">All room types</option><option>ICU</option><option>Private</option><option>Semi-Private</option><option>General Ward</option>
+            <option value="">All room types</option><option>ICU</option><option>Private</option><option>Semi-Private</option><option>General Ward</option><option>Isolation</option>
           </select>
         </label>
         <label for="f-status" class="field-label">
@@ -85,7 +85,7 @@
         <h3 id="modal-title" class="modal-title">Admit a patient</h3>
         <button data-close aria-label="Close admission dialog" class="icon-button"><i class="ri-close-line" aria-hidden="true"></i></button>
       </div>
-      <p id="modal-help" class="modal-help">Add a demo patient and assign one usable bed.</p>
+      <p id="modal-help" class="modal-help">Add a demo patient. Choose a room first, then a free bed in that room.</p>
       <form id="admit-form" class="form-stack">
         <div class="form-grid">
           <label for="first_name" class="field-label">First name
@@ -98,8 +98,15 @@
         <label for="contact_number" class="field-label">Contact number
           <input id="contact_number" name="contact_number" class="field-control" />
         </label>
-        <label for="room_id" class="field-label">Assign room <span>(available only)</span>
+        <label class="checkbox-row" for="is_contagious">
+          <input type="checkbox" id="is_contagious" name="is_contagious" />
+          <span>Contagious patient <span class="field-hint">(only empty single-bed Isolation rooms)</span></span>
+        </label>
+        <label for="room_id" class="field-label">Step 1 · Assign room <span id="room-label-hint">(eligible only)</span>
           <select id="room_id" name="room_id" required class="field-control"><option value="">Select a room…</option></select>
+        </label>
+        <label for="bed_id" class="field-label">Step 2 · Assign bed <span id="bed-label-hint">(select a room first)</span>
+          <select id="bed_id" name="bed_id" required disabled aria-describedby="bed-label-hint" class="field-control"><option value="">Select a room first…</option></select>
         </label>
         <p id="modal-error" role="alert" class="hidden error-text"></p>
         <div class="form-actions">

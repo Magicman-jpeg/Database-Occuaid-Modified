@@ -32,6 +32,25 @@ export function initDatabase() {
     db.exec(schema);
     console.log('  \u2713 Database initialised with sample data.');
   }
+  migrate();
+}
+
+/**
+ * Apply migrations/001_beds.sql once (detected by admissions.bed_id).
+ * Works for fresh databases and for existing hospital.db files.
+ */
+function migrate() {
+  const cols = db.prepare('PRAGMA table_info(admissions)').all();
+  if (cols.some(c => c.name === 'bed_id')) return;
+  const sql = readFileSync(path.join(__dirname, 'migrations', '001_beds.sql'), 'utf-8');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(sql);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 /**
@@ -40,7 +59,9 @@ export function initDatabase() {
  */
 export function transaction(fn) {
   return (...args) => {
-    db.exec('BEGIN TRANSACTION');
+    // IMMEDIATE takes the write lock up front, so the capacity checks
+    // and the writes that follow see the same state.
+    db.exec('BEGIN IMMEDIATE');
     try {
       const result = fn(...args);
       db.exec('COMMIT');

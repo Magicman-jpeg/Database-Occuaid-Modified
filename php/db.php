@@ -21,5 +21,23 @@ function occuaid_db(): PDO
     if (!$exists) {
         $pdo->exec(file_get_contents(__DIR__ . '/../schema.sql'));
     }
+    occuaid_migrate($pdo);
     return $pdo;
+}
+
+/** Apply migrations/001_beds.sql once (detected by admissions.bed_id). */
+function occuaid_migrate(PDO $pdo): void
+{
+    $cols = $pdo->query('PRAGMA table_info(admissions)')->fetchAll();
+    foreach ($cols as $c) {
+        if ($c['name'] === 'bed_id') return;
+    }
+    $pdo->exec('BEGIN IMMEDIATE');
+    try {
+        $pdo->exec(file_get_contents(__DIR__ . '/../migrations/001_beds.sql'));
+        $pdo->exec('COMMIT');
+    } catch (Throwable $e) {
+        $pdo->exec('ROLLBACK');
+        throw $e;
+    }
 }

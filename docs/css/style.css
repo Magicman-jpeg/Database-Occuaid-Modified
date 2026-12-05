@@ -210,6 +210,7 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 }
 .field-control:hover { border-color: #7f938a; }
 .field-control:focus { border-color: var(--blue); }
+.field-control:disabled { background: #edf1ef; color: #74827c; border-color: var(--line); cursor: not-allowed; }
 
 /* Landing page */
 .home-main { max-width: 80rem; margin: 0 auto; padding: 0 2rem; }
@@ -388,3 +389,10 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation: none !important; transition-duration: .001ms !important; }
 }
+
+/* ---- Room-first admission (contagious flag, bed step) ---- */
+.checkbox-row { display: flex; align-items: flex-start; gap: .55rem; color: var(--ink); font-size: .82rem; font-weight: 600; }
+.checkbox-row input { margin-top: .2rem; accent-color: var(--red); flex: 0 0 auto; }
+.field-hint { color: var(--muted); font-weight: 400; }
+.contagion-badge { display: inline-flex; align-items: center; gap: .2rem; margin-left: .35rem; padding: .05rem .35rem; border-radius: 3px; background: #fbe9e7; color: var(--red); font-size: .68rem; font-weight: 700; }
+.bed-tag { margin-left: .35rem; color: var(--muted); font-size: .72rem; }

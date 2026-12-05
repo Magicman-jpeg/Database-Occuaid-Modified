@@ -6,6 +6,10 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, initDatabase, ping, transaction } from './db.js';
+import {
+  httpError, parseContagious, getRoom, assertRoomEligible,
+  eligibleRooms, listBeds, pickBed, roomSummary,
+} from './lib/allocation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -15,9 +19,6 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // Initialise the database on startup (idempotent).
 initDatabase();
-
-// Helper: throw an HTTP-style error with a status code.
-const httpError = (status, message) => Object.assign(new Error(message), { statusCode: status });
 
 // Synchronous route wrapper — better-sqlite3 is sync, so we only
 // need try/catch for error handling (no async/await required).
@@ -77,6 +78,30 @@ app.get('/api/rooms', sync((req, res) => {
 }));
 
 // -------------------------------------------------------------
+//  GET /api/rooms/eligible  — Step 1 of room-first allocation.
+//  Rooms the patient may enter right now: not in maintenance, with a
+//  free bed, and passing the isolation and no-mixing rules.
+//  Query: ?contagious=1 &type= &aircon=1 &tv=1 &bathroom=1
+// -------------------------------------------------------------
+app.get('/api/rooms/eligible', sync((req, res) => {
+  res.json(eligibleRooms(db, req.query).map(roomSummary));
+}));
+
+// -------------------------------------------------------------
+//  GET /api/rooms/:id/beds  — Step 2: beds inside one chosen room.
+//  Re-checks the room for this patient first, so beds are only
+//  returned for a room the patient is allowed to enter.
+//  Query: ?contagious=1
+// -------------------------------------------------------------
+app.get('/api/rooms/:id/beds', sync((req, res) => {
+  const roomId = Number(req.params.id);
+  if (!Number.isInteger(roomId) || roomId <= 0) throw httpError(400, 'Invalid room id.');
+  const room = getRoom(db, roomId);
+  assertRoomEligible(room, parseContagious(req.query.contagious));
+  res.json({ room: roomSummary(room), beds: listBeds(db, roomId) });
+}));
+
+// -------------------------------------------------------------
 //  GET /api/admissions  — active admissions with patient + room info
 //  Use ?active=false to include discharged admissions too.
 // -------------------------------------------------------------
@@ -84,7 +109,7 @@ app.get('/api/admissions', sync((req, res) => {
   const activeOnly = req.query.active !== 'false';
   const rows = db.prepare(`
     SELECT  a.admission_id, a.patient_id, a.room_id, a.admission_date,
-            a.discharge_date, a.status,
+            a.discharge_date, a.status, a.bed_id, b.bed_number,
             p.first_name, p.last_name, p.contact_number,
             p.medical_case, p.is_contagious,
             r.room_number, rt.type_name
@@ -92,72 +117,49 @@ app.get('/api/admissions', sync((req, res) => {
       JOIN  patients    p  ON p.patient_id  = a.patient_id
       JOIN  rooms       r  ON r.room_id     = a.room_id
       JOIN  room_types  rt ON rt.type_id    = r.type_id
+      LEFT JOIN beds    b  ON b.bed_id      = a.bed_id
       ${activeOnly ? "WHERE a.status = 'Active'" : ''}
       ORDER BY  a.admission_date DESC`).all();
   res.json(rows);
 }));
 
 // -------------------------------------------------------------
-//  POST /api/admissions  — register + admit a patient
+//  POST /api/admissions  — register + admit a patient (Step 3)
 //
 //  Body: { first_name, last_name, contact_number,
-//          medical_case, is_contagious, room_id }
+//          medical_case, is_contagious, room_id, bed_id? }
 //
-//  CRUCIAL BUSINESS RULE:
-//    If the patient is contagious (is_contagious == true) they may
-//    ONLY be placed in a room whose room type has:
-//      is_isolation_unit = 1  AND  bed_capacity = 1
-//    A clear error is returned if this is violated.
+//  Room first: room_id is required and validated before the bed.
+//  bed_id must be a free bed in that room; if omitted, the lowest
+//  free bed is assigned. Contagious patients only go to empty
+//  single-occupancy Isolation units, and contagious and
+//  non-contagious patients never share a room.
 //
-//  Occupancy + room status are updated in the same transaction so
-//  they can never drift out of sync.
+//  Room, bed, patient, admission and occupancy are checked and
+//  written in one BEGIN IMMEDIATE transaction. The unique index on
+//  active beds and the triggers in migrations/001_beds.sql back
+//  these rules up at the database level.
 // -------------------------------------------------------------
 app.post('/api/admissions', sync((req, res) => {
-  const { first_name, last_name, contact_number, medical_case, is_contagious, room_id } = req.body || {};
+  const { first_name, last_name, contact_number, medical_case, is_contagious, room_id, bed_id } = req.body || {};
 
   if (!first_name?.trim() || !last_name?.trim()) {
     throw httpError(400, 'first_name and last_name are required.');
   }
-  if (!room_id) throw httpError(400, 'room_id is required.');
+  if (!room_id) {
+    throw httpError(400, bed_id ? 'Select a room before selecting a bed.' : 'room_id is required.');
+  }
 
   const contagious = is_contagious ? 1 : 0;
 
   const result = transaction(() => {
-    // --- Fetch the room + its type in one go ---
-    const room = db.prepare(`
-      SELECT  r.room_id, r.current_occupancy, r.status,
-              rt.bed_capacity, rt.is_isolation_unit, rt.type_name
-        FROM  rooms r
-        JOIN  room_types rt ON rt.type_id = r.type_id
-       WHERE  r.room_id = ?`).get(Number(room_id));
+    // Step 1: the room, re-validated inside the transaction.
+    const room = getRoom(db, Number(room_id));
+    assertRoomEligible(room, contagious === 1);
 
-    if (!room) throw httpError(404, 'Room not found.');
-    if (room.status === 'Maintenance') {
-      throw httpError(409, 'Room is under maintenance and cannot accept patients.');
-    }
-    if (room.current_occupancy >= room.bed_capacity) {
-      throw httpError(409, 'Room is already full.');
-    }
+    // Step 2: a bed inside that room.
+    const bed = pickBed(db, room, bed_id);
 
-    // --- CONTAGION VALIDATION (the core professor requirement) ---
-    if (contagious === 1) {
-      if (!room.is_isolation_unit) {
-        throw httpError(
-          409,
-          'Contagious patients can only be assigned to Isolation units. ' +
-          `"${room.type_name}" is not an isolation room.`
-        );
-      }
-      if (room.bed_capacity !== 1) {
-        throw httpError(
-          409,
-          'Contagious patients require a single-occupancy room (bed_capacity = 1). ' +
-          `This room has bed_capacity = ${room.bed_capacity}.`
-        );
-      }
-    }
-
-    // --- Create the patient ---
     const pResult = db.prepare(`
       INSERT INTO patients (first_name, last_name, contact_number, medical_case, is_contagious, admission_status)
       VALUES (?, ?, ?, ?, ?, 'Admitted')`).run(
@@ -169,12 +171,18 @@ app.post('/api/admissions', sync((req, res) => {
     );
     const patientId = Number(pResult.lastInsertRowid);
 
-    // --- Create the active admission ---
-    const aResult = db.prepare(`
-      INSERT INTO admissions (patient_id, room_id, status)
-      VALUES (?, ?, 'Active')`).run(patientId, room.room_id);
+    let aResult;
+    try {
+      aResult = db.prepare(`
+        INSERT INTO admissions (patient_id, room_id, bed_id, status)
+        VALUES (?, ?, ?, 'Active')`).run(patientId, room.room_id, bed.bed_id);
+    } catch (err) {
+      if (/UNIQUE constraint failed: admissions\.bed_id/.test(err.message)) {
+        throw httpError(409, `${bed.label} in room ${room.room_number} was just taken. Choose another bed.`);
+      }
+      throw err;
+    }
 
-    // --- Update room occupancy + status atomically ---
     const newOccupancy = room.current_occupancy + 1;
     const newStatus = newOccupancy >= room.bed_capacity ? 'Full' : 'Available';
     db.prepare('UPDATE rooms SET current_occupancy = ?, status = ? WHERE room_id = ?')
@@ -184,6 +192,8 @@ app.post('/api/admissions', sync((req, res) => {
       admission_id: Number(aResult.lastInsertRowid),
       patient_id: patientId,
       room_id: room.room_id,
+      bed_id: bed.bed_id,
+      bed_number: bed.bed_number,
     };
   })();
 
@@ -265,11 +275,12 @@ app.get('/api/patients', sync((req, res) => {
     SELECT  p.patient_id, p.first_name, p.last_name, p.contact_number,
             p.medical_case, p.is_contagious, p.admission_status, p.created_at,
             a.admission_id, a.room_id, a.admission_date, a.discharge_date,
-            r.room_number, rt.type_name
+            a.bed_id, b.bed_number, r.room_number, rt.type_name
       FROM  patients p
       LEFT JOIN admissions a ON a.patient_id = p.patient_id AND a.status = 'Active'
       LEFT JOIN rooms r ON r.room_id = a.room_id
       LEFT JOIN room_types rt ON rt.type_id = r.type_id
+      LEFT JOIN beds b ON b.bed_id = a.bed_id
       ${where}
       ORDER BY p.patient_id DESC`).all(...params);
   res.json(rows);

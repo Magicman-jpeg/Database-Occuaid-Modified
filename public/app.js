@@ -192,6 +192,7 @@ function renderRooms(rooms) {
         <span class="patient-info">
           ${escapeHTML(p.first_name)} ${escapeHTML(p.last_name)}
           ${contagionBadge(p)}
+          ${p.bed_number ? `<span class="patient-case">Bed ${Number(p.bed_number)}</span>` : ''}
           ${p.medical_case ? `<span class="patient-case">${escapeHTML(p.medical_case)}</span>` : ''}
         </span>
         <button class="button button--secondary" onclick="discharge(${p.admission_id})" title="Discharge patient">
@@ -301,7 +302,7 @@ function renderPatients() {
   tbody.innerHTML = rows.map(p => {
     const statusClass = p.admission_status === 'Admitted' ? 'pt-badge--admitted' : 'pt-badge--discharged';
     const room = p.room_number
-      ? `<span style="font-family:'IBM Plex Mono',monospace;font-size:.78rem">${escapeHTML(p.room_number)}</span>
+      ? `<span style="font-family:'IBM Plex Mono',monospace;font-size:.78rem">${escapeHTML(p.room_number)}${p.bed_number ? ' · Bed ' + Number(p.bed_number) : ''}</span>
          <span style="color:var(--muted);font-size:.72rem"> ${escapeHTML(p.type_name || '')}</span>`
       : '<span style="color:var(--muted)">—</span>';
 
@@ -373,7 +374,7 @@ function renderAdmissions() {
         <span class="pt-name">${escapeHTML(a.first_name)} ${escapeHTML(a.last_name)}</span>
         ${a.is_contagious ? contagionBadge(a) : ''}
       </td>
-      <td style="font-family:'IBM Plex Mono',monospace;font-size:.82rem">${escapeHTML(a.room_number)}</td>
+      <td style="font-family:'IBM Plex Mono',monospace;font-size:.82rem">${escapeHTML(a.room_number)}${a.bed_number ? ' · Bed ' + Number(a.bed_number) : ''}</td>
       <td style="color:var(--muted);font-size:.82rem">${escapeHTML(a.type_name)}</td>
       <td style="font-size:.78rem;color:var(--muted)">${formatDate(a.admission_date)}</td>
       <td style="font-size:.78rem;color:var(--muted)">${formatDate(a.discharge_date)}</td>
@@ -417,36 +418,130 @@ $('#f-clear').addEventListener('click', () => {
 $('#refresh-btn').addEventListener('click', () => refreshRooms());
 
 // ============================================================
-//  MODAL — Admit patient
+//  MODAL — Admit patient (room first, then bed)
+//
+//  Step 1  GET  /api/rooms/eligible?contagious=   → room select
+//  Step 2  GET  /api/rooms/:id/beds?contagious=   → bed select
+//  Step 3  POST /api/admissions { …, room_id, bed_id }
+//
+//  The bed select stays disabled until a room is chosen, and is
+//  cleared whenever the room or the contagious flag changes.
+//  Request counters drop responses that arrive after the user
+//  has already changed the selection.
 // ============================================================
 const modal     = $('#modal');
 const admitForm = $('#admit-form');
 const roomSel   = $('#room_id');
+const bedSel    = $('#bed_id');
+const bedHint   = $('#bed-label-hint');
 const contagiousChk = $('#is_contagious');
 const contagionWarn = $('#contagion-warning');
 const modalErr  = $('#modal-error');
 const amenitiesPreview = $('#room-amenities-preview');
 
-let availableRooms = [];
+const allocation = {
+  rooms: [],        // eligible rooms for the current patient
+  roomReq: 0,       // latest room-list request id
+  bedReq: 0,        // latest bed-list request id
+};
 
-function openModal() {
+const contagiousQuery = () => (contagiousChk.checked ? '?contagious=1' : '');
+
+function showModalError(message) {
+  modalErr.textContent = message;
+  modalErr.classList.remove('hidden');
+}
+function clearModalError() {
+  modalErr.textContent = '';
+  modalErr.classList.add('hidden');
+}
+
+/** Lock the bed select. Called whenever there is no valid room. */
+function resetBedSelect(placeholder = 'Select a room first…', hint = '(select a room first)') {
+  allocation.bedReq++;                 // ignore any bed request still in flight
+  bedSel.innerHTML = `<option value="">${escapeHTML(placeholder)}</option>`;
+  bedSel.value = '';
+  bedSel.disabled = true;
+  bedHint.textContent = hint;
+}
+
+/** Step 1: load rooms this patient may enter. Keeps the room if it is still eligible. */
+async function loadEligibleRooms() {
+  const req = ++allocation.roomReq;
+  const keep = roomSel.value;
+  roomSel.disabled = true;
+  try {
+    const rooms = await api.get('/api/rooms/eligible' + contagiousQuery());
+    if (req !== allocation.roomReq) return;
+    allocation.rooms = rooms;
+    roomSel.innerHTML = '<option value="">Select a room…</option>' +
+      rooms.map(r => `<option value="${r.room_id}">${escapeHTML(r.room_number)} — ${escapeHTML(r.type_name)} (${r.beds_available} bed${r.beds_available !== 1 ? 's' : ''} free)</option>`).join('');
+    if (!rooms.length) {
+      roomSel.innerHTML = `<option value="">${contagiousChk.checked ? 'No empty Isolation room available' : 'No room has a free bed'}</option>`;
+    }
+    roomSel.value = rooms.some(r => String(r.room_id) === keep) ? keep : '';
+  } catch (err) {
+    if (req !== allocation.roomReq) return;
+    allocation.rooms = [];
+    roomSel.innerHTML = '<option value="">Rooms could not be loaded</option>';
+    showModalError(err.message);
+  } finally {
+    if (req === allocation.roomReq) roomSel.disabled = false;
+  }
+  await onRoomChange();
+}
+
+/** Room changed or cleared: reset the bed select, then load beds for the new room. */
+async function onRoomChange() {
+  clearModalError();
+  updateAmenityPreview();
+  const roomId = Number(roomSel.value);
+  if (!roomId) { resetBedSelect(); return; }
+
+  resetBedSelect('Loading beds…', '(loading)');
+  const req = allocation.bedReq;
+  try {
+    const { room, beds } = await api.get(`/api/rooms/${roomId}/beds${contagiousQuery()}`);
+    if (req !== allocation.bedReq || Number(roomSel.value) !== roomId) return;
+    const free = beds.filter(b => b.available);
+    if (!free.length) {
+      resetBedSelect('No free bed in this room', '(room is full)');
+      return;
+    }
+    bedSel.innerHTML = '<option value="">Select a bed…</option>' +
+      free.map(b => `<option value="${b.bed_id}">${escapeHTML(b.label)}</option>`).join('');
+    // A single-bed room has only one choice; pick it for the user.
+    if (free.length === 1) bedSel.value = String(free[0].bed_id);
+    bedSel.disabled = false;
+    bedHint.textContent = `(${free.length} of ${beds.length} free in ${room.room_number})`;
+  } catch (err) {
+    if (req !== allocation.bedReq) return;
+    resetBedSelect('Choose another room', '(room not allowed)');
+    showModalError(err.message);
+  }
+}
+
+async function openModal(preselectedRoomId) {
   modal.classList.remove('hidden');
   modal.classList.add('flex');
   modal.setAttribute('aria-hidden', 'false');
   admitForm.reset();
-  modalErr.classList.add('hidden');
+  clearModalError();
   contagionWarn.classList.add('hidden');
   amenitiesPreview.classList.add('hidden');
-  populateRoomSelect(false);
+  roomSel.innerHTML = '<option value="">Loading rooms…</option>';
+  resetBedSelect();
   $('#first_name').focus();
+  if (preselectedRoomId) roomSel.innerHTML = `<option value="${Number(preselectedRoomId)}">…</option>`;
+  roomSel.value = preselectedRoomId ? String(preselectedRoomId) : '';
+  await loadEligibleRooms();
+  if (preselectedRoomId && !roomSel.value) {
+    showModalError('That room cannot take this patient right now. Choose another room.');
+  }
 }
 
 function openAdmitModal(preselectedRoomId) {
-  openModal();
-  if (preselectedRoomId) {
-    roomSel.value = preselectedRoomId;
-    updateAmenityPreview();
-  }
+  openModal(preselectedRoomId);
 }
 
 function closeModal() {
@@ -460,28 +555,17 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal()
 
 $('#admit-btn').addEventListener('click', () => openModal());
 
+// The isolation rule depends on the patient, so re-filter rooms and re-check the bed.
 contagiousChk.addEventListener('change', () => {
-  const isContagious = contagiousChk.checked;
-  contagionWarn.classList.toggle('hidden', !isContagious);
-  populateRoomSelect(isContagious);
+  contagionWarn.classList.toggle('hidden', !contagiousChk.checked);
+  loadEligibleRooms();
 });
 
-function populateRoomSelect(contagiousOnly) {
-  const usable = availableRooms.filter(r => {
-    if (r.status === 'Maintenance' || r.beds_available <= 0) return false;
-    if (contagiousOnly) return r.is_isolation_unit && r.bed_capacity === 1;
-    return true;
-  });
-  roomSel.innerHTML = '<option value="">Select a room…</option>' +
-    usable.map(r => `<option value="${r.room_id}">${escapeHTML(r.room_number)} — ${escapeHTML(r.type_name)} (${r.beds_available} bed${r.beds_available !== 1 ? 's' : ''} free)</option>`).join('');
-  updateAmenityPreview();
-}
-
-roomSel.addEventListener('change', updateAmenityPreview);
+roomSel.addEventListener('change', onRoomChange);
 
 function updateAmenityPreview() {
   const rid  = Number(roomSel.value);
-  const room = availableRooms.find(r => r.room_id === rid);
+  const room = allocation.rooms.find(r => r.room_id === rid);
   if (!room) { amenitiesPreview.classList.add('hidden'); return; }
   const badges = [];
   if (room.has_aircon)           badges.push('<span class="amenity-badge"><i class="ri-snowy-line" aria-hidden="true"></i> AC</span>');
@@ -495,7 +579,13 @@ function updateAmenityPreview() {
 
 admitForm.addEventListener('submit', async e => {
   e.preventDefault();
-  modalErr.classList.add('hidden');
+  clearModalError();
+
+  const roomId = Number(roomSel.value);
+  const bedId  = Number(bedSel.value);
+  if (!roomId) { showModalError('Select a room first.'); roomSel.focus(); return; }
+  if (!bedId || bedSel.disabled) { showModalError('Select a bed in the selected room.'); bedSel.focus(); return; }
+
   const submit = admitForm.querySelector('[type=submit]');
   submit.disabled = true;
 
@@ -504,20 +594,23 @@ admitForm.addEventListener('submit', async e => {
     last_name:      admitForm.last_name.value.trim(),
     contact_number: admitForm.contact_number.value.trim() || null,
     medical_case:   admitForm.medical_case.value.trim() || null,
-    is_contagious:  admitForm.is_contagious.checked,
-    room_id:        Number(admitForm.room_id.value),
+    is_contagious:  contagiousChk.checked,
+    room_id:        roomId,
+    bed_id:         bedId,
   };
 
   try {
-    await api.post('/api/admissions', body);
+    const result = await api.post('/api/admissions', body);
     closeModal();
-    showToast('Patient admitted successfully.', 'success');
+    const room = allocation.rooms.find(r => r.room_id === roomId);
+    showToast(`Patient admitted to ${room ? room.room_number + ' · ' : ''}Bed ${result.bed_number}.`, 'success');
     await refreshRooms();
     if (currentPage === 'patients')   loadPatients();
     if (currentPage === 'admissions') loadAdmissions();
   } catch (err) {
-    modalErr.textContent = err.message;
-    modalErr.classList.remove('hidden');
+    // Rooms or beds may have changed since they were loaded: refresh both.
+    await loadEligibleRooms();
+    showModalError(err.message);
   } finally {
     submit.disabled = false;
   }
@@ -575,8 +668,6 @@ async function init() {
       opt.textContent = rt.type_name;
       typeSelect.appendChild(opt);
     });
-    // Pre-load all rooms for modal select
-    availableRooms = await api.get('/api/rooms');
   } catch (err) {
     console.warn('Init error:', err);
   }

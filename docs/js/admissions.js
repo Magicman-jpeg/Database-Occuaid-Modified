@@ -29,7 +29,7 @@ function render() {
         <div class="timeline-card__header">
           <h3 class="timeline-card__title">${patientName}
             <span aria-hidden="true">→</span>
-            <span class="font-mono">${roomNumber}</span>
+            <span class="font-mono">${roomNumber}${admission.bed_number ? ` · Bed ${Number(admission.bed_number)}` : ''}</span>
           </h3>
           <span class="status-badge ${badge}">${escapeHTML(admission.status)}</span>
         </div>

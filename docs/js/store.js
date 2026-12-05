@@ -1,6 +1,7 @@
 // =============================================================
 //  Shared in-browser mock store for the Occuaid demo.
-//  Mirrors schema.sql + the Express backend's capacity logic so
+//  Mirrors schema.sql + the backend's capacity and room-first
+//  allocation rules (lib/allocation.js, php/allocation.php) so
 //  every page (dashboard, patients, admissions) stays in sync.
 //
 //  Data is persisted to sessionStorage so navigating between
@@ -22,14 +23,25 @@ const SEED = () => ({
     { room_id: 5, room_number: 'WARD-301',  department_id: 4, room_type: 'General Ward', max_capacity: 8, current_occupancy: 0, status: 'Available' },
     { room_id: 6, room_number: 'WARD-302',  department_id: 3, room_type: 'General Ward', max_capacity: 8, current_occupancy: 0, status: 'Available' },
     { room_id: 7, room_number: 'MAINT-999', department_id: 1, room_type: 'Private',      max_capacity: 1, current_occupancy: 0, status: 'Maintenance' },
+    { room_id: 8, room_number: 'ISO-501',   department_id: 4, room_type: 'Isolation',    max_capacity: 1, current_occupancy: 0, status: 'Available', is_isolation_unit: true },
+    { room_id: 9, room_number: 'ISO-502',   department_id: 4, room_type: 'Isolation',    max_capacity: 1, current_occupancy: 0, status: 'Available', is_isolation_unit: true },
   ],
+  beds: [],
   patients: [],
   admissions: [],
   seqPatient: 0,
   seqAdmission: 0,
 });
 
-const STORAGE_KEY = 'occuaid_demo_v1';
+// v2 adds beds, Isolation rooms and the contagious flag.
+const STORAGE_KEY = 'occuaid_demo_v2';
+
+// One bed per unit of capacity, like migrations/001_beds.sql.
+function seedBeds(target) {
+  let seq = 0;
+  target.beds = target.rooms.flatMap(room =>
+    Array.from({ length: room.max_capacity }, (_, i) => ({ bed_id: ++seq, room_id: room.room_id, bed_number: i + 1 })));
+}
 
 function save(d) {
   try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(d)); } catch { /* ignore */ }
@@ -40,6 +52,7 @@ function load() {
     if (raw) return JSON.parse(raw);
   } catch { /* ignore */ }
   const fresh = SEED();
+  seedBeds(fresh);
   seedAdmissions(fresh);  // operates purely on `fresh`, never on module-level db
   save(fresh);
   return fresh;
@@ -57,23 +70,74 @@ function recomputeStatus(room) {
   room.status = room.current_occupancy >= room.max_capacity ? 'Full' : 'Available';
 }
 
-function admit({ first_name, last_name, contact_number, room_id }, target = db) {
+// Function declarations (not const) because load() seeds admissions at module start.
+function activeIn(target, roomId) {
+  return target.admissions.filter(a => a.status === 'Active' && a.room_id === roomId);
+}
+function isContagious(target, patientId) {
+  return !!target.patients.find(p => p.patient_id === patientId)?.is_contagious;
+}
+
+/** Why a room cannot take this patient, or null if it can (same order as the API). */
+function roomProblem(room, contagious, target = db) {
+  if (!room) return 'Room not found.';
+  if (room.status === 'Maintenance') return 'Room is under maintenance and cannot accept patients. Choose another room.';
+  if (room.current_occupancy >= room.max_capacity) return 'Room is already full. Choose another room.';
+  const occupants = activeIn(target, room.room_id);
+  if (contagious) {
+    if (!room.is_isolation_unit) return `Contagious patients can only be assigned to Isolation units. "${room.room_type}" is not an isolation room.`;
+    if (room.max_capacity !== 1) return `Contagious patients require a single-occupancy room (bed_capacity = 1). This room has bed_capacity = ${room.max_capacity}.`;
+    if (occupants.some(a => !isContagious(target, a.patient_id))) return `Room ${room.room_number} already has non-contagious patients. Choose an empty Isolation room.`;
+  } else if (occupants.some(a => isContagious(target, a.patient_id))) {
+    return `Room ${room.room_number} has a contagious patient. Choose another room.`;
+  }
+  return null;
+}
+
+/** Step 2: every bed in a room the patient may enter, flagged available or occupied. */
+function bedsForRoom(roomId, contagious = false, target = db) {
+  const room = target.rooms.find(r => r.room_id === Number(roomId));
+  const problem = roomProblem(room, contagious, target);
+  if (problem) throw new Error(problem);
+  const taken = new Set(activeIn(target, room.room_id).map(a => a.bed_id));
+  return target.beds
+    .filter(b => b.room_id === room.room_id)
+    .map(b => ({ ...b, label: `Bed ${b.bed_number}`, available: !taken.has(b.bed_id) }));
+}
+
+/** Step 3: room first, then a free bed in that room. No bed_id: lowest free bed. */
+function admit({ first_name, last_name, contact_number, is_contagious, room_id, bed_id }, target = db) {
   if (!first_name?.trim() || !last_name?.trim()) throw new Error('First and last name are required.');
+  if (!room_id) throw new Error(bed_id ? 'Select a room before selecting a bed.' : 'Select a room first.');
+  const contagious = !!is_contagious;
   const room = target.rooms.find(r => r.room_id === Number(room_id));
-  if (!room) throw new Error('Room not found.');
-  if (room.status === 'Maintenance') throw new Error('Room is under maintenance.');
-  if (room.current_occupancy >= room.max_capacity) throw new Error('Room is already full.');
+  const problem = roomProblem(room, contagious, target);
+  if (problem) throw new Error(problem);
+
+  const beds = bedsForRoom(room.room_id, contagious, target);
+  let bed;
+  if (bed_id === undefined || bed_id === null || bed_id === '') {
+    bed = beds.find(b => b.available);
+  } else {
+    bed = target.beds.find(b => b.bed_id === Number(bed_id));
+    if (!bed) throw new Error('Bed not found.');
+    if (bed.room_id !== room.room_id) throw new Error(`That bed is not in room ${room.room_number}. Select a bed from the selected room.`);
+    bed = beds.find(b => b.bed_id === bed.bed_id);
+    if (!bed.available) throw new Error(`Bed ${bed.bed_number} in room ${room.room_number} is already occupied. Choose another bed.`);
+  }
+  if (!bed) throw new Error('Room is already full. Choose another room.');
 
   const patient = {
     patient_id: ++target.seqPatient,
     first_name: first_name.trim(), last_name: last_name.trim(),
-    contact_number: contact_number?.trim() || null, admission_status: 'Admitted',
+    contact_number: contact_number?.trim() || null, is_contagious: contagious,
+    admission_status: 'Admitted',
   };
   target.patients.push(patient);
 
   const admission = {
     admission_id: ++target.seqAdmission,
-    patient_id: patient.patient_id, room_id: room.room_id,
+    patient_id: patient.patient_id, room_id: room.room_id, bed_id: bed.bed_id,
     admission_date: now(), discharge_date: null, status: 'Active',
   };
   target.admissions.push(admission);
@@ -81,7 +145,7 @@ function admit({ first_name, last_name, contact_number, room_id }, target = db) 
   room.current_occupancy += 1;
   recomputeStatus(room);
   if (target === db) save(db);
-  return admission;
+  return { ...admission, bed_number: bed.bed_number };
 }
 
 function discharge(admissionId) {
@@ -113,10 +177,12 @@ function seedAdmissions(target) {
   admit({ first_name: 'Maria', last_name: 'Santos',    contact_number: '0917-100-1001', room_id: 1 }, target);
   admit({ first_name: 'Jose',  last_name: 'Reyes',     contact_number: '0917-100-1002', room_id: 1 }, target);
   admit({ first_name: 'Ana',   last_name: 'Cruz',      contact_number: '0917-100-1003', room_id: 4 }, target);
+  admit({ first_name: 'Liza',  last_name: 'Mendoza',   contact_number: '0917-100-1005', room_id: 8, is_contagious: true }, target);
 }
 
 function reset() {
   db = SEED();
+  seedBeds(db);
   seedAdmissions(db);
   save(db);
   return db;
@@ -142,6 +208,13 @@ function roomsView(filter = {}) {
     .sort((a, b) => (a.department_name + a.room_number).localeCompare(b.department_name + b.room_number));
 }
 
+/** Step 1: rooms this patient may enter now (filters as in roomsView). */
+function eligibleRooms(contagious = false, filter = {}) {
+  return roomsView(filter).filter(r => !roomProblem(db.rooms.find(x => x.room_id === r.room_id), contagious));
+}
+
+function bedNumber(id) { return db.beds.find(b => b.bed_id === id)?.bed_number ?? null; }
+
 function admissionsView({ activeOnly = false } = {}) {
   return db.admissions
     .filter(a => !activeOnly || a.status === 'Active')
@@ -152,6 +225,7 @@ function admissionsView({ activeOnly = false } = {}) {
       return {
         ...a,
         first_name: p.first_name, last_name: p.last_name, contact_number: p.contact_number,
+        is_contagious: !!p.is_contagious, bed_number: bedNumber(a.bed_id),
         room_number: r.room_number, room_type: r.room_type, department_name: dept?.department_name || '',
       };
     })
@@ -166,6 +240,7 @@ function patientsView() {
     return {
       ...p,
       current_room: r ? r.room_number : null,
+      current_bed: active ? bedNumber(active.bed_id) : null,
       current_admission_id: active ? active.admission_id : null,
       total_admissions: total,
     };
@@ -174,5 +249,5 @@ function patientsView() {
 
 export const Store = {
   reset, admit, discharge, setRoomStatus,
-  departments, roomsView, admissionsView, patientsView,
+  departments, roomsView, eligibleRooms, bedsForRoom, admissionsView, patientsView,
 };

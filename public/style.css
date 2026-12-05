@@ -222,6 +222,7 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 }
 .field-control:hover { border-color: #7f938a; }
 .field-control:focus { border-color: var(--blue); }
+.field-control:disabled { background: #edf1ef; color: #74827c; border-color: var(--line); cursor: not-allowed; }
 
 /* ---- Metric strip ---- */
 .metric-strip {

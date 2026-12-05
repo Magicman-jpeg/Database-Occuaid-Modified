@@ -2,6 +2,7 @@
 // Occuaid REST API, PHP port of server.js. Same endpoints, JSON shapes,
 // status codes and error messages. Route /api/* here (see php/router.php).
 require __DIR__ . '/db.php';
+require __DIR__ . '/allocation.php';
 
 class HttpError extends Exception
 {
@@ -27,7 +28,8 @@ function q(PDO $db, string $sql, array $params = []): PDOStatement
 
 function transaction(PDO $db, callable $fn)
 {
-    $db->exec('BEGIN TRANSACTION');
+    // IMMEDIATE takes the write lock up front, so checks and writes agree.
+    $db->exec('BEGIN IMMEDIATE');
     try {
         $result = $fn();
         $db->exec('COMMIT');
@@ -113,12 +115,28 @@ function handle(string $method, string $path): void
         return;
     }
 
+    // GET /api/rooms/eligible  (Step 1: rooms this patient may enter)
+    if ($method === 'GET' && $path === '/api/rooms/eligible') {
+        send_json(alloc_eligible_rooms($db, $_GET));
+        return;
+    }
+
+    // GET /api/rooms/:id/beds  (Step 2: beds inside one eligible room)
+    if ($method === 'GET' && preg_match('#^/api/rooms/([^/]+)/beds$#', $path, $m)) {
+        $roomId = filter_var(urldecode($m[1]), FILTER_VALIDATE_INT);
+        if ($roomId === false || $roomId <= 0) throw new HttpError(400, 'Invalid room id.');
+        $room = alloc_get_room($db, $roomId);
+        alloc_assert_room_eligible($room, alloc_parse_contagious($_GET['contagious'] ?? null));
+        send_json(['room' => alloc_room_summary($room), 'beds' => alloc_list_beds($db, $roomId)]);
+        return;
+    }
+
     // GET /api/admissions
     if ($method === 'GET' && $path === '/api/admissions') {
         $activeOnly = ($_GET['active'] ?? null) !== 'false';
         $sql = "
             SELECT  a.admission_id, a.patient_id, a.room_id, a.admission_date,
-                    a.discharge_date, a.status,
+                    a.discharge_date, a.status, a.bed_id, b.bed_number,
                     p.first_name, p.last_name, p.contact_number,
                     p.medical_case, p.is_contagious,
                     r.room_number, rt.type_name
@@ -126,13 +144,14 @@ function handle(string $method, string $path): void
               JOIN  patients    p  ON p.patient_id  = a.patient_id
               JOIN  rooms       r  ON r.room_id     = a.room_id
               JOIN  room_types  rt ON rt.type_id    = r.type_id
+              LEFT JOIN beds    b  ON b.bed_id      = a.bed_id
               " . ($activeOnly ? "WHERE a.status = 'Active'" : '') . "
               ORDER BY  a.admission_date DESC";
         send_json(q($db, $sql)->fetchAll());
         return;
     }
 
-    // POST /api/admissions
+    // POST /api/admissions  (Step 3: room first, then a bed in that room)
     if ($method === 'POST' && $path === '/api/admissions') {
         $first = trimmed($body['first_name'] ?? null);
         $last  = trimmed($body['last_name'] ?? null);
@@ -140,49 +159,38 @@ function handle(string $method, string $path): void
             throw new HttpError(400, 'first_name and last_name are required.');
         }
         $roomIdRaw = $body['room_id'] ?? null;
-        if (!js_truthy($roomIdRaw)) throw new HttpError(400, 'room_id is required.');
+        $bedIdRaw = $body['bed_id'] ?? null;
+        if (!js_truthy($roomIdRaw)) {
+            throw new HttpError(400, js_truthy($bedIdRaw) ? 'Select a room before selecting a bed.' : 'room_id is required.');
+        }
 
         $contagious = js_truthy($body['is_contagious'] ?? null) ? 1 : 0;
         $contact = trimmed($body['contact_number'] ?? null);
         $case = trimmed($body['medical_case'] ?? null);
 
-        $result = transaction($db, function () use ($db, $roomIdRaw, $contagious, $first, $last, $contact, $case) {
-            $room = q($db, "
-                SELECT  r.room_id, r.current_occupancy, r.status,
-                        rt.bed_capacity, rt.is_isolation_unit, rt.type_name
-                  FROM  rooms r
-                  JOIN  room_types rt ON rt.type_id = r.type_id
-                 WHERE  r.room_id = ?", [ensure_int(js_number($roomIdRaw))])->fetch();
+        $result = transaction($db, function () use ($db, $roomIdRaw, $bedIdRaw, $contagious, $first, $last, $contact, $case) {
+            // Step 1: the room, re-validated inside the transaction.
+            $room = alloc_get_room($db, ensure_int(js_number($roomIdRaw)));
+            alloc_assert_room_eligible($room, $contagious === 1);
 
-            if (!$room) throw new HttpError(404, 'Room not found.');
-            if ($room['status'] === 'Maintenance') {
-                throw new HttpError(409, 'Room is under maintenance and cannot accept patients.');
-            }
-            if ($room['current_occupancy'] >= $room['bed_capacity']) {
-                throw new HttpError(409, 'Room is already full.');
-            }
-
-            // Contagion rule: isolation unit AND single occupancy.
-            if ($contagious === 1) {
-                if (!$room['is_isolation_unit']) {
-                    throw new HttpError(409,
-                        'Contagious patients can only be assigned to Isolation units. ' .
-                        '"' . $room['type_name'] . '" is not an isolation room.');
-                }
-                if ((int)$room['bed_capacity'] !== 1) {
-                    throw new HttpError(409,
-                        'Contagious patients require a single-occupancy room (bed_capacity = 1). ' .
-                        'This room has bed_capacity = ' . $room['bed_capacity'] . '.');
-                }
-            }
+            // Step 2: a bed inside that room.
+            $bed = alloc_pick_bed($db, $room, $bedIdRaw);
 
             q($db, "INSERT INTO patients (first_name, last_name, contact_number, medical_case, is_contagious, admission_status)
                     VALUES (?, ?, ?, ?, ?, 'Admitted')",
                 [$first, $last, $contact !== '' ? $contact : null, $case !== '' ? $case : null, $contagious]);
             $patientId = (int)$db->lastInsertId();
 
-            q($db, "INSERT INTO admissions (patient_id, room_id, status) VALUES (?, ?, 'Active')",
-                [$patientId, $room['room_id']]);
+            try {
+                q($db, "INSERT INTO admissions (patient_id, room_id, bed_id, status) VALUES (?, ?, ?, 'Active')",
+                    [$patientId, $room['room_id'], $bed['bed_id']]);
+            } catch (PDOException $e) {
+                if (strpos($e->getMessage(), 'UNIQUE constraint failed: admissions.bed_id') !== false) {
+                    throw new HttpError(409, $bed['label'] . ' in room ' . $room['room_number']
+                        . ' was just taken. Choose another bed.');
+                }
+                throw $e;
+            }
             $admissionId = (int)$db->lastInsertId();
 
             $newOcc = $room['current_occupancy'] + 1;
@@ -194,6 +202,8 @@ function handle(string $method, string $path): void
                 'admission_id' => $admissionId,
                 'patient_id' => $patientId,
                 'room_id' => (int)$room['room_id'],
+                'bed_id' => $bed['bed_id'],
+                'bed_number' => $bed['bed_number'],
             ];
         });
         send_json($result, 201);
@@ -263,11 +273,12 @@ function handle(string $method, string $path): void
             SELECT  p.patient_id, p.first_name, p.last_name, p.contact_number,
                     p.medical_case, p.is_contagious, p.admission_status, p.created_at,
                     a.admission_id, a.room_id, a.admission_date, a.discharge_date,
-                    r.room_number, rt.type_name
+                    a.bed_id, b.bed_number, r.room_number, rt.type_name
               FROM  patients p
               LEFT JOIN admissions a ON a.patient_id = p.patient_id AND a.status = 'Active'
               LEFT JOIN rooms r ON r.room_id = a.room_id
               LEFT JOIN room_types rt ON rt.type_id = r.type_id
+              LEFT JOIN beds b ON b.bed_id = a.bed_id
               $where
               ORDER BY p.patient_id DESC";
         send_json(q($db, $sql, $params)->fetchAll());

@@ -80,7 +80,7 @@ function renderRooms() {
           const patientName = `${escapeHTML(patient.first_name)} ${escapeHTML(patient.last_name)}`;
           return `
           <li class="patient-row">
-            <span><i class="ri-user-line" aria-hidden="true"></i> ${patientName}</span>
+            <span><i class="ri-user-line" aria-hidden="true"></i> ${patientName}${patient.is_contagious ? '<span class="contagion-badge">Contagious</span>' : ''}${patient.bed_number ? `<span class="bed-tag">Bed ${Number(patient.bed_number)}</span>` : ''}</span>
             <button data-discharge="${Number(patient.admission_id)}" aria-label="Discharge ${patientName} from ${roomNumber}" class="button button--quiet">Discharge</button>
           </li>`;
         }).join('')}
@@ -121,17 +121,66 @@ function setBackgroundInert(enabled) {
   }
 }
 
+// ---- Room-first allocation: room (step 1) -> bed (step 2) -> admit ----
+const roomSelect = $('#room_id');
+const bedSelect = $('#bed_id');
+const bedHint = $('#bed-label-hint');
+const contagiousBox = $('#is_contagious');
+
+function showModalError(message) {
+  $('#modal-error').textContent = message;
+  $('#modal-error').classList.remove('hidden');
+}
+function clearModalError() {
+  $('#modal-error').textContent = '';
+  $('#modal-error').classList.add('hidden');
+}
+
+/** Lock the bed select whenever there is no valid room. */
+function resetBedSelect(placeholder = 'Select a room first…', hint = '(select a room first)') {
+  bedSelect.innerHTML = `<option value="">${escapeHTML(placeholder)}</option>`;
+  bedSelect.value = '';
+  bedSelect.disabled = true;
+  bedHint.textContent = hint;
+}
+
+/** Step 1: list rooms this patient may enter. Keeps the room if still eligible. */
+function loadEligibleRooms(keep = roomSelect.value) {
+  const rooms = Store.eligibleRooms(contagiousBox.checked);
+  roomSelect.innerHTML = rooms.length
+    ? '<option value="">Select a room…</option>' + rooms.map(room =>
+      `<option value="${Number(room.room_id)}">${escapeHTML(room.room_number)} — ${escapeHTML(room.room_type)} (${room.beds_available} open)</option>`).join('')
+    : `<option value="">${contagiousBox.checked ? 'No empty Isolation room available' : 'No room has a free bed'}</option>`;
+  roomSelect.value = rooms.some(room => String(room.room_id) === String(keep)) ? String(keep) : '';
+  onRoomChange();
+}
+
+/** Room changed or cleared: reset the bed select, then load beds for that room only. */
+function onRoomChange() {
+  clearModalError();
+  resetBedSelect();
+  if (!roomSelect.value) return;
+  try {
+    const beds = Store.bedsForRoom(roomSelect.value, contagiousBox.checked);
+    const free = beds.filter(bed => bed.available);
+    if (!free.length) { resetBedSelect('No free bed in this room', '(room is full)'); return; }
+    bedSelect.innerHTML = '<option value="">Select a bed…</option>' +
+      free.map(bed => `<option value="${Number(bed.bed_id)}">${escapeHTML(bed.label)}</option>`).join('');
+    if (free.length === 1) bedSelect.value = String(free[0].bed_id);
+    bedSelect.disabled = false;
+    bedHint.textContent = `(${free.length} of ${beds.length} free)`;
+  } catch (error) {
+    resetBedSelect('Choose another room', '(room not allowed)');
+    showModalError(error.message);
+  }
+}
+
 function openModal(presetRoomId = '') {
   if (!modal.classList.contains('hidden')) return;
   returnFocus = document.activeElement;
-  const rooms = Store.roomsView({ status: 'Available' });
-  const select = $('#room_id');
-  select.innerHTML = '<option value="">Select a room…</option>' +
-    rooms.map(room => `<option value="${Number(room.room_id)}">${escapeHTML(room.room_number)} — ${escapeHTML(room.room_type)} (${room.beds_available} open)</option>`).join('');
-  $('#modal-error').textContent = '';
-  $('#modal-error').classList.add('hidden');
   $('#admit-form').reset();
-  if (presetRoomId) select.value = String(presetRoomId);
+  loadEligibleRooms(presetRoomId);
+  if (presetRoomId && !roomSelect.value) showModalError('That room cannot take this patient right now. Choose another room.');
   modal.classList.remove('hidden');
   modal.classList.add('flex');
   modal.setAttribute('aria-hidden', 'false');
@@ -209,17 +258,26 @@ $('#rooms').addEventListener('click', event => {
   }
 });
 
+roomSelect.addEventListener('change', onRoomChange);
+// The isolation rule depends on the patient: re-filter rooms and re-check the bed.
+contagiousBox.addEventListener('change', () => loadEligibleRooms());
+
 $('#admit-form').addEventListener('submit', event => {
   event.preventDefault();
+  clearModalError();
+  if (!roomSelect.value) { showModalError('Select a room first.'); roomSelect.focus(); return; }
+  if (!bedSelect.value || bedSelect.disabled) { showModalError('Select a bed in the selected room.'); bedSelect.focus(); return; }
   try {
-    Store.admit({
+    const admission = Store.admit({
       first_name: $('#first_name').value,
       last_name: $('#last_name').value,
       contact_number: $('#contact_number').value,
-      room_id: $('#room_id').value,
+      is_contagious: contagiousBox.checked,
+      room_id: roomSelect.value,
+      bed_id: bedSelect.value,
     });
     closeModal(false);
-    toast('Patient admitted');
+    toast(`Patient admitted · Bed ${admission.bed_number}`);
     renderRooms();
     $('#admit-btn').focus();
   } catch (error) {

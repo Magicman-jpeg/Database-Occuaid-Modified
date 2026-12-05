@@ -13,6 +13,8 @@ tracking, contagion isolation rules, and room amenity management.
 | `api/index.php` | Vercel entry point for the PHP API |
 | `server.js`, `db.js`, `init-db.js` | Node.js (Express) backend with the same API |
 | `schema.sql` | Database schema and sample data |
+| `migrations/` | Upgrades applied automatically at startup (`001_beds.sql` adds beds) |
+| `lib/allocation.js`, `php/allocation.php` | Room-first allocation rules, one copy per backend |
 | `public/` | Web client served by the PHP and Node servers |
 | `docs/` | Deployed site (Vercel and GitHub Pages); runs in the browser with demo data |
 | `docs/paper/` | Research paper (`Occuaid_Paper.docx`), its build script and the recorded test results |
@@ -49,6 +51,18 @@ Based on professor feedback, three targeted improvements were made:
   `admissions` — nothing superfluous, nothing missing ("walang labis, walang kulang").
 - The old `departments` table was removed; `bed_capacity` was normalised into
   `room_types` so each room inherits its capacity from its type.
+
+### 4. Room-first allocation (rooms, then beds)
+- Each room now has numbered beds (`beds` table). An admission records its bed.
+- Admitting is a fixed sequence: pick an eligible **room**, then a free **bed in
+  that room**, then submit. The bed list stays locked until a room is chosen and
+  resets whenever the room or the contagious flag changes.
+- Contagious patients only see empty single-bed Isolation rooms. Contagious and
+  non-contagious patients never share a room.
+- The API re-checks the room and the bed inside one `BEGIN IMMEDIATE`
+  transaction. A unique index (one active patient per bed) and triggers back the
+  rules up in the database itself.
+- Existing `hospital.db` files are upgraded automatically on the next start.
 
 ---
 
@@ -98,8 +112,10 @@ PHP_BIN=php tests/run-php-tests.sh
 The script runs `php -l` on every PHP file, starts `php -S` on a throwaway
 database (your local `hospital.db` is never touched) and runs
 `tests/php-api.test.mjs`: 21 checks covering the contagion rule, full and
-maintenance rooms, discharge, filters and validation. Result of the latest run:
-all 21 passed, saved in `docs/paper/test-results.txt`. `tests/node-api.test.mjs` also reads
+maintenance rooms, discharge, filters and validation. It then runs
+`tests/room-first.test.mjs` on a second fresh database: 18 checks covering
+eligible rooms, bed lists, wrong-room and occupied beds, and bed release on discharge. Latest run: all 21 and all 18
+passed. `docs/paper/test-results.txt` holds the 21-check run cited in the paper. `tests/node-api.test.mjs` also reads
 `BASE` from the environment (`BASE=http://localhost:8000 node tests/node-api.test.mjs`).
 
 ---
@@ -161,17 +177,28 @@ Caveats:
 | `admission_status` | TEXT | Admitted / Discharged / Transferred |
 | `created_at` | TEXT | Timestamp |
 
+### beds (added by `migrations/001_beds.sql`)
+| Column | Type | Description |
+|--------|------|-------------|
+| `bed_id` | INTEGER PK | Auto-increment |
+| `room_id` | INTEGER FK → rooms | The room the bed is in |
+| `bed_number` | INTEGER | 1 to the room type's `bed_capacity`; unique per room |
+
 ### admissions
 | Column | Type | Description |
 |--------|------|-------------|
 | `admission_id` | INTEGER PK | Auto-increment |
 | `patient_id` | INTEGER FK → patients | |
 | `room_id` | INTEGER FK → rooms | |
+| `bed_id` | INTEGER FK → beds | Bed in `room_id`; required for Active admissions |
 | `admission_date` | TEXT | Timestamp |
 | `discharge_date` | TEXT | Set on discharge |
 | `status` | TEXT | Active / Discharged |
 
-A partial unique index ensures a patient can have at most one Active admission.
+Partial unique indexes ensure a patient has at most one Active admission and a
+bed holds at most one Active patient. Triggers reject Active admissions without a
+bed, with a bed from another room, breaking the isolation rule, or mixing
+contagious and non-contagious patients in one room.
 
 ---
 
@@ -182,10 +209,20 @@ A partial unique index ensures a patient can have at most one Active admission.
 | GET   | `/api/health` | DB connectivity check |
 | GET   | `/api/room-types` | List room types + amenities |
 | GET   | `/api/rooms` | Rooms with amenities. Query: `?type=&status=&aircon=1&tv=1&bathroom=1` |
+| GET   | `/api/rooms/eligible` | Step 1: rooms this patient may enter. Query: `?contagious=1&type=&aircon=1&tv=1&bathroom=1` |
+| GET   | `/api/rooms/:id/beds` | Step 2: `{ room, beds: [{ bed_id, bed_number, label, available }] }`. Query: `?contagious=1`. Returns 409 if the room cannot take the patient |
 | GET   | `/api/admissions?active=true` | Active admissions with patient + room info |
-| POST  | `/api/admissions` | Admit: `{ first_name, last_name, contact_number, medical_case, is_contagious, room_id }` |
+| POST  | `/api/admissions` | Step 3, admit: `{ first_name, last_name, contact_number, medical_case, is_contagious, room_id, bed_id }`. `bed_id` must be a free bed in `room_id`; if omitted, the lowest free bed is used |
 | PATCH | `/api/admissions/:id/discharge` | Discharge a patient |
 | PATCH | `/api/rooms/:id/status` | Set `Available` / `Maintenance` |
+
+### Allocation errors
+
+| Status | When |
+|--------|------|
+| 400 | `bed_id` sent without `room_id` ("Select a room before selecting a bed."), or `bed_id` is not a positive integer |
+| 404 | Room or bed does not exist |
+| 409 | Room under maintenance or full, bed in another room, bed already occupied, isolation rule broken, or contagious and non-contagious patients would share a room |
 
 ### Contagion validation (POST /api/admissions)
 

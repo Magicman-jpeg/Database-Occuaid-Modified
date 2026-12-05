@@ -295,10 +295,13 @@
           <i class="ri-shield-cross-line" aria-hidden="true"></i>
           Only Isolation rooms (1 bed) are available for contagious patients.
         </div>
-        <label for="room_id" class="field-label">Assign room <span id="room-label-hint">(available only)</span>
+        <label for="room_id" class="field-label">Step 1 · Assign room <span id="room-label-hint">(eligible only)</span>
           <select id="room_id" name="room_id" required class="field-control"><option value="">Select a room…</option></select>
         </label>
         <div id="room-amenities-preview" class="hidden amenity-preview"></div>
+        <label for="bed_id" class="field-label">Step 2 · Assign bed <span id="bed-label-hint">(select a room first)</span>
+          <select id="bed_id" name="bed_id" required disabled aria-describedby="bed-label-hint" class="field-control"><option value="">Select a room first…</option></select>
+        </label>
         <p id="modal-error" role="alert" class="hidden error-text"></p>
         <div class="form-actions">
           <button type="button" data-close class="button button--secondary">Cancel</button>
