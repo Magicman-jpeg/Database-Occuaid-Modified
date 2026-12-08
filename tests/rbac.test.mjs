@@ -1,0 +1,89 @@
+// Authentication, sessions, CSRF guard and the role matrix for every endpoint.
+import { ACCOUNTS, check, finish, client, login, show } from './helpers.mjs';
+
+const anon = client();
+
+// health is public and carries no data
+let r = await anon.get('/api/health');
+check('GET /api/health is public', r.status === 200 && r.data.ok === true && Object.keys(r.data).length === 1, show(r));
+
+// ---- login
+r = await anon.post('/api/auth/login', { username: 'admin', password: 'wrong' });
+check('wrong password: 401 generic message', r.status === 401 && r.data.error === 'Invalid username or password.', show(r));
+r = await anon.post('/api/auth/login', { username: 'nobody-here', password: 'x' });
+check('unknown user: same generic 401', r.status === 401 && r.data.error === 'Invalid username or password.', show(r));
+r = await anon.post('/api/auth/login', { username: 'inactive', password: 'Inactive2025!' });
+check('inactive account cannot sign in (401)', r.status === 401, show(r));
+r = await anon.post('/api/auth/login', {});
+check('empty login body is 401', r.status === 401, show(r));
+
+const jar = client();
+r = await jar.post('/api/auth/login', { username: 'ADMIN@occuaid.local', password: ACCOUNTS.admin.password });
+check('login with email (any case) works', r.status === 200 && r.data.user.role === 'hospital_admin', show(r));
+check('login response has no password hash', !JSON.stringify(r.data).includes('hash'));
+const sc = jar.lastSetCookie || '';
+check('session cookie is HttpOnly, SameSite=Lax, Path=/', /HttpOnly/i.test(sc) && /SameSite=Lax/i.test(sc) && /Path=\//i.test(sc), sc);
+r = await jar.get('/api/auth/me');
+check('GET /api/auth/me returns the user', r.status === 200 && r.data.user.username === 'admin', show(r));
+r = await jar.post('/api/auth/logout');
+check('logout 200', r.status === 200, show(r));
+r = await jar.get('/api/auth/me');
+check('after logout /me is 401', r.status === 401, show(r));
+
+// ---- throttle (dedicated name, so real accounts are not locked)
+let last;
+for (let i = 0; i < 6; i++) last = await anon.post('/api/auth/login', { username: 'throttle-me', password: 'bad' });
+check('6th failed attempt is throttled with 429', last.status === 429, show(last));
+
+// ---- CSRF guard
+const nurse = await login('supervisor');
+r = await nurse.call('POST', '/api/auth/logout', {}, { 'X-Requested-With': '' });
+check('mutating call without X-Requested-With is 403', r.status === 403, show(r));
+r = await nurse.call('POST', '/api/admissions/1/discharge', undefined);
+check('mutating call without JSON body/content-type is 415', r.status === 415, show(r));
+check('session survives the rejected calls', (await nurse.get('/api/auth/me')).status === 200);
+
+// ---- role matrix. Allowed roles must pass the gate (any status except 401/403).
+const A = 'admitting', N = 'supervisor', H = 'admin';
+const matrix = [
+  ['GET', '/api/summary', [A, N, H]],
+  ['GET', '/api/room-types', [A, N, H]],
+  ['GET', '/api/rooms', [A, N, H]],
+  ['GET', '/api/rooms/eligible?admission_id=999999', [N]],
+  ['GET', '/api/rooms/1/beds', [A, N, H]],
+  ['POST', '/api/rooms', [H], {}],
+  ['PATCH', '/api/rooms/999999/amenities', [H], {}],
+  ['PATCH', '/api/rooms/999999/status', [H], {}],
+  ['DELETE', '/api/rooms/999999', [H]],
+  ['GET', '/api/patients', [A, N]],
+  ['POST', '/api/patients', [A], {}],
+  ['GET', '/api/admissions', [A, N]],
+  ['GET', '/api/admissions/999999/placements', [A, N]],
+  ['POST', '/api/admissions/999999/assign', [N], {}],
+  ['POST', '/api/admissions/999999/move', [N], {}],
+  ['POST', '/api/admissions/999999/discharge', [N], {}],
+  ['GET', '/api/auth/me', [A, N, H]],
+  ['POST', '/api/auth/logout', [A, N, H], {}],
+];
+const sessions = { admitting: await login('admitting'), supervisor: await login('supervisor'), admin: await login('admin') };
+for (const [method, path, allowed, body] of matrix) {
+  const label = `${method} ${path.replace(/\?.*/, '')}`;
+  const un = await anon.call(method, path, body);
+  check(`${label}: unauthenticated is 401`, un.status === 401, show(un));
+  for (const role of [A, N, H]) {
+    if (path === '/api/auth/logout') continue; // would end the shared session; covered above
+    const res = await sessions[role].call(method, path, body);
+    if (allowed.includes(role)) check(`${label}: ${role} passes the gate`, res.status !== 401 && res.status !== 403, show(res));
+    else check(`${label}: ${role} is 403`, res.status === 403, show(res));
+  }
+}
+r = await anon.get('/api/nope');
+check('unknown route needs no data: 401 or 404 only', r.status === 404 || r.status === 401, show(r));
+
+// forged cookie
+const forged = client();
+forged.call = ((orig) => (m, p, b, h = {}) => orig(m, p, b, { ...h, Cookie: 'occuaid_session=' + 'a'.repeat(64) }))(forged.call);
+r = await forged.get('/api/summary');
+check('forged session cookie is 401', r.status === 401, show(r));
+
+finish();

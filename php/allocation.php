@@ -1,138 +1,132 @@
 <?php
-// Room-first allocation rules (PHP backend). Same rules and messages as
-// lib/allocation.js. Step 1: the room must be eligible for the patient.
-// Step 2: a bed is chosen only inside that room.
+// Placement rules. Room first: the nurse picks an eligible room, then a vacant
+// bed inside it. Hard blocks can never be overridden. Warnings need an
+// explicit confirmation that carries the exact warning codes.
 
-const ROOM_SELECT = "
-    SELECT  r.room_id, r.room_number, r.current_occupancy, r.status,
-            rt.type_id, rt.type_name, rt.is_isolation_unit,
-            rt.has_aircon, rt.has_tv, rt.has_private_bathroom, rt.bed_capacity,
-            (rt.bed_capacity - r.current_occupancy) AS beds_available,
-            (SELECT COUNT(*) FROM admissions a JOIN patients p ON p.patient_id = a.patient_id
-              WHERE a.room_id = r.room_id AND a.status = 'Active' AND p.is_contagious = 1) AS contagious_occupants,
-            (SELECT COUNT(*) FROM admissions a JOIN patients p ON p.patient_id = a.patient_id
-              WHERE a.room_id = r.room_id AND a.status = 'Active' AND p.is_contagious = 0) AS other_occupants
-      FROM  rooms r
-      JOIN  room_types rt ON rt.type_id = r.type_id";
+const KID_AGE_CUTOFF = 13;
 
-function alloc_parse_contagious($v): bool
+function alloc_age(string $birthDate): int
 {
-    return $v === true || $v === 1 || $v === '1' || $v === 'true';
+    $tz = new DateTimeZone('Asia/Manila');
+    $b = new DateTimeImmutable($birthDate, $tz);
+    return (int)$b->diff(occuaid_now_dt())->y;
 }
 
-function alloc_get_room(PDO $db, int $roomId)
+/** The ward kind that matches this patient's sex and age. */
+function alloc_expected_ward(array $patient): string
 {
-    $st = $db->prepare(ROOM_SELECT . ' WHERE r.room_id = ?');
-    $st->execute([$roomId]);
-    return $st->fetch();
+    $kid = alloc_age($patient['birth_date']) < KID_AGE_CUTOFF;
+    if ($patient['sex'] === 'F') return $kid ? 'GIRL_KID' : 'FEMALE';
+    return $kid ? 'BOY_KID' : 'MALE';
 }
 
-/** Why a room cannot take this patient, as [status, message], or null if it can. */
-function alloc_room_problem($room, bool $contagious): ?array
+/**
+ * Warnings for putting $patient in $room. $room needs category, ward_kind,
+ * room_number, type_name. $occupants are the other patients now in the room.
+ * Returns [['code'=>..., 'message'=>...], ...] sorted by code.
+ */
+function alloc_warnings(array $patient, array $room, array $occupants): array
 {
-    if (!$room) return [404, 'Room not found.'];
-    if ($room['status'] === 'Maintenance') {
-        return [409, 'Room is under maintenance and cannot accept patients. Choose another room.'];
-    }
-    if ($room['current_occupancy'] >= $room['bed_capacity']) {
-        return [409, 'Room is already full. Choose another room.'];
-    }
+    $w = [];
+    $cat = $room['category'];
+    $contagious = (int)$patient['is_contagious'] === 1;
+    $critical = (int)$patient['is_critical'] === 1;
+    $label = $room['room_number'] . ' (' . $room['type_name'] . ')';
+
     if ($contagious) {
-        if (!$room['is_isolation_unit']) {
-            return [409, 'Contagious patients can only be assigned to Isolation units. '
-                . '"' . $room['type_name'] . '" is not an isolation room.'];
+        if ($cat !== 'ISOLATION' && $cat !== 'PRIVATE') {
+            $w['CONTAGIOUS_NOT_ISOLATED'] = 'Patient is contagious. Isolation or Private rooms are advised, and ' . $label . ' is neither.';
         }
-        if ((int)$room['bed_capacity'] !== 1) {
-            return [409, 'Contagious patients require a single-occupancy room (bed_capacity = 1). '
-                . 'This room has bed_capacity = ' . $room['bed_capacity'] . '.'];
-        }
-        if ($room['other_occupants'] > 0) {
-            return [409, 'Room ' . $room['room_number'] . ' already has non-contagious patients. Choose an empty Isolation room.'];
-        }
-    } elseif ($room['contagious_occupants'] > 0) {
-        return [409, 'Room ' . $room['room_number'] . ' has a contagious patient. Choose another room.'];
-    }
-    return null;
-}
-
-function alloc_assert_room_eligible($room, bool $contagious): void
-{
-    $problem = alloc_room_problem($room, $contagious);
-    if ($problem) throw new HttpError($problem[0], $problem[1]);
-}
-
-/** Step 1: rooms this patient may be placed in, with the dashboard filters applied. */
-function alloc_eligible_rooms(PDO $db, array $query): array
-{
-    $contagious = alloc_parse_contagious($query['contagious'] ?? null);
-    $where = [];
-    $params = [];
-    if (!empty($query['type'])) { $where[] = 'rt.type_name = ?'; $params[] = (string)$query['type']; }
-    if (($query['aircon'] ?? null) === '1')   $where[] = 'rt.has_aircon = 1';
-    if (($query['tv'] ?? null) === '1')       $where[] = 'rt.has_tv = 1';
-    if (($query['bathroom'] ?? null) === '1') $where[] = 'rt.has_private_bathroom = 1';
-
-    $st = $db->prepare(ROOM_SELECT . ' ' . ($where ? 'WHERE ' . implode(' AND ', $where) : '')
-        . ' ORDER BY rt.type_name, r.room_number');
-    $st->execute($params);
-    $rooms = array_filter($st->fetchAll(), fn($r) => alloc_room_problem($r, $contagious) === null);
-    return array_values(array_map('alloc_room_summary', $rooms));
-}
-
-/** Step 2: every bed in a room, flagged available or occupied. */
-function alloc_list_beds(PDO $db, int $roomId): array
-{
-    $st = $db->prepare("
-        SELECT  b.bed_id, b.bed_number, (a.admission_id IS NULL) AS available
-          FROM  beds b
-          LEFT JOIN admissions a ON a.bed_id = b.bed_id AND a.status = 'Active'
-         WHERE  b.room_id = ?
-         ORDER BY b.bed_number");
-    $st->execute([$roomId]);
-    return array_map(fn($b) => [
-        'bed_id' => (int)$b['bed_id'],
-        'bed_number' => (int)$b['bed_number'],
-        'label' => 'Bed ' . $b['bed_number'],
-        'available' => (int)$b['available'] === 1,
-    ], $st->fetchAll());
-}
-
-/** Resolve the bed inside an already-validated room. No bed_id: lowest free bed. */
-function alloc_pick_bed(PDO $db, array $room, $bedIdRaw): array
-{
-    $beds = alloc_list_beds($db, (int)$room['room_id']);
-    if ($bedIdRaw === null || $bedIdRaw === '') {
-        foreach ($beds as $b) {
-            if ($b['available']) return $b;
-        }
-        throw new HttpError(409, 'Room is already full. Choose another room.');
-    }
-
-    $bedId = filter_var($bedIdRaw, FILTER_VALIDATE_INT);
-    if ($bedId === false || $bedId <= 0) throw new HttpError(400, 'bed_id must be a positive integer.');
-    $st = $db->prepare('SELECT room_id FROM beds WHERE bed_id = ?');
-    $st->execute([$bedId]);
-    $owner = $st->fetch();
-    if (!$owner) throw new HttpError(404, 'Bed not found.');
-    if ((int)$owner['room_id'] !== (int)$room['room_id']) {
-        throw new HttpError(409, 'That bed is not in room ' . $room['room_number']
-            . '. Select a bed from the selected room.');
-    }
-    foreach ($beds as $b) {
-        if ($b['bed_id'] === $bedId) {
-            if (!$b['available']) {
-                throw new HttpError(409, 'Bed ' . $b['bed_number'] . ' in room ' . $room['room_number']
-                    . ' is already occupied. Choose another bed.');
+        foreach ($occupants as $o) {
+            if ((int)$o['is_contagious'] !== 1) {
+                $w['CONTAGIOUS_WITH_NON_CONTAGIOUS'] = 'Room ' . $room['room_number'] . ' already has a non-contagious patient.';
+                break;
             }
-            return $b;
+        }
+    } else {
+        foreach ($occupants as $o) {
+            if ((int)$o['is_contagious'] === 1) {
+                $w['NON_CONTAGIOUS_WITH_CONTAGIOUS'] = 'Room ' . $room['room_number'] . ' holds a contagious patient.';
+                break;
+            }
+        }
+        if ($cat === 'ISOLATION') {
+            $w['NOT_CONTAGIOUS_IN_ISOLATION'] = 'Patient is not contagious. Isolation rooms are kept for contagious patients.';
         }
     }
-    throw new HttpError(404, 'Bed not found.');
+
+    if ($critical && $cat !== 'ICU') {
+        $w['CRITICAL_NOT_ICU'] = 'Patient is critical. An ICU room is advised, and ' . $label . ' is not an ICU.';
+    }
+    if (!$critical && $cat === 'ICU') {
+        $w['NON_CRITICAL_IN_ICU'] = 'Patient is not critical. ICU rooms are reserved for critical patients.';
+    }
+
+    if ($cat === 'WARD' && $room['ward_kind'] !== null) {
+        $expected = alloc_expected_ward($patient);
+        if ($room['ward_kind'] !== $expected) {
+            $names = ['MALE' => 'Male Ward', 'FEMALE' => 'Female Ward', 'GIRL_KID' => 'Girl Kid Ward', 'BOY_KID' => 'Boy Kid Ward'];
+            $w['WARD_MISMATCH'] = 'Patient (' . ($patient['sex'] === 'F' ? 'female' : 'male') . ', age ' . alloc_age($patient['birth_date'])
+                . ') belongs in a ' . $names[$expected] . ', and ' . $room['room_number'] . ' is a ' . $names[$room['ward_kind']] . '.';
+        }
+    }
+
+    ksort($w);
+    $out = [];
+    foreach ($w as $code => $message) $out[] = ['code' => $code, 'message' => $message];
+    return $out;
 }
 
-/** Public shape of a room (drops the internal occupant counts). */
-function alloc_room_summary(array $room): array
+/** Throw 409 requires_confirmation unless the body confirms exactly these warnings. */
+function alloc_require_confirmation(array $warnings, array $body): void
 {
-    unset($room['contagious_occupants'], $room['other_occupants']);
-    return $room;
+    if (!$warnings) return;
+    $codes = array_column($warnings, 'code');
+    $given = $body['warning_codes'] ?? null;
+    if (($body['confirm_warnings'] ?? false) === true && is_array($given)) {
+        $given = array_values(array_unique(array_filter($given, 'is_string')));
+        sort($given);
+        if ($given === $codes) return;
+    }
+    throw new HttpError(409, 'confirmation_required', [
+        'message' => 'Review the warnings and confirm to continue.',
+        'requires_confirmation' => true,
+        'warnings' => $warnings,
+    ]);
+}
+
+/**
+ * Lock and validate the target room and bed. Hard blocks throw 409/404.
+ * Returns [room, bed, occupants]. Must run inside a transaction.
+ * $exceptAdmission is the admission being placed (its own old bed is ignored).
+ */
+function alloc_lock_target(PDO $db, int $roomId, int $bedId, int $exceptAdmission): array
+{
+    $lock = occuaid_lock_clause();
+    $room = q($db, 'SELECT id, room_number, room_type_id, is_maintenance, is_active FROM rooms WHERE id = ?' . $lock, [$roomId])->fetch();
+    if (!$room) throw new HttpError(404, 'Room not found.');
+    if ((int)$room['is_active'] !== 1) throw new HttpError(409, 'Room ' . $room['room_number'] . ' has been removed and cannot accept patients.');
+    if ((int)$room['is_maintenance'] === 1) {
+        throw new HttpError(409, 'Room ' . $room['room_number'] . ' is under maintenance and cannot accept patients. Choose another room.');
+    }
+    $type = q($db, 'SELECT name AS type_name, category, ward_kind FROM room_types WHERE id = ?', [$room['room_type_id']])->fetch();
+    $room = array_merge($room, $type);
+
+    $bed = q($db, 'SELECT id, room_id, bed_number FROM beds WHERE id = ?' . $lock, [$bedId])->fetch();
+    if (!$bed) throw new HttpError(404, 'Bed not found.');
+    if ((int)$bed['room_id'] !== $roomId) {
+        throw new HttpError(409, 'That bed is not in room ' . $room['room_number'] . '. Select a bed from the selected room.');
+    }
+    $taken = q($db, "SELECT id FROM placements WHERE bed_id = ? AND status = 'ACTIVE'" . $lock, [$bedId])->fetch();
+    if ($taken) {
+        throw new HttpError(409, 'Bed ' . $bed['bed_number'] . ' in room ' . $room['room_number'] . ' is already occupied. Choose another bed.');
+    }
+
+    $occupants = q($db, "SELECT p.id, p.birth_date, p.sex, p.is_contagious, p.is_critical
+                           FROM placements pl
+                           JOIN admissions a ON a.id = pl.admission_id
+                           JOIN patients p ON p.id = a.patient_id
+                          WHERE pl.room_id = ? AND pl.status = 'ACTIVE' AND pl.admission_id <> ?" . $lock,
+        [$roomId, $exceptAdmission])->fetchAll();
+    return [$room, $bed, $occupants];
 }

@@ -1,0 +1,287 @@
+<?php
+// Patient registration and the admission workflow:
+// register -> AWAITING_PLACEMENT -> assign -> (move)* -> discharge.
+
+function patient_public(array $p): array
+{
+    return [
+        'id' => (int)$p['id'],
+        'first_name' => $p['first_name'],
+        'last_name' => $p['last_name'],
+        'birth_date' => $p['birth_date'],
+        'age' => alloc_age($p['birth_date']),
+        'sex' => $p['sex'] === 'F' ? 'Female' : 'Male',
+        'contact_number' => $p['contact_number'],
+        'is_contagious' => (bool)(int)$p['is_contagious'],
+        'is_critical' => (bool)(int)$p['is_critical'],
+    ];
+}
+
+function patients_register(PDO $db, array $user, array $body): array
+{
+    [$c, $errors] = validate_registration($body);
+    if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
+    $confirm = ($body['confirm_duplicate'] ?? false) === true;
+    $lock = occuaid_lock_clause();
+
+    return occuaid_tx($db, function () use ($db, $user, $c, $confirm, $lock) {
+        $now = occuaid_now();
+        $match = null;
+        $cands = q($db, 'SELECT * FROM patients WHERE birth_date = ? AND contact_number = ? ORDER BY id',
+            [$c['birth_date'], $c['contact_number']])->fetchAll();
+        foreach ($cands as $cand) {
+            if (mb_strtolower($cand['first_name']) === mb_strtolower($c['first_name'])
+                && mb_strtolower($cand['last_name']) === mb_strtolower($c['last_name'])) {
+                $match = $cand;
+                break;
+            }
+        }
+
+        $existing = false;
+        if ($match) {
+            $patientId = (int)$match['id'];
+            q($db, 'SELECT id FROM patients WHERE id = ?' . $lock, [$patientId])->fetch();
+            $open = q($db, "SELECT id FROM admissions WHERE patient_id = ? AND status <> 'DISCHARGED'" . $lock, [$patientId])->fetch();
+            if ($open) {
+                throw new HttpError(409, 'duplicate_active', [
+                    'message' => $match['first_name'] . ' ' . $match['last_name'] . ' is already registered with an open admission.',
+                    'patient' => patient_public($match),
+                    'admission_id' => (int)$open['id'],
+                ]);
+            }
+            if (!$confirm) {
+                throw new HttpError(409, 'possible_duplicate', [
+                    'warning' => 'possible_duplicate',
+                    'requires_confirmation' => true,
+                    'message' => $match['first_name'] . ' ' . $match['last_name'] . ' was discharged earlier. Confirm to start a new admission for the same patient.',
+                    'patient' => patient_public($match),
+                ]);
+            }
+            q($db, 'UPDATE patients SET is_contagious = ?, is_critical = ? WHERE id = ?',
+                [$c['is_contagious'], $c['is_critical'], $patientId]);
+            $existing = true;
+        } else {
+            q($db, 'INSERT INTO patients (first_name, last_name, birth_date, sex, contact_number, is_contagious, is_critical, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [$c['first_name'], $c['last_name'], $c['birth_date'], $c['sex'], $c['contact_number'],
+                    $c['is_contagious'], $c['is_critical'], $now]);
+            $patientId = (int)$db->lastInsertId();
+        }
+
+        try {
+            q($db, "INSERT INTO admissions (patient_id, admitted_at, status, discharged_at, created_by)
+                    VALUES (?, ?, 'AWAITING_PLACEMENT', NULL, ?)", [$patientId, $now, $user['id']]);
+            $admissionId = (int)$db->lastInsertId();
+            q($db, "INSERT INTO placements (admission_id, bed_id, room_id, status, placed_at, ended_at, created_by)
+                    VALUES (?, NULL, NULL, 'AWAITING_PLACEMENT', ?, NULL, ?)", [$admissionId, $now, $user['id']]);
+        } catch (PDOException $e) {
+            if (occuaid_is_duplicate($e)) {
+                throw new HttpError(409, 'duplicate_active', ['message' => 'This patient already has an open admission.']);
+            }
+            throw $e;
+        }
+        $patient = q($db, 'SELECT * FROM patients WHERE id = ?', [$patientId])->fetch();
+        return [
+            'patient' => patient_public($patient),
+            'patient_id' => $patientId,
+            'admission_id' => $admissionId,
+            'status' => 'AWAITING_PLACEMENT',
+            'admitted_at' => $now,
+            'admissions_count' => (int)q($db, 'SELECT COUNT(*) FROM admissions WHERE patient_id = ?', [$patientId])->fetchColumn(),
+            'existing_patient' => $existing,
+        ];
+    });
+}
+
+const ADMISSION_SELECT = "
+    SELECT a.id AS admission_id, a.patient_id, a.status, a.admitted_at, a.discharged_at,
+           p.id, p.first_name, p.last_name, p.birth_date, p.sex, p.contact_number, p.is_contagious, p.is_critical,
+           (SELECT COUNT(*) FROM admissions x WHERE x.patient_id = p.id) AS admissions_count,
+           pl.room_id, pl.bed_id, r.room_number, b.bed_number, rt.name AS room_type,
+           (SELECT MAX(y.placed_at) FROM placements y WHERE y.admission_id = a.id) AS last_placed,
+           (SELECT MAX(y.ended_at) FROM placements y WHERE y.admission_id = a.id) AS last_ended
+      FROM admissions a
+      JOIN patients p ON p.id = a.patient_id
+      LEFT JOIN placements pl ON pl.admission_id = a.id AND pl.status = 'ACTIVE'
+      LEFT JOIN rooms r ON r.id = pl.room_id
+      LEFT JOIN beds b ON b.id = pl.bed_id
+      LEFT JOIN room_types rt ON rt.id = r.room_type_id";
+
+function admission_public(array $row): array
+{
+    return [
+        'id' => (int)$row['admission_id'],
+        'status' => $row['status'],
+        'admitted_at' => $row['admitted_at'],
+        'discharged_at' => $row['discharged_at'],
+        'admissions_count' => (int)$row['admissions_count'],
+        'patient' => patient_public($row),
+        'room_id' => $row['room_id'] === null ? null : (int)$row['room_id'],
+        'bed_id' => $row['bed_id'] === null ? null : (int)$row['bed_id'],
+        'room_number' => $row['room_number'],
+        'bed_number' => $row['bed_number'] === null ? null : (int)$row['bed_number'],
+        'room_type' => $row['room_type'],
+        'last_activity' => max($row['admitted_at'], (string)$row['discharged_at'], (string)$row['last_placed'], (string)$row['last_ended']),
+    ];
+}
+
+function admissions_list(PDO $db, array $query): array
+{
+    $status = isset($query['status']) && is_string($query['status']) ? strtoupper(trim($query['status'])) : '';
+    $params = [];
+    $where = '';
+    if ($status !== '') {
+        if (!in_array($status, ['AWAITING_PLACEMENT', 'ADMITTED', 'DISCHARGED'], true)) {
+            throw new HttpError(422, 'Unknown status filter.', ['errors' => ['status' => 'Use AWAITING_PLACEMENT, ADMITTED or DISCHARGED.']]);
+        }
+        $where = ' WHERE a.status = ?';
+        $params[] = $status;
+    }
+    $rows = array_map('admission_public', q($db, ADMISSION_SELECT . $where, $params)->fetchAll());
+    usort($rows, fn($a, $b) => [$b['last_activity'], $b['id']] <=> [$a['last_activity'], $a['id']]);
+    return $rows;
+}
+
+function patients_list(PDO $db, array $query): array
+{
+    $rows = [];
+    foreach (q($db, ADMISSION_SELECT . ' WHERE a.id = (SELECT MAX(z.id) FROM admissions z WHERE z.patient_id = p.id)')->fetchAll() as $r) {
+        $adm = admission_public($r);
+        $p = $adm['patient'];
+        $p['admissions_count'] = $adm['admissions_count'];
+        $p['status'] = $adm['status'];
+        $p['admission_id'] = $adm['id'];
+        $p['admitted_at'] = $adm['admitted_at'];
+        $p['discharged_at'] = $adm['discharged_at'];
+        $p['room_number'] = $adm['room_number'];
+        $p['bed_number'] = $adm['bed_number'];
+        $p['last_activity'] = $adm['last_activity'];
+        $rows[] = $p;
+    }
+    $needle = isset($query['q']) && is_string($query['q']) ? mb_strtolower(trim($query['q'])) : '';
+    $status = isset($query['status']) && is_string($query['status']) ? strtoupper(trim($query['status'])) : '';
+    $rows = array_filter($rows, function ($p) use ($needle, $status) {
+        if ($status !== '' && $p['status'] !== $status) return false;
+        if ($needle === '') return true;
+        $hay = mb_strtolower($p['first_name'] . ' ' . $p['last_name'] . ' ' . $p['contact_number']);
+        return mb_strpos($hay, $needle) !== false;
+    });
+    usort($rows, fn($a, $b) => [$b['last_activity'], $b['id']] <=> [$a['last_activity'], $a['id']]);
+    return array_values($rows);
+}
+
+// ------------------------------------------------------------ nurse workflow
+
+function parse_target(array $body): array
+{
+    $errors = [];
+    $roomId = v_positive_int($body['room_id'] ?? null);
+    $bedId = v_positive_int($body['bed_id'] ?? null);
+    if (!$roomId) $errors['room_id'] = 'Select a room first.';
+    if (!$bedId) $errors['bed_id'] = ($roomId ? 'Select a vacant bed in the room.' : 'Select a room before selecting a bed.');
+    if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
+    return [$roomId, $bedId];
+}
+
+function admission_lock(PDO $db, int $id): array
+{
+    $adm = q($db, 'SELECT id, patient_id, status FROM admissions WHERE id = ?' . occuaid_lock_clause(), [$id])->fetch();
+    if (!$adm) throw new HttpError(404, 'Admission not found.');
+    return $adm;
+}
+
+function admission_result(PDO $db, int $id): array
+{
+    $row = q($db, ADMISSION_SELECT . ' WHERE a.id = ?', [$id])->fetch();
+    return admission_public($row);
+}
+
+function race_lost(PDOException $e): HttpError
+{
+    return new HttpError(409, 'That bed was just taken by another request. Choose another bed.');
+}
+
+function admissions_assign(PDO $db, array $user, int $id, array $body): array
+{
+    [$roomId, $bedId] = parse_target($body);
+    occuaid_tx($db, function () use ($db, $user, $id, $roomId, $bedId, $body) {
+        $adm = admission_lock($db, $id);
+        if ($adm['status'] !== 'AWAITING_PLACEMENT') {
+            throw new HttpError(409, 'Only admissions awaiting placement can be assigned. Use move for admitted patients.');
+        }
+        $patient = q($db, 'SELECT * FROM patients WHERE id = ?', [$adm['patient_id']])->fetch();
+        [$room, $bed, $occupants] = alloc_lock_target($db, $roomId, $bedId, $id);
+        alloc_require_confirmation(alloc_warnings($patient, $room, $occupants), $body);
+        $now = occuaid_now();
+        try {
+            $n = q($db, "UPDATE placements SET bed_id = ?, room_id = ?, status = 'ACTIVE', placed_at = ?, created_by = ?
+                          WHERE admission_id = ? AND status = 'AWAITING_PLACEMENT'", [$bedId, $roomId, $now, $user['id'], $id])->rowCount();
+            if ($n !== 1) throw new HttpError(409, 'Admission is no longer awaiting placement.');
+            q($db, "UPDATE admissions SET status = 'ADMITTED' WHERE id = ?", [$id]);
+        } catch (PDOException $e) {
+            if (occuaid_is_duplicate($e)) throw race_lost($e);
+            throw $e;
+        }
+    });
+    return admission_result($db, $id);
+}
+
+function admissions_move(PDO $db, array $user, int $id, array $body): array
+{
+    [$roomId, $bedId] = parse_target($body);
+    occuaid_tx($db, function () use ($db, $user, $id, $roomId, $bedId, $body) {
+        $adm = admission_lock($db, $id);
+        if ($adm['status'] !== 'ADMITTED') {
+            throw new HttpError(409, 'Only admitted patients can be moved.');
+        }
+        $cur = q($db, "SELECT id, bed_id FROM placements WHERE admission_id = ? AND status = 'ACTIVE'" . occuaid_lock_clause(), [$id])->fetch();
+        if (!$cur) throw new HttpError(409, 'Admission has no active placement.');
+        if ((int)$cur['bed_id'] === $bedId) throw new HttpError(409, 'The patient is already in that bed.');
+        $patient = q($db, 'SELECT * FROM patients WHERE id = ?', [$adm['patient_id']])->fetch();
+        [$room, $bed, $occupants] = alloc_lock_target($db, $roomId, $bedId, $id);
+        alloc_require_confirmation(alloc_warnings($patient, $room, $occupants), $body);
+        $now = occuaid_now();
+        try {
+            q($db, "UPDATE placements SET status = 'MOVED', ended_at = ? WHERE id = ?", [$now, $cur['id']]);
+            q($db, "INSERT INTO placements (admission_id, bed_id, room_id, status, placed_at, ended_at, created_by)
+                    VALUES (?, ?, ?, 'ACTIVE', ?, NULL, ?)", [$id, $bedId, $roomId, $now, $user['id']]);
+        } catch (PDOException $e) {
+            if (occuaid_is_duplicate($e)) throw race_lost($e);
+            throw $e;
+        }
+    });
+    return admission_result($db, $id);
+}
+
+function admissions_discharge(PDO $db, int $id): array
+{
+    occuaid_tx($db, function () use ($db, $id) {
+        $adm = admission_lock($db, $id);
+        if ($adm['status'] !== 'ADMITTED') {
+            throw new HttpError(409, 'Only admitted patients can be discharged.');
+        }
+        $now = occuaid_now();
+        $n = q($db, "UPDATE placements SET status = 'DISCHARGED', ended_at = ? WHERE admission_id = ? AND status = 'ACTIVE'",
+            [$now, $id])->rowCount();
+        if ($n !== 1) throw new HttpError(409, 'Admission has no active placement.');
+        q($db, "UPDATE admissions SET status = 'DISCHARGED', discharged_at = ? WHERE id = ?", [$now, $id]);
+    });
+    return admission_result($db, $id);
+}
+
+/** Placement history of one admission, oldest first. */
+function admission_placements(PDO $db, int $id): array
+{
+    if (!q($db, 'SELECT id FROM admissions WHERE id = ?', [$id])->fetch()) throw new HttpError(404, 'Admission not found.');
+    $rows = q($db, 'SELECT pl.id, pl.admission_id, pl.status, pl.placed_at, pl.ended_at, pl.room_id, pl.bed_id, r.room_number, b.bed_number
+                       FROM placements pl
+                       LEFT JOIN rooms r ON r.id = pl.room_id
+                       LEFT JOIN beds b ON b.id = pl.bed_id
+                      WHERE pl.admission_id = ? ORDER BY pl.id', [$id])->fetchAll();
+    return array_map(fn($r) => [
+        'id' => (int)$r['id'], 'admission_id' => (int)$r['admission_id'], 'status' => $r['status'],
+        'placed_at' => $r['placed_at'], 'ended_at' => $r['ended_at'],
+        'room_id' => $r['room_id'] === null ? null : (int)$r['room_id'], 'room_number' => $r['room_number'],
+        'bed_id' => $r['bed_id'] === null ? null : (int)$r['bed_id'], 'bed_number' => $r['bed_number'] === null ? null : (int)$r['bed_number'],
+    ], $rows);
+}

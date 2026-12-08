@@ -1,43 +1,131 @@
 <?php
-// SQLite connection for the Occuaid PHP backend (PDO).
-// Uses ../hospital.db by default; override with the OCCUAID_DB env var.
+// Database layer. MySQL 8 is the system of record (PDO). SQLite is only a
+// test and local-development mirror, selected when OCCUAID_DB is set, or when
+// DB_HOST is unset and the app is not running on Vercel.
+require_once __DIR__ . '/http.php';
+
+class DatabaseNotConfigured extends RuntimeException
+{
+}
+
+function occuaid_env(string $key): ?string
+{
+    $v = getenv($key);
+    if ($v === false || $v === '') $v = $_SERVER[$key] ?? $_ENV[$key] ?? null;
+    return ($v === null || $v === '' || $v === false) ? null : (string)$v;
+}
+
+function occuaid_driver(): string
+{
+    if (occuaid_env('OCCUAID_DB') !== null) return 'sqlite';
+    if (occuaid_env('DB_HOST') !== null) return 'mysql';
+    if (occuaid_env('VERCEL') === null) return 'sqlite';
+    throw new DatabaseNotConfigured('database_not_configured');
+}
+
+/** Row-lock suffix. SQLite has no row locks; BEGIN IMMEDIATE serialises writers. */
+function occuaid_lock_clause(): string
+{
+    return occuaid_driver() === 'mysql' ? ' FOR UPDATE' : '';
+}
+
+/** Current Asia/Manila time as 'Y-m-d H:i:s'. Business timestamps always come from here. */
+function occuaid_now_dt(): DateTimeImmutable
+{
+    return new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
+}
+
+function occuaid_now(): string
+{
+    return occuaid_now_dt()->format('Y-m-d H:i:s');
+}
 
 function occuaid_db(): PDO
 {
     static $pdo = null;
-    if ($pdo !== null) {
-        return $pdo;
-    }
+    if ($pdo !== null) return $pdo;
 
-    $path = getenv('OCCUAID_DB') ?: __DIR__ . '/../hospital.db';
-    $pdo = new PDO('sqlite:' . $path);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-    $pdo->exec('PRAGMA foreign_keys = ON');
-
-    $exists = $pdo->query(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'room_types'"
-    )->fetch();
-    if (!$exists) {
-        $pdo->exec(file_get_contents(__DIR__ . '/../schema.sql'));
+    $driver = occuaid_driver();
+    if ($driver === 'mysql') {
+        $port = occuaid_env('DB_PORT') ?? '3306';
+        $dsn = 'mysql:host=' . occuaid_env('DB_HOST') . ';port=' . $port
+            . ';dbname=' . (occuaid_env('DB_NAME') ?? 'occuaid') . ';charset=utf8mb4';
+        $options = [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ];
+        $ca = occuaid_env('DB_SSL_CA');
+        if ($ca !== null) $options[PDO::MYSQL_ATTR_SSL_CA] = $ca;
+        $conn = new PDO($dsn, occuaid_env('DB_USER') ?? '', occuaid_env('DB_PASS') ?? '', $options);
+        $conn->exec("SET time_zone = '+08:00'");
+    } else {
+        $path = occuaid_env('OCCUAID_DB') ?? __DIR__ . '/../hospital.db';
+        $conn = new PDO('sqlite:' . $path, null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_TIMEOUT => 10,
+        ]);
+        $conn->exec('PRAGMA busy_timeout = 10000');
+        $conn->exec('PRAGMA foreign_keys = ON');
+        try {
+            $conn->query('PRAGMA journal_mode = WAL')->fetchAll();
+        } catch (Throwable $e) {
+            // WAL is an optimisation only.
+        }
     }
-    occuaid_migrate($pdo);
+    require_once __DIR__ . '/bootstrap.php';
+    occuaid_bootstrap($conn, $driver);
+    $pdo = $conn;
     return $pdo;
 }
 
-/** Apply migrations/001_beds.sql once (detected by admissions.bed_id). */
-function occuaid_migrate(PDO $pdo): void
+function occuaid_begin(PDO $db): void
 {
-    $cols = $pdo->query('PRAGMA table_info(admissions)')->fetchAll();
-    foreach ($cols as $c) {
-        if ($c['name'] === 'bed_id') return;
-    }
-    $pdo->exec('BEGIN IMMEDIATE');
+    // IMMEDIATE takes the SQLite write lock up front so checks and writes agree.
+    $db->exec(occuaid_driver() === 'mysql' ? 'START TRANSACTION' : 'BEGIN IMMEDIATE');
+}
+
+function occuaid_commit(PDO $db): void
+{
+    $db->exec('COMMIT');
+}
+
+function occuaid_rollback(PDO $db): void
+{
     try {
-        $pdo->exec(file_get_contents(__DIR__ . '/../migrations/001_beds.sql'));
-        $pdo->exec('COMMIT');
+        $db->exec('ROLLBACK');
     } catch (Throwable $e) {
-        $pdo->exec('ROLLBACK');
-        throw $e;
+        // No transaction left to roll back.
+    }
+}
+
+function occuaid_is_duplicate(Throwable $e): bool
+{
+    if (!$e instanceof PDOException) return false;
+    return (($e->errorInfo[1] ?? 0) === 1062) || strpos($e->getMessage(), 'UNIQUE constraint failed') !== false;
+}
+
+function occuaid_is_retryable(Throwable $e): bool
+{
+    if (!$e instanceof PDOException) return false;
+    $code = $e->errorInfo[1] ?? 0;
+    return $code === 1213 || $code === 1205 || stripos($e->getMessage(), 'database is locked') !== false;
+}
+
+/** Run $fn in a transaction. Rolls back on any throwable; retries deadlocks twice. */
+function occuaid_tx(PDO $db, callable $fn)
+{
+    for ($attempt = 1;; $attempt++) {
+        occuaid_begin($db);
+        try {
+            $result = $fn();
+            occuaid_commit($db);
+            return $result;
+        } catch (Throwable $e) {
+            occuaid_rollback($db);
+            if ($attempt < 3 && occuaid_is_retryable($e)) continue;
+            throw $e;
+        }
     }
 }

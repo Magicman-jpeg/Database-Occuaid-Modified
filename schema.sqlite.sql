@@ -1,0 +1,110 @@
+-- Occuaid schema for SQLite. Test and local-development mirror of
+-- schema.mysql.sql (same tables and columns). Business timestamps are
+-- written by PHP in Asia/Manila. Statements end with a semicolon at the end
+-- of a line; do not put semicolons inside comments or strings.
+
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  username      TEXT NOT NULL UNIQUE,
+  email         TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  full_name     TEXT NOT NULL,
+  role          TEXT NOT NULL CHECK (role IN ('admitting_staff','supervisor_nurse','hospital_admin')),
+  is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+  created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id    INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions (user_id);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  username     TEXT NOT NULL,
+  attempted_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_login_attempts_user ON login_attempts (username, attempted_at);
+
+CREATE TABLE IF NOT EXISTS room_types (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  name              TEXT NOT NULL UNIQUE,
+  category          TEXT NOT NULL CHECK (category IN ('ICU','PRIVATE','ISOLATION','WARD','SEMI_PRIVATE')),
+  ward_kind         TEXT NULL CHECK (ward_kind IS NULL OR ward_kind IN ('MALE','FEMALE','GIRL_KID','BOY_KID')),
+  default_beds      INTEGER NOT NULL CHECK (default_beds BETWEEN 1 AND 8),
+  default_amenities TEXT NOT NULL,
+  is_isolation_unit INTEGER NOT NULL DEFAULT 0 CHECK (is_isolation_unit IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS rooms (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_number    TEXT NOT NULL UNIQUE,
+  room_type_id   INTEGER NOT NULL REFERENCES room_types (id),
+  bed_capacity   INTEGER NOT NULL CHECK (bed_capacity BETWEEN 1 AND 8),
+  amenities      TEXT NOT NULL,
+  is_maintenance INTEGER NOT NULL DEFAULT 0 CHECK (is_maintenance IN (0, 1)),
+  is_active      INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+  created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS beds (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id    INTEGER NOT NULL REFERENCES rooms (id),
+  bed_number INTEGER NOT NULL,
+  UNIQUE (room_id, bed_number)
+);
+
+CREATE TABLE IF NOT EXISTS patients (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  first_name     TEXT NOT NULL,
+  last_name      TEXT NOT NULL,
+  birth_date     TEXT NOT NULL,
+  sex            TEXT NOT NULL CHECK (sex IN ('M','F')),
+  contact_number TEXT NOT NULL,
+  is_contagious  INTEGER NOT NULL DEFAULT 0 CHECK (is_contagious IN (0, 1)),
+  is_critical    INTEGER NOT NULL DEFAULT 0 CHECK (is_critical IN (0, 1)),
+  created_at     TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_patients_lookup ON patients (birth_date, contact_number, last_name, first_name);
+
+CREATE TABLE IF NOT EXISTS admissions (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  patient_id    INTEGER NOT NULL REFERENCES patients (id),
+  admitted_at   TEXT NOT NULL,
+  status        TEXT NOT NULL CHECK (status IN ('AWAITING_PLACEMENT','ADMITTED','DISCHARGED')),
+  discharged_at TEXT NULL,
+  created_by    INTEGER NOT NULL REFERENCES users (id),
+  CHECK ((status = 'DISCHARGED' AND discharged_at IS NOT NULL)
+      OR (status <> 'DISCHARGED' AND discharged_at IS NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_admissions_one_open ON admissions (patient_id) WHERE status <> 'DISCHARGED';
+
+CREATE INDEX IF NOT EXISTS ix_admissions_status ON admissions (status);
+
+CREATE TABLE IF NOT EXISTS placements (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  admission_id INTEGER NOT NULL REFERENCES admissions (id),
+  bed_id       INTEGER NULL REFERENCES beds (id),
+  room_id      INTEGER NULL REFERENCES rooms (id),
+  status       TEXT NOT NULL CHECK (status IN ('AWAITING_PLACEMENT','ACTIVE','MOVED','DISCHARGED')),
+  placed_at    TEXT NOT NULL,
+  ended_at     TEXT NULL,
+  created_by   INTEGER NOT NULL REFERENCES users (id),
+  CHECK ((status = 'AWAITING_PLACEMENT' AND bed_id IS NULL AND room_id IS NULL)
+      OR (status <> 'AWAITING_PLACEMENT' AND bed_id IS NOT NULL AND room_id IS NOT NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_placements_one_active_bed ON placements (bed_id) WHERE status = 'ACTIVE';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_placements_one_open ON placements (admission_id) WHERE status IN ('AWAITING_PLACEMENT', 'ACTIVE');
+
+CREATE INDEX IF NOT EXISTS ix_placements_admission ON placements (admission_id);
+
+CREATE INDEX IF NOT EXISTS ix_placements_room ON placements (room_id);

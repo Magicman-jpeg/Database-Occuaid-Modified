@@ -1,0 +1,92 @@
+<?php
+// Schema creation and first-run seed. Idempotent: the schema uses IF NOT
+// EXISTS, and seeding runs only when room_types / users are empty.
+
+function occuaid_apply_schema(PDO $db, string $driver): void
+{
+    $file = __DIR__ . '/../schema.' . ($driver === 'mysql' ? 'mysql' : 'sqlite') . '.sql';
+    $sql = preg_replace('/^\s*--.*$/m', '', (string)file_get_contents($file));
+    foreach (explode(';', $sql) as $stmt) {
+        if (trim($stmt) !== '') $db->exec($stmt);
+    }
+}
+
+function occuaid_bootstrap(PDO $db, string $driver): void
+{
+    try {
+        $counts = $db->query('SELECT (SELECT COUNT(*) FROM users) AS u, (SELECT COUNT(*) FROM room_types) AS t')->fetch();
+    } catch (PDOException $e) {
+        occuaid_apply_schema($db, $driver);
+        $counts = $db->query('SELECT (SELECT COUNT(*) FROM users) AS u, (SELECT COUNT(*) FROM room_types) AS t')->fetch();
+    }
+    if ((int)$counts['u'] === 0) occuaid_seed_users($db);
+    if ((int)$counts['t'] === 0) {
+        try {
+            occuaid_seed_rooms($db);
+        } catch (PDOException $e) {
+            // Another request seeded first (unique name violation). Nothing to do.
+            if (!occuaid_is_duplicate($e)) throw $e;
+        }
+    }
+}
+
+/**
+ * Test accounts. Hashes are computed here at install time, never stored in
+ * source. Set OCCUAID_SEED_PASSWORD to use one password for all three.
+ */
+function occuaid_seed_users(PDO $db): void
+{
+    $override = occuaid_env('OCCUAID_SEED_PASSWORD');
+    $accounts = [
+        ['admitting', 'admitting@occuaid.local', 'Admitting Staff', 'admitting_staff', 'Admitting2025!'],
+        ['supervisor', 'supervisor@occuaid.local', 'Supervisor Nurse', 'supervisor_nurse', 'Supervisor2025!'],
+        ['admin', 'admin@occuaid.local', 'Hospital Administrator', 'hospital_admin', 'Admin2025!'],
+    ];
+    $now = occuaid_now();
+    foreach ($accounts as [$username, $email, $name, $role, $password]) {
+        try {
+            q($db, 'INSERT INTO users (username, email, password_hash, full_name, role, is_active, created_at)
+                    VALUES (?, ?, ?, ?, ?, 1, ?)',
+                [$username, $email, password_hash($override ?? $password, PASSWORD_DEFAULT), $name, $role, $now]);
+        } catch (PDOException $e) {
+            if (!occuaid_is_duplicate($e)) throw $e;
+        }
+    }
+}
+
+/** 9 room types, 32 rooms, 68 beds. */
+function occuaid_seed_rooms(PDO $db): void
+{
+    $icu = 'Medical equipment and essential facilities';
+    $private = 'Television, couch, private comfort room';
+    $ward = 'Chairs, common comfort room';
+    $semi = 'Couch, common comfort room';
+    // name, category, ward_kind, beds, amenities, isolation, room prefix, first number, room count
+    $types = [
+        ['ICU Single', 'ICU', null, 1, $icu, 0, 'ICU-S', 1, 3],
+        ['ICU Three-Bed', 'ICU', null, 3, $icu, 0, 'ICU-T', 1, 3],
+        ['Isolation', 'ISOLATION', null, 1, $private, 1, 'ISO-', 1, 2],
+        ['Private', 'PRIVATE', null, 1, $private, 0, 'PVT-', 101, 10],
+        ['Male Ward', 'WARD', 'MALE', 4, $ward, 0, 'MW-', 1, 2],
+        ['Female Ward', 'WARD', 'FEMALE', 4, $ward, 0, 'FW-', 1, 2],
+        ['Girl Kid Ward', 'WARD', 'GIRL_KID', 4, $ward, 0, 'GW-', 1, 2],
+        ['Boy Kid Ward', 'WARD', 'BOY_KID', 4, $ward, 0, 'BW-', 1, 2],
+        ['Semi-Private', 'SEMI_PRIVATE', null, 2, $semi, 0, 'SP-', 1, 6],
+    ];
+    $now = occuaid_now();
+    occuaid_tx($db, function () use ($db, $types, $now) {
+        foreach ($types as [$name, $cat, $kind, $beds, $amen, $iso, $prefix, $first, $count]) {
+            q($db, 'INSERT INTO room_types (name, category, ward_kind, default_beds, default_amenities, is_isolation_unit)
+                    VALUES (?, ?, ?, ?, ?, ?)', [$name, $cat, $kind, $beds, $amen, $iso]);
+            $typeId = (int)$db->lastInsertId();
+            for ($i = 0; $i < $count; $i++) {
+                q($db, 'INSERT INTO rooms (room_number, room_type_id, bed_capacity, amenities, is_maintenance, is_active, created_at)
+                        VALUES (?, ?, ?, ?, 0, 1, ?)', [$prefix . ($first + $i), $typeId, $beds, $amen, $now]);
+                $roomId = (int)$db->lastInsertId();
+                for ($b = 1; $b <= $beds; $b++) {
+                    q($db, 'INSERT INTO beds (room_id, bed_number) VALUES (?, ?)', [$roomId, $b]);
+                }
+            }
+        }
+    });
+}
