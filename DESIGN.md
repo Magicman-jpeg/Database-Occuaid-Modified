@@ -1,6 +1,6 @@
 # Occuaid Design System
 
-Calm clinical interface for hospital staff. Operate mode: scanability and precision over expression. The deployed client lives in `docs/` (tokens in `docs/css/style.css`). `public/` is ported to the same system separately.
+Calm clinical interface for hospital staff. Operate mode: scanability and precision over expression. The client lives in `public/` (tokens in `public/style.css`).
 
 ## 1. Principles
 

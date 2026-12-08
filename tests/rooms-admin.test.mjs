@@ -47,7 +47,7 @@ for (let i = 0; i < 3; i++) {
   const rr = await nurse.post(`/api/admissions/${p.admission_id}/assign`, { room_id: room.id, bed_id: room.beds.find((b) => !b.occupied).id });
   if (rr.status !== 200) throw new Error('assign failed ' + show(rr));
   placed.push(p);
-  const want = ['Available', 'Near Full', 'Full'][i];
+  const want = ['Near Full', 'Near Full', 'Full'][i];
   const room2 = await roomByNumber(nurse, 'TST-1');
   check(`TST-1 with ${i + 1}/3 beds taken is ${want}`, room2.status === want, room2.status);
 }

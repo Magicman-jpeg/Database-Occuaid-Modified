@@ -3,11 +3,49 @@
   "framework": null,
   "buildCommand": null,
   "installCommand": null,
-  "outputDirectory": "docs",
+  "outputDirectory": "public",
   "functions": {
-    "api/*.php": { "runtime": "vercel-php@0.7.4" }
+    "api/*.php": {
+      "runtime": "vercel-php@0.7.4",
+      "includeFiles": "{php/**,schema.mysql.sql}"
+    }
   },
   "rewrites": [
-    { "source": "/api/:route*", "destination": "/api/index.php?route=:route*" }
+    {
+      "source": "/api/:route*",
+      "destination": "/api/index.php?route=:route*"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ]
+    },
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ]
+    }
   ]
 }

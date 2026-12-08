@@ -3,3 +3,6 @@ hospital.db-shm
 hospital.db-wal
 node_modules
 .agents
+tests
+docs/paper
+.scratch-*

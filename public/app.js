@@ -1,682 +1,1027 @@
-// =============================================================
-//  Occuaid dashboard — connected client logic (Fetch API)
-//  Pages: Dashboard, Patients, Admissions
-// =============================================================
-const $  = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+'use strict';
+/* Occuaid front end: one hash-routed single page app for all roles.
+   Every screen is driven by the PHP API. The server decides what each role may do;
+   this file only hides controls a role cannot use. */
 
-function escapeHTML(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;');
-}
-
-function formatDate(str) {
-  if (!str) return '—';
-  try {
-    return new Date(str).toLocaleDateString('en-PH', {
-      year: 'numeric', month: 'short', day: 'numeric',
-      hour: '2-digit', minute: '2-digit'
-    });
-  } catch { return str; }
-}
-
-const api = {
-  async get(url)         { return handle(await fetch(url)); },
-  async post(url, body)  { return handle(await fetch(url, { method: 'POST', headers: json(), body: JSON.stringify(body) })); },
-  async patch(url, body) { return handle(await fetch(url, { method: 'PATCH', headers: json(), body: body ? JSON.stringify(body) : undefined })); },
+const ROLES = {
+  admitting_staff: 'Admitting Staff',
+  supervisor_nurse: 'Supervisor Nurse',
+  hospital_admin: 'Hospital Admin',
 };
-const json = () => ({ 'Content-Type': 'application/json' });
-async function handle(response) {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
-  return data;
+const ROUTES = {
+  home: { label: 'Home', roles: ['admitting_staff', 'supervisor_nurse', 'hospital_admin'] },
+  capacity: { label: 'Capacity', roles: ['admitting_staff', 'supervisor_nurse', 'hospital_admin'] },
+  patients: { label: 'Patients', roles: ['admitting_staff', 'supervisor_nurse'] },
+  admissions: { label: 'Admissions', roles: ['admitting_staff', 'supervisor_nurse'] },
+  rooms: { label: 'Room Management', roles: ['hospital_admin'] },
+};
+const REFRESH_MS = 15000;
+
+const state = { user: null, view: null, token: 0, timer: null, types: null };
+const appEl = document.getElementById('app');
+const dialogRoot = document.getElementById('dialog-root');
+const toastRegion = document.getElementById('toast-region');
+
+// ------------------------------------------------------------------ helpers
+
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+function toast(message, kind = 'ok') {
+  const el = document.createElement('div');
+  el.className = 'toast toast--' + (kind === 'err' ? 'err' : 'ok');
+  el.textContent = message;
+  toastRegion.appendChild(el);
+  setTimeout(() => el.remove(), kind === 'err' ? 7000 : 4000);
 }
 
-// ============================================================
-//  ROUTING
-// ============================================================
-const PAGES = ['dashboard', 'patients', 'admissions'];
-let currentPage = 'dashboard';
-
-function getPageFromHash() {
-  const hash = location.hash.replace('#', '');
-  return PAGES.includes(hash) ? hash : 'dashboard';
+async function api(method, path, body) {
+  const headers = {};
+  if (method !== 'GET') headers['X-Requested-With'] = 'occuaid';
+  const opts = { method, headers, credentials: 'same-origin', cache: 'no-store' };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch (e) {
+    return { status: 0, data: { error: 'Cannot reach the server. Check your connection and try again.' }, handled: false };
+  }
+  const data = await res.json().catch(() => ({}));
+  const out = { status: res.status, data, handled: false };
+  if (res.status === 503 && data.error === 'database_not_configured') {
+    out.handled = true;
+    renderSetup();
+  } else if (res.status === 401 && path !== '/api/auth/login' && state.user) {
+    out.handled = true;
+    state.user = null;
+    renderLogin('Your session has ended. Sign in again.');
+  }
+  return out;
 }
 
-function navigateTo(page) {
-  currentPage = page;
-  PAGES.forEach(p => {
-    const el = $(`#page-${p}`);
-    if (el) el.classList.toggle('hidden', p !== page);
-  });
-  // Sidebar links (desktop + mobile)
-  $$('.sidebar__link, .mobile-drawer .sidebar__link').forEach(link => {
-    const active = link.dataset.page === page;
-    link.classList.toggle('sidebar__link--active', active);
-    link.setAttribute('aria-current', active ? 'page' : 'false');
-  });
-  // Load page data
-  if (page === 'dashboard') refreshRooms();
-  if (page === 'patients')   loadPatients();
-  if (page === 'admissions') loadAdmissions();
-  // Close mobile drawer if open
-  closeMobileDrawer();
+const errMsg = (r) => (r.data && (r.data.message || r.data.error)) || 'Something went wrong. Try again.';
+
+function badgeFor(status) {
+  const map = {
+    Available: ['available', '\u2713'],
+    'Near Full': ['warning', '\u25D0'],
+    Full: ['full', '\u25A0'],
+    'Under Maintenance': ['maintenance', '\u2692'],
+  };
+  const [cls, glyph] = map[status] || ['maintenance', '\u2022'];
+  return `<span class="status-badge status-badge--${cls}"><span class="status-glyph" aria-hidden="true">${glyph}</span>${esc(status)}</span>`;
+}
+function cardClass(status) {
+  return { Available: 'available', 'Near Full': 'warning', Full: 'full', 'Under Maintenance': 'maintenance' }[status] || 'maintenance';
+}
+function patientStatusBadge(status) {
+  const map = {
+    AWAITING_PLACEMENT: ['awaiting', '\u29D7', 'Awaiting Placement'],
+    ADMITTED: ['admitted', '\u2713', 'Admitted'],
+    DISCHARGED: ['done', '\u2192', 'Discharged'],
+  };
+  const [cls, glyph, label] = map[status] || ['done', '\u2022', status];
+  return `<span class="status-badge status-badge--${cls}"><span class="status-glyph" aria-hidden="true">${glyph}</span>${label}</span>`;
+}
+function admissionBadges(a) {
+  const map = {
+    AWAITING_PLACEMENT: ['awaiting', '\u29D7', 'Awaiting Placement'],
+    ADMITTED: ['admitted', '\u2713', 'Active'],
+    DISCHARGED: ['done', '\u2192', 'Discharged'],
+  };
+  const [cls, glyph, label] = map[a.status] || ['done', '\u2022', a.status];
+  let html = `<span class="status-badge status-badge--${cls}"><span class="status-glyph" aria-hidden="true">${glyph}</span>${label}</span>`;
+  if (a.moved_count > 0) {
+    html += ` <span class="status-badge status-badge--moved"><span class="status-glyph" aria-hidden="true">\u21C4</span>Moved${a.moved_count > 1 ? ' x' + a.moved_count : ''}</span>`;
+  }
+  return html;
+}
+const fullName = (p) => `${p.first_name} ${p.last_name}`;
+const yesNo = (b) => (b ? 'Yes' : 'No');
+const splitAmenities = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+const dash = (v) => (v === null || v === undefined || v === '' ? '\u2014' : esc(v));
+
+async function roomTypes() {
+  if (state.types) return state.types;
+  const r = await api('GET', '/api/room-types');
+  if (r.status === 200) state.types = r.data;
+  return state.types || [];
 }
 
-window.addEventListener('hashchange', () => {
-  const page = getPageFromHash();
-  if (page !== currentPage) navigateTo(page);
-});
+// ------------------------------------------------------------------ dialogs
 
-// ============================================================
-//  MOBILE DRAWER
-// ============================================================
-const mobileDrawer  = $('#mobile-drawer');
-const mobileOverlay = $('#mobile-overlay');
+let activeDialog = null;
 
-function openMobileDrawer() {
-  mobileDrawer.classList.remove('hidden');
-  mobileOverlay.classList.remove('hidden');
-  requestAnimationFrame(() => mobileDrawer.classList.add('open'));
-  $('#mobile-menu-btn').setAttribute('aria-expanded', 'true');
-  mobileOverlay.setAttribute('aria-hidden', 'false');
-}
-
-function closeMobileDrawer() {
-  mobileDrawer.classList.remove('open');
-  mobileOverlay.classList.add('hidden');
-  mobileDrawer.classList.add('hidden');
-  $('#mobile-menu-btn').setAttribute('aria-expanded', 'false');
-  mobileOverlay.setAttribute('aria-hidden', 'true');
-}
-
-$('#mobile-menu-btn').addEventListener('click', openMobileDrawer);
-$('#mobile-close-btn').addEventListener('click', closeMobileDrawer);
-mobileOverlay.addEventListener('click', closeMobileDrawer);
-
-// Sidebar nav clicks
-$$('[data-page]').forEach(link => {
-  link.addEventListener('click', e => {
-    const page = e.currentTarget.dataset.page;
-    location.hash = page;
-  });
-});
-
-// ============================================================
-//  DASHBOARD
-// ============================================================
-const filters = { type: '', status: '', aircon: false, tv: false, bathroom: false };
-let backgroundStale = false;
-let allRoomTypes = [];
-
-function statusStyle(status, beds, occupied = 0) {
-  if (status === 'Maintenance') return { card: 'room-card--maintenance', badge: 'status-badge--maintenance', bar: 'gauge-fill--neutral', label: 'Maintenance', icon: 'ri-tools-line' };
-  if (status === 'Full' || beds <= 0) return { card: 'room-card--full', badge: 'status-badge--full', bar: 'gauge-fill--red', label: 'Full', icon: 'ri-close-circle-line' };
-  if (beds === 1 && occupied > 0) return { card: 'room-card--warning', badge: 'status-badge--warning', bar: 'gauge-fill--amber', label: 'Near full', icon: 'ri-alert-line' };
-  return { card: 'room-card--available', badge: 'status-badge--available', bar: 'gauge-fill--green', label: 'Available', icon: 'ri-checkbox-circle-line' };
-}
-
-function amenityBadges(room) {
-  const badges = [];
-  if (room.has_aircon)           badges.push('<span class="amenity-badge" title="Aircon"><i class="ri-snowy-line" aria-hidden="true"></i> AC</span>');
-  if (room.has_tv)               badges.push('<span class="amenity-badge" title="TV"><i class="ri-tv-line" aria-hidden="true"></i> TV</span>');
-  if (room.has_private_bathroom) badges.push('<span class="amenity-badge" title="Private bathroom"><i class="ri-shower-line" aria-hidden="true"></i> Bath</span>');
-  if (room.is_isolation_unit)    badges.push('<span class="amenity-badge amenity-badge--iso" title="Isolation unit"><i class="ri-shield-line" aria-hidden="true"></i> Isolation</span>');
-  return badges.length ? `<div class="room-amenities">${badges.join('')}</div>` : '';
-}
-
-function contagionBadge(patient) {
-  return patient.is_contagious
-    ? '<span class="contagion-badge" title="Contagious"><i class="ri-virus-line" aria-hidden="true"></i> Contagious</span>'
-    : '';
-}
-
-function renderStats(rooms) {
-  const usableRooms  = rooms.filter(r => r.status !== 'Maintenance');
-  const usableBeds   = usableRooms.reduce((s, r) => s + Number(r.bed_capacity), 0);
-  const occupied     = usableRooms.reduce((s, r) => s + Number(r.current_occupancy), 0);
-  const admittable   = usableRooms.reduce((s, r) => s + Number(r.beds_available), 0);
-  const fullRooms    = usableRooms.filter(r => r.status === 'Full').length;
-  const isolationRooms = rooms.filter(r => r.is_isolation_unit && r.status !== 'Maintenance');
-  const isoAvailable = isolationRooms.filter(r => r.beds_available > 0).length;
-  const pct = usableBeds ? Math.round(occupied / usableBeds * 100) : 0;
-
-  const barClass = pct >= 90 ? 'gauge-fill--red' : pct >= 70 ? 'gauge-fill--amber' : 'gauge-fill--green';
-
-  const tiles = [
-    { label: 'Usable beds', value: usableBeds, tone: 'metric--blue' },
-    { label: 'Occupied',    value: occupied,    tone: '' },
-    { label: 'Admittable',  value: admittable,  tone: 'metric--green' },
-    { label: 'Full rooms',  value: fullRooms,   tone: fullRooms ? 'metric--red' : '' },
-  ];
-
-  $('#stats').innerHTML = tiles.map((tile, i) => `
-    <div class="metric ${tile.tone}">
-      <div class="metric__top">
-        <p class="metric__label">${tile.label}</p>
-        <span class="metric__index">0${i + 1}</span>
+function openDialog({ title, html, wide = false, alert = false }) {
+  if (activeDialog) activeDialog.close(false);
+  const opener = document.activeElement;
+  const shell = document.createElement('div');
+  shell.className = 'modal-shell';
+  shell.innerHTML = `
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel${wide ? ' modal-panel--wide' : ''}" role="${alert ? 'alertdialog' : 'dialog'}" aria-modal="true" aria-labelledby="dlg-title">
+      <div class="modal-header">
+        <h2 class="modal-title" id="dlg-title">${esc(title)}</h2>
+        <button type="button" class="icon-button" data-close aria-label="Close dialog">\u00D7</button>
       </div>
-      <p class="metric__value">${tile.value}</p>
-    </div>`).join('') + `
-    <div class="occupancy-summary">
-      <div class="occupancy-summary__meta">
-        <span>Occupancy of usable beds</span><span>${pct}%</span>
-        <span class="iso-stat">Isolation beds available: ${isoAvailable}</span>
-      </div>
-      <div class="gauge-track"><div class="gauge-fill ${barClass}" style="width:${pct}%"></div></div>
+      <div class="dlg-body">${html}</div>
     </div>`;
+  const panel = $('.modal-panel', shell);
+  panel.setAttribute('tabindex', '-1');
+  dialogRoot.appendChild(shell);
+  appEl.inert = true;
+  appEl.setAttribute('aria-hidden', 'true');
+
+  const focusables = () => $$('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])', panel)
+    .filter((el) => el.offsetParent !== null);
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); dlg.close(); return; }
+    if (e.key !== 'Tab') return;
+    const f = focusables();
+    if (!f.length) { e.preventDefault(); panel.focus(); return; }
+    const first = f[0];
+    const last = f[f.length - 1];
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
+  document.addEventListener('keydown', onKey);
+  const dlg = {
+    shell,
+    panel,
+    body: $('.dlg-body', panel),
+    focusFirst() { const f = focusables().filter((el) => !el.hasAttribute('data-close')); (f[0] || panel).focus(); },
+    close(restore = true) {
+      document.removeEventListener('keydown', onKey);
+      shell.remove();
+      appEl.inert = false;
+      appEl.removeAttribute('aria-hidden');
+      if (activeDialog === dlg) activeDialog = null;
+      if (restore && opener && document.contains(opener)) opener.focus();
+    },
+  };
+  $('[data-close]', panel).addEventListener('click', () => dlg.close());
+  activeDialog = dlg;
+  return dlg;
 }
 
-function renderRooms(rooms) {
-  const grid  = $('#rooms');
-  const empty = $('#rooms-empty');
-  if (!rooms.length) {
-    grid.innerHTML = '';
-    empty.classList.remove('hidden');
-    return;
-  }
-  empty.classList.add('hidden');
-  grid.innerHTML = rooms.map(room => {
-    const avail = Number(room.beds_available);
-    const cap   = Number(room.bed_capacity);
-    const occ   = Number(room.current_occupancy);
-    const style = statusStyle(room.status, avail, occ);
-    const pct   = cap ? Math.round(occ / cap * 100) : 0;
-
-    const patientRows = (room.patients || []).map(p => `
-      <li class="patient-row ${p.is_contagious ? 'patient-row--contagious' : ''}">
-        <span class="patient-info">
-          ${escapeHTML(p.first_name)} ${escapeHTML(p.last_name)}
-          ${contagionBadge(p)}
-          ${p.bed_number ? `<span class="patient-case">Bed ${Number(p.bed_number)}</span>` : ''}
-          ${p.medical_case ? `<span class="patient-case">${escapeHTML(p.medical_case)}</span>` : ''}
-        </span>
-        <button class="button button--secondary" onclick="discharge(${p.admission_id})" title="Discharge patient">
-          Discharge
-        </button>
-      </li>`).join('');
-
-    const pips = Array.from({ length: cap }, (_, i) =>
-      `<span class="bed-pip${i < occ ? ' bed-pip--on' : ''}"></span>`).join('');
-    const canAdmit = room.status !== 'Maintenance' && avail > 0;
-
-    return `
-      <article class="room-card ${style.card}" aria-label="Room ${escapeHTML(room.room_number)}">
-        <div class="room-card__header">
-          <div>
-            <h3 class="room-card__title">Room ${escapeHTML(room.room_number)}</h3>
-            <p class="room-card__meta">${escapeHTML(room.type_name)}</p>
-          </div>
-          <span class="status-badge ${style.badge}">
-            <i class="${style.icon}" aria-hidden="true"></i> ${style.label}
-          </span>
-        </div>
-        ${amenityBadges(room)}
-        <div class="capacity-line">
-          <span class="capacity-count"><strong>${occ}</strong> / ${cap} beds</span>
-          <span>${pct}% full</span>
-        </div>
-        <div class="bed-pips" aria-hidden="true">${pips}</div>
-        <div class="gauge-track" title="${pct}% occupied">
-          <div class="gauge-fill ${style.bar}" style="width:${pct}%"></div>
-        </div>
-        ${occ > 0 ? `
-        <ul class="patient-list" aria-label="Admitted patients">
-          ${patientRows}
-        </ul>` : `<p class="capacity-note empty-note">No patients currently admitted.</p>`}
-        <button class="room-action" ${canAdmit ? '' : 'disabled'}
-          onclick="openAdmitModal(${room.room_id})"
-          title="${canAdmit ? 'Admit a patient to this room' : 'Room unavailable'}">
-          <i class="ri-user-add-line" aria-hidden="true"></i> Admit to this room
-        </button>
-      </article>`;
-  }).join('');
-}
-
-async function refreshRooms() {
-  try {
-    const params = new URLSearchParams();
-    if (filters.type)    params.set('type',    filters.type);
-    if (filters.status)  params.set('status',  filters.status);
-    if (filters.aircon)  params.set('aircon',  '1');
-    if (filters.tv)      params.set('tv',      '1');
-    if (filters.bathroom) params.set('bathroom', '1');
-
-    const rooms = await api.get('/api/rooms?' + params);
-
-    // Enrich with admitted patients per room
-    const admissions = await api.get('/api/admissions?active=true');
-    const byRoom = {};
-    admissions.forEach(a => {
-      (byRoom[a.room_id] = byRoom[a.room_id] || []).push(a);
-    });
-    rooms.forEach(r => { r.patients = byRoom[r.room_id] || []; });
-
-    renderStats(rooms);
-    renderRooms(rooms);
-    updateClock();
-  } catch (err) {
-    showToast('Error loading rooms: ' + err.message, 'error');
-  }
-}
-
-// ============================================================
-//  PATIENTS PAGE
-// ============================================================
-let allPatients = [];
-let ptFilter    = 'all';
-
-async function loadPatients() {
-  try {
-    allPatients = await api.get('/api/patients');
-    renderPatients();
-  } catch (err) {
-    $('#patients-tbody').innerHTML = `<tr><td colspan="7" class="table-loading">Error: ${escapeHTML(err.message)}</td></tr>`;
-  }
-}
-
-function renderPatients() {
-  const query  = ($('#pt-search').value || '').toLowerCase();
-  const tbody  = $('#patients-tbody');
-  const empty  = $('#patients-empty');
-
-  let rows = allPatients;
-  if (ptFilter !== 'all') {
-    rows = rows.filter(p => p.admission_status === ptFilter);
-  }
-  if (query) {
-    rows = rows.filter(p =>
-      `${p.first_name} ${p.last_name}`.toLowerCase().includes(query) ||
-      (p.medical_case || '').toLowerCase().includes(query)
-    );
-  }
-
-  if (!rows.length) {
-    tbody.innerHTML = '';
-    empty.classList.remove('hidden');
-    return;
-  }
-  empty.classList.add('hidden');
-
-  tbody.innerHTML = rows.map(p => {
-    const statusClass = p.admission_status === 'Admitted' ? 'pt-badge--admitted' : 'pt-badge--discharged';
-    const room = p.room_number
-      ? `<span style="font-family:'IBM Plex Mono',monospace;font-size:.78rem">${escapeHTML(p.room_number)}${p.bed_number ? ' · Bed ' + Number(p.bed_number) : ''}</span>
-         <span style="color:var(--muted);font-size:.72rem"> ${escapeHTML(p.type_name || '')}</span>`
-      : '<span style="color:var(--muted)">—</span>';
-
-    return `<tr>
-      <td><span class="pt-id">#${p.patient_id}</span></td>
-      <td>
-        <span class="pt-name">${escapeHTML(p.first_name)} ${escapeHTML(p.last_name)}</span>
-        ${p.is_contagious ? contagionBadge(p) : ''}
-      </td>
-      <td>${escapeHTML(p.contact_number || '—')}</td>
-      <td><span class="pt-case">${escapeHTML(p.medical_case || '—')}</span></td>
-      <td>${room}</td>
-      <td><span class="pt-badge ${statusClass}">${escapeHTML(p.admission_status)}</span></td>
-      <td style="font-size:.78rem;color:var(--muted)">${formatDate(p.admission_date || p.created_at)}</td>
-    </tr>`;
-  }).join('');
-}
-
-// Patient search & filter tabs
-$('#pt-search').addEventListener('input', renderPatients);
-
-$$('[data-pt-filter]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    ptFilter = btn.dataset.ptFilter;
-    $$('[data-pt-filter]').forEach(b => {
-      b.classList.toggle('filter-tab--active', b === btn);
-      b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
-    });
-    renderPatients();
-  });
-});
-
-// ============================================================
-//  ADMISSIONS PAGE
-// ============================================================
-let allAdmissions = [];
-let admFilter     = 'all';
-
-async function loadAdmissions() {
-  try {
-    allAdmissions = await api.get('/api/admissions?active=false');
-    renderAdmissions();
-  } catch (err) {
-    $('#admissions-tbody').innerHTML = `<tr><td colspan="7" class="table-loading">Error: ${escapeHTML(err.message)}</td></tr>`;
-  }
-}
-
-function renderAdmissions() {
-  const tbody = $('#admissions-tbody');
-  const empty = $('#admissions-empty');
-
-  let rows = allAdmissions;
-  if (admFilter !== 'all') {
-    rows = rows.filter(a => a.status === admFilter);
-  }
-
-  if (!rows.length) {
-    tbody.innerHTML = '';
-    empty.classList.remove('hidden');
-    return;
-  }
-  empty.classList.add('hidden');
-
-  tbody.innerHTML = rows.map(a => {
-    const statusClass = a.status === 'Active' ? 'adm-badge--active' : 'adm-badge--discharged';
-    return `<tr>
-      <td><span class="pt-id">#${a.admission_id}</span></td>
-      <td>
-        <span class="pt-name">${escapeHTML(a.first_name)} ${escapeHTML(a.last_name)}</span>
-        ${a.is_contagious ? contagionBadge(a) : ''}
-      </td>
-      <td style="font-family:'IBM Plex Mono',monospace;font-size:.82rem">${escapeHTML(a.room_number)}${a.bed_number ? ' · Bed ' + Number(a.bed_number) : ''}</td>
-      <td style="color:var(--muted);font-size:.82rem">${escapeHTML(a.type_name)}</td>
-      <td style="font-size:.78rem;color:var(--muted)">${formatDate(a.admission_date)}</td>
-      <td style="font-size:.78rem;color:var(--muted)">${formatDate(a.discharge_date)}</td>
-      <td><span class="adm-badge ${statusClass}">${escapeHTML(a.status)}</span></td>
-    </tr>`;
-  }).join('');
-}
-
-// Admissions filter tabs
-$$('[data-adm-filter]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    admFilter = btn.dataset.admFilter;
-    $$('[data-adm-filter]').forEach(b => {
-      b.classList.toggle('filter-tab--active', b === btn);
-      b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
-    });
-    renderAdmissions();
-  });
-});
-
-// ============================================================
-//  DASHBOARD FILTER WIRING
-// ============================================================
-$('#f-type').addEventListener('change', e => { filters.type = e.target.value; refreshRooms(); });
-$('#f-status').addEventListener('change', e => { filters.status = e.target.value; refreshRooms(); });
-$('#f-aircon').addEventListener('change', e => { filters.aircon = e.target.checked; refreshRooms(); });
-$('#f-tv').addEventListener('change', e => { filters.tv = e.target.checked; refreshRooms(); });
-$('#f-bathroom').addEventListener('change', e => { filters.bathroom = e.target.checked; refreshRooms(); });
-
-$('#f-clear').addEventListener('click', () => {
-  filters.type = ''; filters.status = '';
-  filters.aircon = false; filters.tv = false; filters.bathroom = false;
-  $('#f-type').value = '';
-  $('#f-status').value = '';
-  $('#f-aircon').checked = false;
-  $('#f-tv').checked = false;
-  $('#f-bathroom').checked = false;
-  refreshRooms();
-});
-
-$('#refresh-btn').addEventListener('click', () => refreshRooms());
-
-// ============================================================
-//  MODAL — Admit patient (room first, then bed)
-//
-//  Step 1  GET  /api/rooms/eligible?contagious=   → room select
-//  Step 2  GET  /api/rooms/:id/beds?contagious=   → bed select
-//  Step 3  POST /api/admissions { …, room_id, bed_id }
-//
-//  The bed select stays disabled until a room is chosen, and is
-//  cleared whenever the room or the contagious flag changes.
-//  Request counters drop responses that arrive after the user
-//  has already changed the selection.
-// ============================================================
-const modal     = $('#modal');
-const admitForm = $('#admit-form');
-const roomSel   = $('#room_id');
-const bedSel    = $('#bed_id');
-const bedHint   = $('#bed-label-hint');
-const contagiousChk = $('#is_contagious');
-const contagionWarn = $('#contagion-warning');
-const modalErr  = $('#modal-error');
-const amenitiesPreview = $('#room-amenities-preview');
-
-const allocation = {
-  rooms: [],        // eligible rooms for the current patient
-  roomReq: 0,       // latest room-list request id
-  bedReq: 0,        // latest bed-list request id
-};
-
-const contagiousQuery = () => (contagiousChk.checked ? '?contagious=1' : '');
-
-function showModalError(message) {
-  modalErr.textContent = message;
-  modalErr.classList.remove('hidden');
-}
-function clearModalError() {
-  modalErr.textContent = '';
-  modalErr.classList.add('hidden');
-}
-
-/** Lock the bed select. Called whenever there is no valid room. */
-function resetBedSelect(placeholder = 'Select a room first…', hint = '(select a room first)') {
-  allocation.bedReq++;                 // ignore any bed request still in flight
-  bedSel.innerHTML = `<option value="">${escapeHTML(placeholder)}</option>`;
-  bedSel.value = '';
-  bedSel.disabled = true;
-  bedHint.textContent = hint;
-}
-
-/** Step 1: load rooms this patient may enter. Keeps the room if it is still eligible. */
-async function loadEligibleRooms() {
-  const req = ++allocation.roomReq;
-  const keep = roomSel.value;
-  roomSel.disabled = true;
-  try {
-    const rooms = await api.get('/api/rooms/eligible' + contagiousQuery());
-    if (req !== allocation.roomReq) return;
-    allocation.rooms = rooms;
-    roomSel.innerHTML = '<option value="">Select a room…</option>' +
-      rooms.map(r => `<option value="${r.room_id}">${escapeHTML(r.room_number)} — ${escapeHTML(r.type_name)} (${r.beds_available} bed${r.beds_available !== 1 ? 's' : ''} free)</option>`).join('');
-    if (!rooms.length) {
-      roomSel.innerHTML = `<option value="">${contagiousChk.checked ? 'No empty Isolation room available' : 'No room has a free bed'}</option>`;
+function setFieldErrors(panel, errors) {
+  $$('.field-error[data-err]', panel).forEach((p) => { p.textContent = ''; p.hidden = true; });
+  $$('[aria-invalid]', panel).forEach((el) => { el.removeAttribute('aria-invalid'); });
+  const loose = [];
+  for (const [key, msg] of Object.entries(errors || {})) {
+    const p = $(`.field-error[data-err="${key}"]`, panel);
+    if (p) {
+      p.textContent = msg;
+      p.hidden = false;
+      const input = $(`[name="${key}"]`, panel);
+      if (input) input.setAttribute('aria-invalid', 'true');
+    } else {
+      loose.push(msg);
     }
-    roomSel.value = rooms.some(r => String(r.room_id) === keep) ? keep : '';
-  } catch (err) {
-    if (req !== allocation.roomReq) return;
-    allocation.rooms = [];
-    roomSel.innerHTML = '<option value="">Rooms could not be loaded</option>';
-    showModalError(err.message);
-  } finally {
-    if (req === allocation.roomReq) roomSel.disabled = false;
   }
-  await onRoomChange();
+  const first = $('[aria-invalid="true"]', panel);
+  if (first) first.focus();
+  return loose;
+}
+const errSlot = (key) => `<p class="field-error" data-err="${key}" role="alert" hidden></p>`;
+
+function setAlert(panel, kind, html) {
+  const box = $('[data-alert]', panel);
+  if (!box) return;
+  if (!html) { box.className = ''; box.innerHTML = ''; return; }
+  box.className = 'alert alert--' + kind;
+  box.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+  box.innerHTML = html;
 }
 
-/** Room changed or cleared: reset the bed select, then load beds for the new room. */
-async function onRoomChange() {
-  clearModalError();
-  updateAmenityPreview();
-  const roomId = Number(roomSel.value);
-  if (!roomId) { resetBedSelect(); return; }
+function setPending(btn, pending, label) {
+  btn.disabled = pending;
+  if (label) btn.textContent = label;
+  btn.setAttribute('aria-busy', pending ? 'true' : 'false');
+}
 
-  resetBedSelect('Loading beds…', '(loading)');
-  const req = allocation.bedReq;
-  try {
-    const { room, beds } = await api.get(`/api/rooms/${roomId}/beds${contagiousQuery()}`);
-    if (req !== allocation.bedReq || Number(roomSel.value) !== roomId) return;
-    const free = beds.filter(b => b.available);
-    if (!free.length) {
-      resetBedSelect('No free bed in this room', '(room is full)');
+// ------------------------------------------------------------------ top level screens
+
+function stopPolling() {
+  if (state.timer) clearInterval(state.timer);
+  state.timer = null;
+}
+
+function renderSetup() {
+  stopPolling();
+  if (activeDialog) activeDialog.close(false);
+  appEl.innerHTML = `
+    <main id="main-content" class="auth-wrap" tabindex="-1">
+      <section class="auth-card" aria-labelledby="setup-title">
+        <span class="brand"><span class="brand-mark" aria-hidden="true">+</span><span>Occu<span class="brand-word-accent">aid</span></span></span>
+        <h1 id="setup-title">Database setup required</h1>
+        <p class="page-intro">The server cannot reach its MySQL database, so nobody can sign in yet. An administrator needs to set these environment variables on the host and redeploy:</p>
+        <ol class="setup-list">
+          <li>DB_HOST</li><li>DB_PORT</li><li>DB_NAME</li><li>DB_USER</li><li>DB_PASS</li><li>DB_SSL_CA (if the database requires TLS)</li>
+        </ol>
+        <p class="page-intro">The database schema must be loaded from <span class="font-mono">schema.mysql.sql</span>. The README has the full steps.</p>
+        <button type="button" class="button button--primary" id="setup-retry">Try again</button>
+      </section>
+    </main>`;
+  $('#setup-retry').addEventListener('click', boot);
+}
+
+function renderLogin(notice) {
+  stopPolling();
+  if (activeDialog) activeDialog.close(false);
+  state.types = null;
+  appEl.innerHTML = `
+    <main id="main-content" class="auth-wrap" tabindex="-1">
+      <section class="auth-card" aria-labelledby="login-title">
+        <span class="brand"><span class="brand-mark" aria-hidden="true">+</span><span>Occu<span class="brand-word-accent">aid</span></span></span>
+        <h1 id="login-title">Sign in</h1>
+        <p class="page-intro">Hospital room and bed management for authorized staff.</p>
+        <form id="login-form" class="form-stack" novalidate>
+          <div data-alert></div>
+          <label class="field-label">Username or email
+            <input class="field-control" name="username" id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+            ${errSlot('username')}
+          </label>
+          <label class="field-label">Password
+            <input class="field-control" name="password" id="login-password" type="password" autocomplete="current-password" required />
+            ${errSlot('password')}
+          </label>
+          <button type="submit" class="button button--primary" id="login-submit">Sign in</button>
+        </form>
+      </section>
+    </main>`;
+  const form = $('#login-form');
+  if (notice) setAlert(form, 'info', esc(notice));
+  $('#login-username').focus();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = form.username.value.trim();
+    const password = form.password.value;
+    const errors = {};
+    if (!username) errors.username = 'Enter your username or email.';
+    if (!password) errors.password = 'Enter your password.';
+    setAlert(form, 'err', '');
+    const loose = setFieldErrors(form, errors);
+    if (Object.keys(errors).length) return;
+    const btn = $('#login-submit');
+    setPending(btn, true, 'Signing in...');
+    const r = await api('POST', '/api/auth/login', { username, password });
+    if (r.handled) return;
+    if (r.status === 200) {
+      state.user = r.data.user;
+      startApp();
       return;
     }
-    bedSel.innerHTML = '<option value="">Select a bed…</option>' +
-      free.map(b => `<option value="${b.bed_id}">${escapeHTML(b.label)}</option>`).join('');
-    // A single-bed room has only one choice; pick it for the user.
-    if (free.length === 1) bedSel.value = String(free[0].bed_id);
-    bedSel.disabled = false;
-    bedHint.textContent = `(${free.length} of ${beds.length} free in ${room.room_number})`;
-  } catch (err) {
-    if (req !== allocation.bedReq) return;
-    resetBedSelect('Choose another room', '(room not allowed)');
-    showModalError(err.message);
+    setPending(btn, false, 'Sign in');
+    setAlert(form, 'err', esc(r.status === 401 ? 'Invalid username or password.' : errMsg(r)));
+    if (loose.length) setAlert(form, 'err', esc(loose[0]));
+    form.password.value = '';
+    form.password.focus();
+  });
+}
+
+function renderShell() {
+  const u = state.user;
+  const links = Object.entries(ROUTES).filter(([, r]) => r.roles.includes(u.role))
+    .map(([key, r]) => `<li><a href="#${key}" data-route="${key}">${esc(r.label)}</a></li>`).join('');
+  appEl.innerHTML = `
+    <header class="site-header">
+      <div class="site-header__bar">
+        <span class="brand"><span class="brand-mark" aria-hidden="true">+</span><span>Occu<span class="brand-word-accent">aid</span></span></span>
+        <div class="user-box">
+          <span class="user-name" id="user-name">${esc(u.full_name)}</span>
+          <span class="role-badge" id="role-badge">${esc(ROLES[u.role] || u.role)}</span>
+          <button type="button" class="button button--secondary" id="logout-btn">Log out</button>
+        </div>
+      </div>
+      <nav class="site-nav" aria-label="Main navigation"><ul>${links}</ul></nav>
+    </header>
+    <main id="main-content" class="view" tabindex="-1"></main>`;
+  $('#logout-btn').addEventListener('click', async () => {
+    await api('POST', '/api/auth/logout', {});
+    state.user = null;
+    history.replaceState(null, '', location.pathname);
+    renderLogin();
+  });
+}
+
+function startApp() {
+  renderShell();
+  if (!location.hash || location.hash === '#') history.replaceState(null, '', '#home');
+  navigate();
+  stopPolling();
+  state.timer = setInterval(() => {
+    if (state.user && !document.hidden && state.view && state.view.refresh) state.view.refresh(true);
+  }, REFRESH_MS);
+}
+
+async function boot() {
+  appEl.innerHTML = '<p class="table-loading">Loading Occuaid...</p>';
+  const r = await api('GET', '/api/auth/me');
+  if (r.handled) return;
+  if (r.status === 200) {
+    state.user = r.data.user;
+    startApp();
+  } else if (r.status === 401) {
+    renderLogin();
+  } else {
+    appEl.innerHTML = `<main id="main-content" class="auth-wrap"><section class="auth-card"><h1>Cannot load Occuaid</h1>
+      <p class="page-intro">${esc(errMsg(r))}</p><button type="button" class="button button--primary" id="boot-retry">Try again</button></section></main>`;
+    $('#boot-retry').addEventListener('click', boot);
   }
 }
 
-async function openModal(preselectedRoomId) {
-  modal.classList.remove('hidden');
-  modal.classList.add('flex');
-  modal.setAttribute('aria-hidden', 'false');
-  admitForm.reset();
-  clearModalError();
-  contagionWarn.classList.add('hidden');
-  amenitiesPreview.classList.add('hidden');
-  roomSel.innerHTML = '<option value="">Loading rooms…</option>';
-  resetBedSelect();
-  $('#first_name').focus();
-  if (preselectedRoomId) roomSel.innerHTML = `<option value="${Number(preselectedRoomId)}">…</option>`;
-  roomSel.value = preselectedRoomId ? String(preselectedRoomId) : '';
-  await loadEligibleRooms();
-  if (preselectedRoomId && !roomSel.value) {
-    showModalError('That room cannot take this patient right now. Choose another room.');
+// ------------------------------------------------------------------ routing
+
+function navigate() {
+  if (!state.user) return;
+  let name = (location.hash || '#home').slice(1);
+  if (!ROUTES[name]) name = 'home';
+  if (!ROUTES[name].roles.includes(state.user.role)) {
+    toast(`${ROUTES[name].label} is not available for your role.`, 'err');
+    name = 'home';
+    history.replaceState(null, '', '#home');
   }
+  $$('.site-nav a').forEach((a) => {
+    if (a.dataset.route === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  const main = $('#main-content');
+  state.token++;
+  const view = VIEWS[name](main, state.token);
+  state.view = view;
+  document.title = `${ROUTES[name].label} - Occuaid`;
+  view.refresh(false);
+  main.focus({ preventScroll: true });
+}
+window.addEventListener('hashchange', navigate);
+
+const stale = (token) => token !== state.token || !state.user;
+
+// ------------------------------------------------------------------ registration
+
+function manilaToday() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
+}
+function validateRegistration(v) {
+  const e = {};
+  const nameRe = /^[\p{L}\p{M}][\p{L}\p{M}' \u2019-]*$/u;
+  for (const [key, label] of [['first_name', 'First name'], ['last_name', 'Last name']]) {
+    const s = v[key].trim().replace(/\s+/g, ' ');
+    if (!s) e[key] = `${label} is required.`;
+    else if (s.length > 60) e[key] = `${label} must be 60 characters or fewer.`;
+    else if (!nameRe.test(s)) e[key] = `${label} may contain letters, spaces, hyphens and apostrophes only.`;
+  }
+  const b = v.birth_date.trim();
+  if (!b) e.birth_date = 'Birth date is required.';
+  else if (!/^\d{4}-\d{2}-\d{2}$/.test(b) || Number.isNaN(Date.parse(b + 'T00:00:00Z')) || new Date(b + 'T00:00:00Z').toISOString().slice(0, 10) !== b) e.birth_date = 'Enter a valid birth date (YYYY-MM-DD).';
+  else if (b > manilaToday()) e.birth_date = 'Birth date cannot be in the future.';
+  else if (b < '1900-01-01') e.birth_date = 'Birth date cannot be before 1900.';
+  if (v.sex !== 'Male' && v.sex !== 'Female') e.sex = 'Select Male or Female.';
+  const c = v.contact_number.replace(/[\s\-().]/g, '');
+  if (!c) e.contact_number = 'Contact number is required.';
+  else if (!/^09\d{9}$/.test(c) && !/^\+?639\d{9}$/.test(c)) e.contact_number = 'Enter a valid mobile number, for example 09171234567. Digits only.';
+  return e;
 }
 
-function openAdmitModal(preselectedRoomId) {
-  openModal(preselectedRoomId);
-}
-
-function closeModal() {
-  modal.classList.add('hidden');
-  modal.classList.remove('flex');
-  modal.setAttribute('aria-hidden', 'true');
-}
-
-$$('[data-close]').forEach(el => el.addEventListener('click', closeModal));
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
-
-$('#admit-btn').addEventListener('click', () => openModal());
-
-// The isolation rule depends on the patient, so re-filter rooms and re-check the bed.
-contagiousChk.addEventListener('change', () => {
-  contagionWarn.classList.toggle('hidden', !contagiousChk.checked);
-  loadEligibleRooms();
-});
-
-roomSel.addEventListener('change', onRoomChange);
-
-function updateAmenityPreview() {
-  const rid  = Number(roomSel.value);
-  const room = allocation.rooms.find(r => r.room_id === rid);
-  if (!room) { amenitiesPreview.classList.add('hidden'); return; }
-  const badges = [];
-  if (room.has_aircon)           badges.push('<span class="amenity-badge"><i class="ri-snowy-line" aria-hidden="true"></i> AC</span>');
-  if (room.has_tv)               badges.push('<span class="amenity-badge"><i class="ri-tv-line" aria-hidden="true"></i> TV</span>');
-  if (room.has_private_bathroom) badges.push('<span class="amenity-badge"><i class="ri-shower-line" aria-hidden="true"></i> Bath</span>');
-  if (room.is_isolation_unit)    badges.push('<span class="amenity-badge amenity-badge--iso"><i class="ri-shield-line" aria-hidden="true"></i> Isolation</span>');
-  if (!badges.length) { amenitiesPreview.classList.add('hidden'); return; }
-  amenitiesPreview.innerHTML = badges.join('');
-  amenitiesPreview.classList.remove('hidden');
-}
-
-admitForm.addEventListener('submit', async e => {
-  e.preventDefault();
-  clearModalError();
-
-  const roomId = Number(roomSel.value);
-  const bedId  = Number(bedSel.value);
-  if (!roomId) { showModalError('Select a room first.'); roomSel.focus(); return; }
-  if (!bedId || bedSel.disabled) { showModalError('Select a bed in the selected room.'); bedSel.focus(); return; }
-
-  const submit = admitForm.querySelector('[type=submit]');
-  submit.disabled = true;
-
-  const body = {
-    first_name:     admitForm.first_name.value.trim(),
-    last_name:      admitForm.last_name.value.trim(),
-    contact_number: admitForm.contact_number.value.trim() || null,
-    medical_case:   admitForm.medical_case.value.trim() || null,
-    is_contagious:  contagiousChk.checked,
-    room_id:        roomId,
-    bed_id:         bedId,
+function registerPatientDialog(onDone) {
+  const dlg = openDialog({
+    title: 'Register Patient',
+    html: `
+      <p class="modal-help">Registration creates an admission that waits for a nurse to assign a room and bed.</p>
+      <form id="reg-form" class="form-stack" novalidate>
+        <div data-alert></div>
+        <div class="form-grid">
+          <label class="field-label">First name<input class="field-control" name="first_name" autocomplete="off" required />${errSlot('first_name')}</label>
+          <label class="field-label">Last name<input class="field-control" name="last_name" autocomplete="off" required />${errSlot('last_name')}</label>
+          <label class="field-label">Birth date<input class="field-control" type="date" name="birth_date" min="1900-01-01" required />${errSlot('birth_date')}</label>
+          <label class="field-label">Sex
+            <select class="field-control" name="sex" required><option value="">Select</option><option>Male</option><option>Female</option></select>
+            ${errSlot('sex')}
+          </label>
+        </div>
+        <label class="field-label">Contact number<input class="field-control" name="contact_number" inputmode="tel" autocomplete="off" placeholder="09171234567" required />${errSlot('contact_number')}</label>
+        <div class="contagion-panel">
+          <label class="checkbox-row"><input type="checkbox" name="is_contagious" /><span>Contagious or infectious<span class="field-hint">Isolation or Private rooms are advised.</span></span></label>
+        </div>
+        <label class="check-line"><input type="checkbox" name="is_critical" /><span>Critical condition<small>An ICU room is advised.</small></span></label>
+        <div class="form-actions">
+          <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+          <button type="submit" class="button button--primary" id="reg-submit">Register Patient</button>
+        </div>
+      </form>`,
+  });
+  const form = $('#reg-form', dlg.panel);
+  const submit = $('#reg-submit', dlg.panel);
+  let confirmDup = false;
+  const resetConfirm = () => {
+    if (!confirmDup) return;
+    confirmDup = false;
+    submit.textContent = 'Register Patient';
+    setAlert(form, 'info', '');
   };
+  form.addEventListener('input', resetConfirm);
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    const values = {
+      first_name: form.first_name.value, last_name: form.last_name.value, birth_date: form.birth_date.value,
+      sex: form.sex.value, contact_number: form.contact_number.value,
+    };
+    const errors = validateRegistration(values);
+    setAlert(form, 'err', '');
+    setFieldErrors(form, errors);
+    if (Object.keys(errors).length) return;
+    const body = {
+      ...values,
+      first_name: values.first_name.trim(), last_name: values.last_name.trim(), contact_number: values.contact_number.trim(),
+      is_contagious: form.is_contagious.checked, is_critical: form.is_critical.checked,
+    };
+    if (confirmDup) body.confirm_duplicate = true;
+    setPending(submit, true, 'Registering...');
+    const r = await api('POST', '/api/patients', body);
+    if (r.handled) { dlg.close(false); return; }
+    const label = confirmDup ? 'Confirm and register' : 'Register Patient';
+    if (r.status === 201) {
+      dlg.close();
+      toast(`Registered ${fullName(r.data.patient)}. Awaiting placement.`);
+      onDone();
+      return;
+    }
+    setPending(submit, false, label);
+    if (r.status === 422 && r.data.errors) {
+      const loose = setFieldErrors(form, r.data.errors);
+      if (loose.length) setAlert(form, 'err', esc(loose.join(' ')));
+    } else if (r.status === 409 && r.data.error === 'possible_duplicate') {
+      confirmDup = true;
+      submit.textContent = 'Confirm and register';
+      setAlert(form, 'warn', `<strong>Possible duplicate.</strong> ${esc(r.data.message)}`);
+    } else if (r.status === 409 && r.data.error === 'duplicate_active') {
+      setAlert(form, 'err', esc(r.data.message || 'This patient already has an open admission.'));
+    } else {
+      setAlert(form, 'err', esc(errMsg(r)));
+    }
+  });
+  dlg.focusFirst();
+}
 
-  try {
-    const result = await api.post('/api/admissions', body);
-    closeModal();
-    const room = allocation.rooms.find(r => r.room_id === roomId);
-    showToast(`Patient admitted to ${room ? room.room_number + ' · ' : ''}Bed ${result.bed_number}.`, 'success');
-    await refreshRooms();
-    if (currentPage === 'patients')   loadPatients();
-    if (currentPage === 'admissions') loadAdmissions();
-  } catch (err) {
-    // Rooms or beds may have changed since they were loaded: refresh both.
-    await loadEligibleRooms();
-    showModalError(err.message);
-  } finally {
-    submit.disabled = false;
+// ------------------------------------------------------------------ assign / move / discharge
+
+function placementDialog(row, mode, onDone) {
+  const moving = mode === 'move';
+  const dlg = openDialog({
+    title: moving ? 'Move Patient' : 'Assign Room',
+    wide: true,
+    html: `
+      <dl class="dl">
+        <dt>Patient</dt><dd>${esc(fullName(row))}</dd>
+        <dt>Age and sex</dt><dd>${esc(row.age)}, ${esc(row.sex)}</dd>
+        <dt>Flags</dt><dd>${row.is_contagious ? 'Contagious' : 'Not contagious'}, ${row.is_critical ? 'Critical' : 'Not critical'}</dd>
+        ${moving ? `<dt>Current</dt><dd>Room ${esc(row.room_number)}, Bed ${esc(row.bed_number)}</dd>` : ''}
+      </dl>
+      <form id="place-form" class="form-stack" novalidate>
+        <div data-alert></div>
+        <fieldset class="form-fieldset">
+          <legend>Step 1. Choose a room</legend>
+          <div class="option-list" id="room-options"><p class="empty-note">Loading rooms...</p></div>
+          ${errSlot('room_id')}
+        </fieldset>
+        <label class="field-label">Step 2. Choose a vacant bed
+          <select class="field-control" name="bed_id" id="bed-select" disabled><option value="">Select a room first</option></select>
+          ${errSlot('bed_id')}
+        </label>
+        <div id="room-warn"></div>
+        <div class="form-actions">
+          <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+          <button type="submit" class="button button--primary" id="place-submit" disabled>${moving ? 'Move Patient' : 'Assign Room'}</button>
+        </div>
+      </form>`,
+  });
+  const form = $('#place-form', dlg.panel);
+  const submit = $('#place-submit', dlg.panel);
+  const bedSel = $('#bed-select', dlg.panel);
+  const idleLabel = moving ? 'Move Patient' : 'Assign Room';
+  let rooms = [];
+  let confirmCodes = null;
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+
+  const selectedRoom = () => {
+    const el = $('input[name="room"]:checked', form);
+    return el ? rooms.find((r) => String(r.id) === el.value) : null;
+  };
+  const resetConfirm = () => {
+    confirmCodes = null;
+    submit.textContent = idleLabel;
+    $('#room-warn', dlg.panel).innerHTML = '';
+  };
+  const syncBeds = () => {
+    const room = selectedRoom();
+    if (!room) { bedSel.disabled = true; bedSel.innerHTML = '<option value="">Select a room first</option>'; submit.disabled = true; return; }
+    const vacant = room.beds.filter((b) => !b.occupied);
+    bedSel.innerHTML = '<option value="">Select a bed</option>' + vacant.map((b) => `<option value="${b.id}">Bed ${esc(b.bed_number)}</option>`).join('');
+    bedSel.disabled = false;
+    submit.disabled = true;
+    $('#room-warn', dlg.panel).innerHTML = room.warnings.length
+      ? `<p class="alert alert--warn"><strong>Heads up for this room.</strong> You will be asked to confirm.</p>` : '';
+  };
+  async function loadRooms(keepChoice) {
+    const r = await api('GET', `/api/rooms/eligible?admission_id=${row.admission_id}`);
+    if (r.handled) { dlg.close(false); return; }
+    const box = $('#room-options', dlg.panel);
+    if (r.status !== 200) { box.innerHTML = ''; setAlert(form, 'err', esc(errMsg(r))); return; }
+    rooms = r.data;
+    if (!rooms.length) { box.innerHTML = '<p class="empty-note">No room has a vacant bed right now.</p>'; syncBeds(); return; }
+    const prev = keepChoice;
+    box.innerHTML = rooms.map((room) => `
+      <label class="option">
+        <input type="radio" name="room" value="${room.id}" ${String(room.id) === String(prev) ? 'checked' : ''} />
+        <span><strong>Room ${esc(room.room_number)}</strong> ${esc(room.type_name)}
+          <small>${room.free} of ${room.bed_capacity} beds vacant${room.recommended ? ', suits this patient' : ', needs confirmation (' + room.warnings.length + ' warning' + (room.warnings.length > 1 ? 's' : '') + ')'}</small></span>
+      </label>`).join('');
+    syncBeds();
   }
-});
-
-async function discharge(admissionId) {
-  if (!confirm('Discharge this patient?')) return;
-  try {
-    await api.patch(`/api/admissions/${admissionId}/discharge`);
-    showToast('Patient discharged.', 'success');
-    await refreshRooms();
-    if (currentPage === 'patients')   loadPatients();
-    if (currentPage === 'admissions') loadAdmissions();
-  } catch (err) {
-    showToast('Discharge failed: ' + err.message, 'error');
-  }
+  form.addEventListener('change', (e) => {
+    setAlert(form, 'err', '');
+    setFieldErrors(form, {});
+    if (e.target.name === 'room') { resetConfirm(); syncBeds(); }
+    else if (e.target.name === 'bed_id') { resetConfirm(); submit.disabled = !bedSel.value; }
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    const room = selectedRoom();
+    if (!room) { setFieldErrors(form, { room_id: 'Select a room first.' }); return; }
+    if (!bedSel.value) { setFieldErrors(form, { bed_id: 'Select a vacant bed in the room.' }); return; }
+    const body = { room_id: room.id, bed_id: Number(bedSel.value) };
+    if (confirmCodes) { body.confirm_warnings = true; body.warning_codes = confirmCodes; }
+    setPending(submit, true, 'Saving...');
+    const r = await api('POST', `/api/admissions/${row.admission_id}/${moving ? 'move' : 'assign'}`, body);
+    if (r.handled) { dlg.close(false); return; }
+    if (r.status === 200) {
+      dlg.close();
+      toast(`${fullName(row)} ${moving ? 'moved to' : 'assigned to'} Room ${room.room_number}, Bed ${r.data.bed_number}.`);
+      onDone();
+      return;
+    }
+    setPending(submit, false);
+    if (r.status === 409 && r.data.requires_confirmation) {
+      confirmCodes = r.data.warnings.map((w) => w.code).sort();
+      submit.textContent = 'Confirm and place anyway';
+      $('#room-warn', dlg.panel).innerHTML = `<div class="alert alert--warn" role="alert"><strong>Please review before placing.</strong><ul>${r.data.warnings.map((w) => `<li>${esc(w.message)}</li>`).join('')}</ul></div>`;
+      submit.focus();
+      return;
+    }
+    submit.textContent = idleLabel;
+    confirmCodes = null;
+    if (r.status === 422 && r.data.errors) setFieldErrors(form, r.data.errors);
+    else setAlert(form, 'err', esc(errMsg(r)));
+    if (r.status === 409 || r.status === 404) await loadRooms(room.id);
+  });
+  loadRooms(null).then(() => dlg.focusFirst());
 }
 
-// ============================================================
-//  TOAST
-// ============================================================
-let toastTimer;
-function showToast(message, type = 'success') {
-  const toast = $('#toast');
-  toast.textContent = message;
-  toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
-  toast.className = `toast ${type === 'error' ? 'toast--err' : 'toast--ok'}`;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.add('hidden'), 4000);
+function dischargeDialog(row, onDone) {
+  const dlg = openDialog({
+    title: 'Discharge Patient',
+    alert: true,
+    html: `
+      <p class="modal-help">Discharge <strong>${esc(fullName(row))}</strong> from Room ${esc(row.room_number)}, Bed ${esc(row.bed_number)}? The bed becomes free and the record is kept.</p>
+      <div data-alert></div>
+      <div class="form-actions">
+        <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+        <button type="button" class="button button--primary" id="dis-submit">Discharge</button>
+      </div>`,
+  });
+  const form = dlg.panel;
+  $('[data-cancel]', form).addEventListener('click', () => dlg.close());
+  const btn = $('#dis-submit', form);
+  btn.addEventListener('click', async () => {
+    setPending(btn, true, 'Discharging...');
+    const r = await api('POST', `/api/admissions/${row.admission_id}/discharge`, {});
+    if (r.handled) { dlg.close(false); return; }
+    if (r.status === 200) { dlg.close(); toast(`${fullName(row)} discharged.`); onDone(); return; }
+    setPending(btn, false, 'Discharge');
+    setAlert(form, 'err', esc(errMsg(r)));
+  });
+  $('[data-cancel]', form).focus();
 }
 
-// ============================================================
-//  CLOCK & AUTO-REFRESH
-// ============================================================
-function updateClock() {
-  const el = $('#refresh-clock');
-  if (el) el.textContent = `SQLite · ${new Date().toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+async function detailsDialog(row) {
+  const dlg = openDialog({
+    title: 'Patient Details',
+    wide: true,
+    html: `
+      <dl class="dl">
+        <dt>Full name</dt><dd>${esc(fullName(row))}</dd>
+        <dt>Birth date</dt><dd>${esc(row.birth_date)} (age ${esc(row.age)})</dd>
+        <dt>Sex</dt><dd>${esc(row.sex)}</dd>
+        <dt>Contact</dt><dd>${esc(row.contact_number)}</dd>
+        <dt>Contagious</dt><dd>${yesNo(row.is_contagious)}</dd>
+        <dt>Critical</dt><dd>${yesNo(row.is_critical)}</dd>
+        <dt>Status</dt><dd>${patientStatusBadge(row.status)}</dd>
+        <dt>Current room</dt><dd>${row.room_number ? esc(row.room_number) : 'Not Assigned'}</dd>
+        <dt>Current bed</dt><dd>${row.bed_number ? esc(row.bed_number) : 'Not Assigned'}</dd>
+        <dt>Admissions</dt><dd>${esc(row.admissions_count)}</dd>
+      </dl>
+      <h3 class="filter-panel__title">Placement history (latest admission)</h3>
+      <ul class="history" id="hist"><li>Loading...</li></ul>
+      <div class="form-actions"><button type="button" class="button button--secondary" data-cancel>Close</button></div>`,
+  });
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+  $('[data-cancel]', dlg.panel).focus();
+  const r = await api('GET', `/api/admissions/${row.admission_id}/placements`);
+  const list = $('#hist', dlg.panel);
+  if (!list) return;
+  if (r.status !== 200) { list.innerHTML = `<li>${esc(errMsg(r))}</li>`; return; }
+  const label = { AWAITING_PLACEMENT: 'Awaiting placement', ACTIVE: 'Active', MOVED: 'Moved', DISCHARGED: 'Discharged' };
+  list.innerHTML = r.data.map((p) => `<li><strong>${esc(label[p.status] || p.status)}</strong>${p.room_number ? ` in Room ${esc(p.room_number)}, Bed ${esc(p.bed_number)}` : ''}<br>
+    <span class="subtle">${esc(p.placed_at)}${p.ended_at ? ' to ' + esc(p.ended_at) : ''}</span></li>`).join('') || '<li>No placements yet.</li>';
 }
 
-setInterval(() => {
-  if (currentPage === 'dashboard') refreshRooms();
-}, 15000);
+// ------------------------------------------------------------------ views
 
-// ============================================================
-//  BOOTSTRAP
-// ============================================================
-async function init() {
-  try {
-    // Populate room types filter
-    allRoomTypes = await api.get('/api/room-types');
-    const typeSelect = $('#f-type');
-    allRoomTypes.forEach(rt => {
-      const opt = document.createElement('option');
-      opt.value = rt.type_name;
-      opt.textContent = rt.type_name;
-      typeSelect.appendChild(opt);
-    });
-  } catch (err) {
-    console.warn('Init error:', err);
-  }
+const VIEWS = {};
 
-  // Navigate to the current hash page
-  navigateTo(getPageFromHash());
+VIEWS.home = (main, token) => {
+  main.innerHTML = `
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">Hospital operations</p>
+        <h1 class="page-title">Welcome, ${esc(state.user.full_name.split(' ')[0])}</h1>
+        <p class="page-intro">Live room and bed capacity, patient placement and admission records. Figures update every 15 seconds and whenever you change page.</p>
+      </div>
+      <div class="page-actions"><a class="button button--primary" href="#capacity">View Current Capacity</a></div>
+    </header>
+    <section aria-label="Hospital totals"><div class="metric-grid" id="metrics"></div></section>
+    <section aria-labelledby="flow-title">
+      <h2 class="section-title" id="flow-title">How it works</h2>
+      <ol class="flow">
+        <li><span class="flow__num" aria-hidden="true">1</span><h3>Capacity Monitoring</h3><p>See every room, its beds, amenities and live status.</p></li>
+        <li><span class="flow__num" aria-hidden="true">2</span><h3>Patient Placement</h3><p>Admitting staff register patients. Supervisor nurses assign, move and discharge them.</p></li>
+        <li><span class="flow__num" aria-hidden="true">3</span><h3>Admission Records</h3><p>Every admission keeps its placement history with Manila time stamps.</p></li>
+      </ol>
+    </section>`;
+  const tiles = [
+    ['Total Rooms', 'total_rooms', 'blue'], ['Total Beds', 'total_beds', 'blue'], ['Occupied', 'occupied_beds', 'red'],
+    ['Available', 'available_beds', 'green'], ['Under Maintenance', 'maintenance_beds', ''], ['Awaiting Placement', 'awaiting_placement', 'amber'],
+  ];
+  return {
+    async refresh() {
+      const r = await api('GET', '/api/summary');
+      if (stale(token) || r.handled) return;
+      const box = $('#metrics', main);
+      if (r.status !== 200) { box.innerHTML = `<p class="alert alert--err">${esc(errMsg(r))}</p>`; return; }
+      box.innerHTML = tiles.map(([label, key, tone], i) => `
+        <div class="metric-card metric--${tone === 'amber' ? 'blue' : tone} ${tone === 'amber' ? 'metric-card--amber' : ''}">
+          <div class="metric__top"><p class="metric__label">${esc(label)}</p><span class="metric__index" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span></div>
+          <p class="metric__value">${esc(r.data[key])}</p>
+        </div>`).join('');
+    },
+  };
+};
+
+VIEWS.capacity = (main, token) => {
+  const canRegister = state.user.role === 'admitting_staff';
+  main.innerHTML = `
+    <header class="page-header">
+      <div><p class="eyebrow">Capacity monitoring</p><h1 class="page-title">Capacity</h1>
+        <p class="page-intro">Rooms and beds as they stand now. Status is worked out from occupied beds.</p></div>
+      ${canRegister ? '<div class="page-actions"><button type="button" class="button button--primary" id="reg-btn">Register Patient</button></div>' : ''}
+    </header>
+    <div class="filter-row">
+      <label class="field-label">Room Type<select class="field-control" id="f-type"><option value="">All room types</option></select></label>
+      <label class="field-label">Status<select class="field-control" id="f-status">
+        <option value="">All statuses</option><option>Available</option><option>Near Full</option><option>Full</option><option>Under Maintenance</option></select></label>
+    </div>
+    <p class="section-note" id="cap-count" aria-live="polite"></p>
+    <div class="room-grid" id="room-grid"><p class="table-loading">Loading rooms...</p></div>`;
+  let rooms = [];
+  const paint = () => {
+    const type = $('#f-type', main).value;
+    const status = $('#f-status', main).value;
+    const shown = rooms.filter((r) => (!type || r.type_name === type) && (!status || r.status === status));
+    $('#cap-count', main).textContent = `Showing ${shown.length} of ${rooms.length} rooms`;
+    $('#room-grid', main).innerHTML = shown.length ? shown.map(roomCard).join('') : '<p class="empty-note">No rooms match these filters.</p>';
+  };
+  roomTypes().then((types) => {
+    if (stale(token)) return;
+    const sel = $('#f-type', main);
+    types.forEach((t) => { const o = document.createElement('option'); o.value = t.name; o.textContent = t.name; sel.appendChild(o); });
+  });
+  $('#f-type', main).addEventListener('change', paint);
+  $('#f-status', main).addEventListener('change', paint);
+  const view = {
+    async refresh() {
+      const r = await api('GET', '/api/rooms');
+      if (stale(token) || r.handled) return;
+      if (r.status !== 200) { $('#room-grid', main).innerHTML = `<p class="alert alert--err">${esc(errMsg(r))}</p>`; return; }
+      rooms = r.data;
+      paint();
+    },
+  };
+  if (canRegister) $('#reg-btn', main).addEventListener('click', () => registerPatientDialog(() => view.refresh(true)));
+  return view;
+};
+
+function roomCard(r) {
+  const pips = r.beds.map((b) => `<span class="bed-pip${b.occupied ? ' bed-pip--on' : ''}"></span>`).join('');
+  const occupants = r.beds.filter((b) => b.occupant).map((b) => {
+    const o = b.occupant;
+    return `<li class="patient-row${o.is_contagious ? ' patient-row--contagious' : ''}"><span class="patient-info">Bed ${esc(b.bed_number)}: ${esc(o.name)}${o.is_contagious ? ' <span class="contagion-badge">Contagious</span>' : ''}${o.is_critical ? ' <span class="chip">Critical</span>' : ''}</span></li>`;
+  }).join('');
+  return `
+    <article class="room-card room-card--${cardClass(r.status)}" aria-label="Room ${esc(r.room_number)}">
+      <div class="room-card__header">
+        <div><h2 class="room-card__title">${esc(r.room_number)}</h2><p class="room-card__meta">${esc(r.type_name)}</p></div>
+        ${badgeFor(r.status)}
+      </div>
+      <p class="capacity-note">Beds: <strong>${r.bed_capacity}</strong> &middot; Occupied: <strong>${r.occupied}</strong> &middot; Available: <strong>${r.free}</strong></p>
+      <div class="bed-pips" aria-hidden="true">${pips}</div>
+      <div class="room-amenities">${splitAmenities(r.amenities).map((a) => `<span class="amenity-badge">${esc(a)}</span>`).join('')}</div>
+      ${occupants ? `<ul class="patient-list">${occupants}</ul>` : ''}
+    </article>`;
 }
 
-init();
+VIEWS.patients = (main, token) => {
+  const role = state.user.role;
+  main.innerHTML = `
+    <header class="page-header">
+      <div><p class="eyebrow">Patient placement</p><h1 class="page-title">Patients</h1>
+        <p class="page-intro">${role === 'supervisor_nurse' ? 'Assign rooms to waiting patients, move or discharge admitted patients.' : 'Register patients and follow where they are.'}</p></div>
+      ${role === 'admitting_staff' ? '<div class="page-actions"><button type="button" class="button button--primary" id="reg-btn">Register Patient</button></div>' : ''}
+    </header>
+    <div class="filter-row">
+      <label class="field-label grow">Search by name<input class="field-control" type="search" id="f-q" autocomplete="off" placeholder="Search patients" /></label>
+      <label class="field-label">Status<select class="field-control" id="f-status">
+        <option value="">All statuses</option><option value="AWAITING_PLACEMENT">Awaiting Placement</option><option value="ADMITTED">Admitted</option><option value="DISCHARGED">Discharged</option></select></label>
+    </div>
+    <div class="table-wrap" role="region" aria-label="Patients table" tabindex="0">
+      <table class="data-table"><thead><tr>
+        <th scope="col">Full Name</th><th scope="col">Birth Date</th><th scope="col">Contact</th><th scope="col">Status</th>
+        <th scope="col">Current Room</th><th scope="col">Current Bed</th><th scope="col">Admissions</th><th scope="col">Actions</th>
+      </tr></thead><tbody id="pt-body"><tr><td colspan="8" class="table-loading">Loading patients...</td></tr></tbody></table>
+    </div>`;
+  let rows = [];
+  const paint = () => {
+    const q = $('#f-q', main).value.trim().toLowerCase();
+    const st = $('#f-status', main).value;
+    const shown = rows.filter((p) => (!st || p.status === st) && (!q || fullName(p).toLowerCase().includes(q)));
+    $('#pt-body', main).innerHTML = shown.length ? shown.map((p) => {
+      const acts = [];
+      if (role === 'supervisor_nurse' && p.status === 'AWAITING_PLACEMENT') acts.push(`<button type="button" class="button button--primary" data-act="assign" data-i="${p.admission_id}">Assign Room</button>`);
+      if (role === 'supervisor_nurse' && p.status === 'ADMITTED') {
+        acts.push(`<button type="button" class="button button--secondary" data-act="move" data-i="${p.admission_id}">Move</button>`);
+        acts.push(`<button type="button" class="button button--danger-quiet" data-act="discharge" data-i="${p.admission_id}">Discharge</button>`);
+      }
+      acts.push(`<button type="button" class="button button--quiet" data-act="details" data-i="${p.admission_id}">View Details</button>`);
+      return `<tr>
+        <td><span class="pt-name">${esc(fullName(p))}</span>${p.is_contagious ? ' <span class="contagion-badge">Contagious</span>' : ''}${p.is_critical ? ' <span class="chip">Critical</span>' : ''}</td>
+        <td class="nowrap">${esc(p.birth_date)}</td><td class="nowrap">${esc(p.contact_number)}</td><td>${patientStatusBadge(p.status)}</td>
+        <td>${p.room_number ? esc(p.room_number) : 'Not Assigned'}</td><td>${p.bed_number ? esc(p.bed_number) : 'Not Assigned'}</td>
+        <td>${esc(p.admissions_count)}</td><td><div class="table-actions">${acts.join('')}</div></td></tr>`;
+    }).join('') : '<tr><td colspan="8" class="table-loading">No patients match.</td></tr>';
+  };
+  const view = {
+    async refresh() {
+      const r = await api('GET', '/api/patients');
+      if (stale(token) || r.handled) return;
+      if (r.status !== 200) { $('#pt-body', main).innerHTML = `<tr><td colspan="8" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
+      rows = r.data;
+      paint();
+    },
+  };
+  $('#f-q', main).addEventListener('input', paint);
+  $('#f-status', main).addEventListener('change', paint);
+  $('#pt-body', main).addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const row = rows.find((p) => String(p.admission_id) === btn.dataset.i);
+    if (!row) return;
+    const done = () => view.refresh(true);
+    if (btn.dataset.act === 'assign') placementDialog(row, 'assign', done);
+    else if (btn.dataset.act === 'move') placementDialog(row, 'move', done);
+    else if (btn.dataset.act === 'discharge') dischargeDialog(row, done);
+    else detailsDialog(row);
+  });
+  const reg = $('#reg-btn', main);
+  if (reg) reg.addEventListener('click', () => registerPatientDialog(() => view.refresh(true)));
+  return view;
+};
+
+VIEWS.admissions = (main, token) => {
+  main.innerHTML = `
+    <header class="page-header">
+      <div><p class="eyebrow">Admission records</p><h1 class="page-title">Admissions</h1>
+        <p class="page-intro">Newest activity first. All times are Asia/Manila (PHT), as recorded by the server.</p></div>
+    </header>
+    <div class="filter-row">
+      <label class="field-label">Status<select class="field-control" id="f-status">
+        <option value="">All statuses</option><option value="AWAITING_PLACEMENT">Awaiting Placement</option><option value="ADMITTED">Active</option>
+        <option value="MOVED">Moved</option><option value="DISCHARGED">Discharged</option></select></label>
+    </div>
+    <div class="table-wrap" role="region" aria-label="Admissions table" tabindex="0">
+      <table class="data-table"><thead><tr>
+        <th scope="col">Patient</th><th scope="col">Room Type</th><th scope="col">Room Number</th><th scope="col">Bed Number</th>
+        <th scope="col">Original Admission Date</th><th scope="col">Placement Date/Time</th><th scope="col">Discharge Date/Time</th><th scope="col">Status</th>
+      </tr></thead><tbody id="ad-body"><tr><td colspan="8" class="table-loading">Loading admissions...</td></tr></tbody></table>
+    </div>`;
+  let rows = [];
+  const paint = () => {
+    const st = $('#f-status', main).value;
+    const shown = rows.filter((a) => !st || (st === 'MOVED' ? a.moved_count > 0 : a.status === st));
+    $('#ad-body', main).innerHTML = shown.length ? shown.map((a) => `<tr>
+      <td><span class="pt-name">${esc(fullName(a.patient))}</span></td>
+      <td>${dash(a.room_type)}</td><td>${dash(a.room_number)}</td><td>${dash(a.bed_number)}</td>
+      <td class="nowrap">${esc(String(a.admitted_at).slice(0, 10))}</td>
+      <td class="nowrap">${dash(a.placed_at)}</td><td class="nowrap">${dash(a.discharged_at)}</td>
+      <td>${admissionBadges(a)}</td></tr>`).join('') : '<tr><td colspan="8" class="table-loading">No admissions match.</td></tr>';
+  };
+  $('#f-status', main).addEventListener('change', paint);
+  return {
+    async refresh() {
+      const r = await api('GET', '/api/admissions');
+      if (stale(token) || r.handled) return;
+      if (r.status !== 200) { $('#ad-body', main).innerHTML = `<tr><td colspan="8" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
+      rows = r.data;
+      paint();
+    },
+  };
+};
+
+VIEWS.rooms = (main, token) => {
+  main.innerHTML = `
+    <header class="page-header">
+      <div><p class="eyebrow">Administration</p><h1 class="page-title">Room Management</h1>
+        <p class="page-intro">Add rooms, edit amenities and set maintenance. Patient details are not shown here.</p></div>
+      <div class="page-actions"><button type="button" class="button button--primary" id="add-room">Add Room</button></div>
+    </header>
+    <div class="table-wrap" role="region" aria-label="Rooms table" tabindex="0" style="margin-top:1.5rem">
+      <table class="data-table"><thead><tr>
+        <th scope="col">Room</th><th scope="col">Room Type</th><th scope="col">Beds</th><th scope="col">Occupied</th><th scope="col">Amenities</th><th scope="col">Status</th><th scope="col">Actions</th>
+      </tr></thead><tbody id="rm-body"><tr><td colspan="7" class="table-loading">Loading rooms...</td></tr></tbody></table>
+    </div>`;
+  let rooms = [];
+  const view = {
+    async refresh() {
+      const r = await api('GET', '/api/rooms');
+      if (stale(token) || r.handled) return;
+      if (r.status !== 200) { $('#rm-body', main).innerHTML = `<tr><td colspan="7" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
+      rooms = r.data;
+      $('#rm-body', main).innerHTML = rooms.map((room) => {
+        const occupied = room.occupied > 0;
+        const maint = room.is_maintenance;
+        const reason = !maint && occupied ? `<span class="subtle" id="why-${room.id}">Occupied: move or discharge patients first.</span>` : '';
+        return `<tr>
+          <th scope="row" class="font-mono">${esc(room.room_number)}</th><td>${esc(room.type_name)}</td><td>${room.bed_capacity}</td><td>${room.occupied}</td>
+          <td>${esc(room.amenities)}</td><td>${badgeFor(room.status)}</td>
+          <td><div class="table-actions">
+            <button type="button" class="button button--secondary" data-act="amen" data-id="${room.id}">Edit Amenities</button>
+            <button type="button" class="button button--secondary" data-act="maint" data-id="${room.id}" ${!maint && occupied ? `disabled aria-describedby="why-${room.id}"` : ''}>${maint ? 'Mark Available' : 'Set Under Maintenance'}</button>
+            <button type="button" class="button button--danger-quiet" data-act="remove" data-id="${room.id}">Remove</button>
+          </div>${reason}</td></tr>`;
+      }).join('') || '<tr><td colspan="7" class="table-loading">No rooms.</td></tr>';
+    },
+  };
+  $('#add-room', main).addEventListener('click', () => addRoomDialog(() => view.refresh(true)));
+  $('#rm-body', main).addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn || btn.disabled) return;
+    const room = rooms.find((r) => String(r.id) === btn.dataset.id);
+    if (!room) return;
+    if (btn.dataset.act === 'amen') amenitiesDialog(room, () => view.refresh(true));
+    else if (btn.dataset.act === 'remove') removeRoomDialog(room, () => view.refresh(true));
+    else {
+      btn.disabled = true;
+      const r = await api('PATCH', `/api/rooms/${room.id}/status`, { status: room.is_maintenance ? 'available' : 'maintenance' });
+      if (r.handled) return;
+      if (r.status === 200) toast(`Room ${room.room_number} is now ${r.data.status}.`); else toast(errMsg(r), 'err');
+      view.refresh(true);
+    }
+  });
+  return view;
+};
+
+async function addRoomDialog(onDone) {
+  const types = await roomTypes();
+  const dlg = openDialog({
+    title: 'Add Room',
+    html: `
+      <form id="room-form" class="form-stack" novalidate>
+        <div data-alert></div>
+        <div class="form-grid">
+          <label class="field-label">Room number<input class="field-control" name="room_number" autocomplete="off" required />${errSlot('room_number')}</label>
+          <label class="field-label">Room type<select class="field-control" name="room_type_id" required>
+            ${types.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>${errSlot('room_type_id')}</label>
+        </div>
+        <label class="field-label">Bed capacity (1 to 8)<input class="field-control" type="number" name="bed_capacity" min="1" max="8" step="1" required />${errSlot('bed_capacity')}</label>
+        <label class="field-label">Amenities, separated by commas<input class="field-control" name="amenities" autocomplete="off" />${errSlot('amenities')}</label>
+        <div class="form-actions">
+          <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+          <button type="submit" class="button button--primary" id="room-submit">Add Room</button>
+        </div>
+      </form>`,
+  });
+  const form = $('#room-form', dlg.panel);
+  const submit = $('#room-submit', dlg.panel);
+  const applyType = () => {
+    const t = types.find((x) => String(x.id) === form.room_type_id.value);
+    if (!t) return;
+    form.bed_capacity.value = t.default_beds;
+    form.amenities.value = t.default_amenities || '';
+  };
+  form.room_type_id.addEventListener('change', applyType);
+  applyType();
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    const errors = {};
+    const num = form.room_number.value.trim();
+    if (!num) errors.room_number = 'Room number is required.';
+    else if (num.length > 20 || !/^[A-Za-z0-9][A-Za-z0-9 -]*$/.test(num)) errors.room_number = 'Use up to 20 letters, digits, spaces or hyphens.';
+    const cap = Number(form.bed_capacity.value);
+    if (!Number.isInteger(cap) || cap < 1 || cap > 8) errors.bed_capacity = 'Bed capacity must be a whole number from 1 to 8.';
+    if (form.amenities.value.trim().length > 255) errors.amenities = 'Amenities must be 255 characters or fewer.';
+    setAlert(form, 'err', '');
+    setFieldErrors(form, errors);
+    if (Object.keys(errors).length) return;
+    setPending(submit, true, 'Adding...');
+    const r = await api('POST', '/api/rooms', { room_number: num, room_type_id: Number(form.room_type_id.value), bed_capacity: cap, amenities: form.amenities.value.trim() });
+    if (r.handled) { dlg.close(false); return; }
+    if (r.status === 201) { dlg.close(); toast(`Room ${r.data.room_number} added with ${r.data.bed_capacity} beds.`); onDone(); return; }
+    setPending(submit, false, 'Add Room');
+    if (r.status === 422 && r.data.errors) { const loose = setFieldErrors(form, r.data.errors); if (loose.length) setAlert(form, 'err', esc(loose.join(' '))); }
+    else setAlert(form, 'err', esc(errMsg(r)));
+  });
+  dlg.focusFirst();
+}
+
+function amenitiesDialog(room, onDone) {
+  const dlg = openDialog({
+    title: `Edit Amenities, Room ${room.room_number}`,
+    html: `
+      <form id="am-form" class="form-stack" novalidate>
+        <div data-alert></div>
+        <label class="field-label">Amenities, separated by commas<input class="field-control" name="amenities" value="${esc(room.amenities)}" autocomplete="off" required />${errSlot('amenities')}</label>
+        <div class="form-actions">
+          <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+          <button type="submit" class="button button--primary" id="am-submit">Save</button>
+        </div>
+      </form>`,
+  });
+  const form = $('#am-form', dlg.panel);
+  const submit = $('#am-submit', dlg.panel);
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    const text = form.amenities.value.trim();
+    const errors = {};
+    if (!text) errors.amenities = 'Amenities are required.';
+    else if (text.length > 255) errors.amenities = 'Amenities must be 255 characters or fewer.';
+    setFieldErrors(form, errors);
+    if (Object.keys(errors).length) return;
+    setPending(submit, true, 'Saving...');
+    const r = await api('PATCH', `/api/rooms/${room.id}/amenities`, { amenities: text });
+    if (r.handled) { dlg.close(false); return; }
+    if (r.status === 200) { dlg.close(); toast(`Amenities updated for Room ${room.room_number}.`); onDone(); return; }
+    setPending(submit, false, 'Save');
+    if (r.status === 422 && r.data.errors) setFieldErrors(form, r.data.errors); else setAlert(form, 'err', esc(errMsg(r)));
+  });
+  dlg.focusFirst();
+}
+
+function removeRoomDialog(room, onDone) {
+  const dlg = openDialog({
+    title: 'Remove Room',
+    alert: true,
+    html: `
+      <p class="modal-help">Remove Room <strong>${esc(room.room_number)}</strong>? A room that never held a patient is deleted. A room with placement history is deactivated and hidden, and its history is kept. Rooms with patients in them cannot be removed.</p>
+      <div data-alert></div>
+      <div class="form-actions">
+        <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+        <button type="button" class="button button--primary" id="rm-submit">Remove Room</button>
+      </div>`,
+  });
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+  const btn = $('#rm-submit', dlg.panel);
+  btn.addEventListener('click', async () => {
+    setPending(btn, true, 'Removing...');
+    const r = await api('DELETE', `/api/rooms/${room.id}`);
+    if (r.handled) { dlg.close(false); return; }
+    if (r.status === 200) { dlg.close(); toast(`Room ${room.room_number} ${r.data.result === 'deleted' ? 'deleted' : 'deactivated; history kept'}.`); onDone(); return; }
+    setPending(btn, false, 'Remove Room');
+    setAlert(dlg.panel, 'err', esc(errMsg(r)));
+  });
+  $('[data-cancel]', dlg.panel).focus();
+}
+
+// ------------------------------------------------------------------ start
+
+boot();

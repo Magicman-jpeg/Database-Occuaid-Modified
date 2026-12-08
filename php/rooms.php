@@ -1,12 +1,15 @@
 <?php
 // Room reads (derived status, summary, eligibility) and admin room management.
 
-/** Available | Near Full | Full | Under Maintenance, derived from beds and flags. */
+/**
+ * Under Maintenance: flagged. Full: no open beds. Near Full: some beds taken and at least one open.
+ * Available: no occupied beds.
+ */
 function rooms_status(int $capacity, int $occupied, bool $maintenance): string
 {
     if ($maintenance) return 'Under Maintenance';
     if ($occupied >= $capacity) return 'Full';
-    if ($capacity >= 2 && $capacity - $occupied === 1) return 'Near Full';
+    if ($occupied > 0) return 'Near Full';
     return 'Available';
 }
 

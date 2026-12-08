@@ -97,7 +97,8 @@ const ADMISSION_SELECT = "
     SELECT a.id AS admission_id, a.patient_id, a.status, a.admitted_at, a.discharged_at,
            p.id, p.first_name, p.last_name, p.birth_date, p.sex, p.contact_number, p.is_contagious, p.is_critical,
            (SELECT COUNT(*) FROM admissions x WHERE x.patient_id = p.id) AS admissions_count,
-           pl.room_id, pl.bed_id, r.room_number, b.bed_number, rt.name AS room_type,
+           pl.room_id, pl.bed_id, pl.placed_at, r.room_number, b.bed_number, rt.name AS room_type,
+           (SELECT COUNT(*) FROM placements m WHERE m.admission_id = a.id AND m.status = 'MOVED') AS moved_count,
            (SELECT MAX(y.placed_at) FROM placements y WHERE y.admission_id = a.id) AS last_placed,
            (SELECT MAX(y.ended_at) FROM placements y WHERE y.admission_id = a.id) AS last_ended
       FROM admissions a
@@ -121,6 +122,8 @@ function admission_public(array $row): array
         'room_number' => $row['room_number'],
         'bed_number' => $row['bed_number'] === null ? null : (int)$row['bed_number'],
         'room_type' => $row['room_type'],
+        'placed_at' => $row['room_id'] === null ? null : $row['placed_at'],
+        'moved_count' => (int)$row['moved_count'],
         'last_activity' => max($row['admitted_at'], (string)$row['discharged_at'], (string)$row['last_placed'], (string)$row['last_ended']),
     ];
 }

@@ -1,119 +1,24 @@
 <!DOCTYPE html>
-<html lang="en" class="scroll-smooth">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Occuaid — Hospital Capacity Management</title>
-  <meta name="description" content="Occuaid is an interactive hospital room, bed capacity, and admissions demo." />
-
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = { theme: { extend: {
-      colors: { brand: { indigo: '#005ea8', sky: '#005ea8', teal: '#147d64', amber: '#8a5700', red: '#b42318' } },
-      fontFamily: {
-        sans: ['IBM Plex Sans','ui-sans-serif','system-ui','sans-serif'],
-        mono: ['IBM Plex Mono','ui-monospace','monospace'],
-        display: ['IBM Plex Sans','ui-sans-serif','system-ui','sans-serif'],
-        grotesk: ['IBM Plex Sans','ui-sans-serif','system-ui','sans-serif'],
-      },
-    } } };
-  </script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link href="https://cdn.jsdelivr.net/npm/remixicon@4.2.0/fonts/remixicon.css" rel="stylesheet" />
-  <link href="css/style.css" rel="stylesheet" />
+  <title>Occuaid</title>
+  <meta http-equiv="refresh" content="3; url=https://my-minikit-app-vert.vercel.app" />
+  <link rel="canonical" href="https://my-minikit-app-vert.vercel.app" />
+  <style>
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f7f6; color: #13231e; font-family: system-ui, sans-serif; }
+    main { max-width: 30rem; margin: 1rem; padding: 2rem; border: 1px solid #d6dfdb; border-top: 4px solid #005ea8; border-radius: 16px; background: #fff; }
+    h1 { margin: 0 0 .5rem; font-size: 1.75rem; letter-spacing: -.03em; }
+    p { margin: .75rem 0; line-height: 1.5; color: #55655e; }
+    a { color: #004477; font-weight: 600; }
+  </style>
 </head>
-
-<body class="min-h-screen flex flex-col antialiased">
-  <!-- Primary navigation is injected by ui.js. -->
-
-  <main id="main-content" class="home-main flex-1">
-    <section class="home-hero" aria-labelledby="hero-title">
-      <div>
-        <p class="eyebrow">Hospital operations / interactive demo</p>
-        <h1 id="hero-title" class="page-title">Know where the next patient can go.</h1>
-        <p class="hero-lede">
-          Occuaid keeps room status, usable beds, admissions, and discharges in one clear operational view.
-          This public version uses sample records stored only in your browser tab.
-        </p>
-        <div class="hero-actions">
-          <a href="dashboard.html" class="button button--primary">
-            <i class="ri-dashboard-line" aria-hidden="true"></i> View current capacity
-          </a>
-        </div>
-        <p class="demo-disclosure"><span class="status-dot" aria-hidden="true"></span> Demo data · session-only · no real patient records</p>
-      </div>
-
-      <aside class="snapshot" aria-labelledby="snapshot-title">
-        <div class="snapshot-header">
-          <p id="snapshot-title" class="eyebrow">Current demo snapshot</p>
-          <span class="snapshot-meta">Session 01</span>
-        </div>
-        <div id="home-stats" class="snapshot-grid" aria-live="polite"></div>
-        <div class="snapshot-footer">
-          <span>Maintenance beds excluded</span>
-          <span>Open dashboard →</span>
-        </div>
-      </aside>
-    </section>
-
-    <section class="feature-section" aria-labelledby="workflow-title">
-      <div class="feature-heading">
-        <p class="eyebrow">One operating flow</p>
-        <h2 id="workflow-title" class="section-title">Capacity, placement, and history in one operating flow.</h2>
-      </div>
-      <ol class="feature-list">
-        <li class="feature-row">
-          <span class="feature-number">01 / Capacity</span>
-          <h3>Read the hospital state</h3>
-          <p>Usable, occupied, and admittable beds are separated so maintenance capacity is never presented as available.</p>
-        </li>
-        <li class="feature-row">
-          <span class="feature-number">02 / Placement</span>
-          <h3>Admit with constraints</h3>
-          <p>Available rooms remain actionable while full and maintenance rooms explain why placement is blocked.</p>
-        </li>
-        <li class="feature-row">
-          <span class="feature-number">03 / Records</span>
-          <h3>Follow each transition</h3>
-          <p>Patient and admission views retain a simple record of active placements and completed discharges.</p>
-        </li>
-      </ol>
-    </section>
+<body>
+  <main>
+    <h1>Occuaid</h1>
+    <p>Occuaid is a hospital room and bed management system. It runs on PHP with a MySQL database, so it cannot be served from static pages.</p>
+    <p>You will be sent to the application in a moment. If nothing happens, <a href="https://my-minikit-app-vert.vercel.app">open Occuaid</a>.</p>
   </main>
-
-  <footer class="site-footer">
-    <div class="site-footer__inner">
-      <span>Occuaid · Hospital capacity management demo</span>
-    </div>
-  </footer>
-
-  <script type="module">
-    import { UI } from './js/ui.js';
-    import { Store } from './js/store.js';
-    UI.mountChrome('home');
-
-    const rooms = Store.roomsView();
-    const usableRooms = rooms.filter(room => room.status !== 'Maintenance');
-    const usableBeds = usableRooms.reduce((sum, room) => sum + room.max_capacity, 0);
-    const occupied = usableRooms.reduce((sum, room) => sum + room.current_occupancy, 0);
-    const admittable = usableRooms.reduce((sum, room) => sum + room.beds_available, 0);
-    const tiles = [
-      { label: 'Usable beds', value: usableBeds, tone: 'metric--blue' },
-      { label: 'Occupied', value: occupied, tone: '' },
-      { label: 'Admittable', value: admittable, tone: 'metric--green' },
-      { label: 'Rooms tracked', value: rooms.length, tone: '' },
-    ];
-
-    document.getElementById('home-stats').innerHTML = tiles.map((tile, index) => `
-      <div class="metric ${tile.tone}">
-        <div class="metric__top">
-          <p class="metric__label">${tile.label}</p>
-          <span class="metric__index">0${index + 1}</span>
-        </div>
-        <p class="metric__value">${tile.value}</p>
-      </div>`).join('');
-  </script>
 </body>
 </html>
