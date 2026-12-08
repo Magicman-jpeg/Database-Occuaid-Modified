@@ -1,4 +1,5 @@
 // Shared test helpers: cookie-jar client, accounts, unique patient data.
+import { writeFileSync } from 'node:fs';
 export const BASE = process.env.BASE || 'http://localhost:8000';
 
 export const ACCOUNTS = {
@@ -92,4 +93,11 @@ export const freeBed = (room) => room.beds.find((b) => !b.occupied);
 export async function assignTo(nurse, admissionId, roomNumber, extra = {}) {
   const room = await roomByNumber(nurse, roomNumber);
   return nurse.post(`/api/admissions/${admissionId}/assign`, { room_id: room.id, bed_id: freeBed(room).id, ...extra });
+}
+
+/** Move the server clock forward (seconds) so a sign-in lock can run out without sleeping. Needs OCCUAID_CLOCK_OFFSET_FILE. */
+export function advanceServerClock(seconds) {
+  const file = process.env.OCCUAID_CLOCK_OFFSET_FILE;
+  if (!file) throw new Error('OCCUAID_CLOCK_OFFSET_FILE is not set');
+  writeFileSync(file, String(seconds));
 }

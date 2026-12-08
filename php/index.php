@@ -33,6 +33,7 @@ function api_routes(): array
             return ['ok' => true];
         }],
         ['POST', '#^/api/auth/login$#', null, fn(PDO $db, $m, $body) => auth_login($db, $body)],
+        ['GET', '#^/api/auth/lockout$#', null, fn(PDO $db) => auth_lockout_status($db, $_GET)],
         ['POST', '#^/api/auth/logout$#', $any, fn(PDO $db) => auth_logout($db)],
         ['GET', '#^/api/auth/me$#', $any, fn(PDO $db, $m, $body, $user) => ['user' => auth_public_user($user)]],
 
@@ -47,6 +48,7 @@ function api_routes(): array
             return ['room' => $room, 'beds' => $room['beds']];
         }],
         ['POST', '#^/api/rooms$#', $admin, fn(PDO $db, $m, $body) => [201, rooms_create($db, $body)]],
+        ['PATCH', '#^/api/rooms/([^/]+)$#', $admin, fn(PDO $db, $m, $body) => rooms_rename($db, route_id($m), $body)],
         ['PATCH', '#^/api/rooms/([^/]+)/amenities$#', $admin, fn(PDO $db, $m, $body) => rooms_set_amenities($db, route_id($m), $body)],
         ['PATCH', '#^/api/rooms/([^/]+)/status$#', $admin, fn(PDO $db, $m, $body) => rooms_set_status($db, route_id($m), $body)],
         ['DELETE', '#^/api/rooms/([^/]+)$#', $admin, fn(PDO $db, $m) => rooms_remove($db, route_id($m))],
@@ -103,6 +105,7 @@ try {
 } catch (DatabaseNotConfigured $e) {
     send_json(['error' => 'database_not_configured'], 503);
 } catch (HttpError $e) {
+    foreach ($e->headers as $name => $value) header($name . ': ' . $value);
     send_json(array_merge(['error' => $e->getMessage()], $e->payload), $e->status);
 } catch (Throwable $e) {
     error_log((string)$e);

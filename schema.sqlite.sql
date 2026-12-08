@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS room_types (
 
 CREATE TABLE IF NOT EXISTS rooms (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  room_number    TEXT NOT NULL UNIQUE,
+  room_number    TEXT NOT NULL,
   room_type_id   INTEGER NOT NULL REFERENCES room_types (id),
   bed_capacity   INTEGER NOT NULL CHECK (bed_capacity BETWEEN 1 AND 8),
   amenities      TEXT NOT NULL,
@@ -51,6 +51,9 @@ CREATE TABLE IF NOT EXISTS rooms (
   is_active      INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
   created_at     TEXT NOT NULL
 );
+
+-- One room per normalised number (trimmed, case-insensitive). Removed rooms keep their row, so their number stays reserved.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_rooms_number_key ON rooms (lower(trim(room_number)));
 
 CREATE TABLE IF NOT EXISTS beds (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,

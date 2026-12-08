@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS room_types (
 CREATE TABLE IF NOT EXISTS rooms (
   id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
   room_number    VARCHAR(20)  NOT NULL,
+  -- Normalised key (trimmed, lower-case). Unique across active and removed rooms, so a used number is never reused.
+  -- Existing database: ALTER TABLE rooms ADD COLUMN room_number_key VARCHAR(20) GENERATED ALWAYS AS (LOWER(TRIM(room_number))) STORED, ADD UNIQUE KEY uq_rooms_number_key (room_number_key), DROP INDEX uq_rooms_number;
+  room_number_key VARCHAR(20) GENERATED ALWAYS AS (LOWER(TRIM(room_number))) STORED,
   room_type_id   INT UNSIGNED NOT NULL,
   bed_capacity   TINYINT UNSIGNED NOT NULL,
   amenities      VARCHAR(255) NOT NULL,
@@ -61,7 +64,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   is_active      TINYINT(1)   NOT NULL DEFAULT 1,
   created_at     DATETIME     NOT NULL,
   PRIMARY KEY (id),
-  UNIQUE KEY uq_rooms_number (room_number),
+  UNIQUE KEY uq_rooms_number_key (room_number_key),
   KEY ix_rooms_type (room_type_id),
   CONSTRAINT fk_rooms_type FOREIGN KEY (room_type_id) REFERENCES room_types (id),
   CONSTRAINT ck_rooms_capacity CHECK (bed_capacity BETWEEN 1 AND 8),

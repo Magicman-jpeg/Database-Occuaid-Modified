@@ -21,7 +21,7 @@ SUITES="rbac validation workflow rooms-admin"
 i=0
 for s in $SUITES; do
   OCCUAID_DB="$SCRATCH/$s.db" "$PHP_BIN" tests/prepare-db.php || exit 1
-  OCCUAID_DB="$SCRATCH/$s.db" PHP_CLI_SERVER_WORKERS=4 "$PHP_BIN" -S "localhost:$((PORT + i))" php/router.php >"$SCRATCH/$s.log" 2>&1 &
+  OCCUAID_CLOCK_OFFSET_FILE="$SCRATCH/$s.clock" OCCUAID_DB="$SCRATCH/$s.db" PHP_CLI_SERVER_WORKERS=4 "$PHP_BIN" -S "localhost:$((PORT + i))" php/router.php >"$SCRATCH/$s.log" 2>&1 &
   PIDS="$PIDS $!"
   i=$((i + 1))
 done
@@ -31,7 +31,7 @@ STATUS=0
 i=0
 for s in $SUITES; do
   echo "--- tests/$s.test.mjs"
-  BASE="http://localhost:$((PORT + i))" node "tests/$s.test.mjs" || STATUS=1
+  OCCUAID_CLOCK_OFFSET_FILE="$SCRATCH/$s.clock" BASE="http://localhost:$((PORT + i))" node "tests/$s.test.mjs" || STATUS=1
   i=$((i + 1))
 done
 [ $STATUS -eq 0 ] && echo "ALL SUITES PASSED (SQLite)" || echo "SOME CHECKS FAILED"

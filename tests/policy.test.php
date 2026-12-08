@@ -44,6 +44,20 @@ with_env(['OCCUAID_SEED_PASSWORD' => 'Longer-Pass-1'], fn() => occuaid_seed_user
 $hash = $db->query("SELECT password_hash FROM users WHERE username = 'admin'")->fetchColumn();
 ok('opt-in creates three users with the chosen password', (int)$db->query('SELECT COUNT(*) FROM users')->fetchColumn() === 3 && password_verify('Longer-Pass-1', $hash));
 
+// The database itself rejects room numbers that differ only by case or surrounding spaces.
+$db->exec("INSERT INTO room_types (name, category, ward_kind, default_beds, default_amenities, is_isolation_unit) VALUES ('T', 'WARD', NULL, 1, 'x', 0)");
+$insertRoom = fn(string $n) => $db->prepare("INSERT INTO rooms (room_number, room_type_id, bed_capacity, amenities, created_at) VALUES (?, 1, 1, 'x', '2026-01-01 00:00:00')")->execute([$n]);
+$insertRoom('Rm-1');
+foreach (['rm-1', 'RM-1', ' Rm-1 '] as $variant) {
+    $rejected = false;
+    try {
+        $insertRoom($variant);
+    } catch (PDOException $e) {
+        $rejected = occuaid_is_duplicate($e);
+    }
+    ok("database rejects room number variant '$variant'", $rejected);
+}
+
 ok('unset DB_SSL_CA gives null', occuaid_ssl_ca_file(null) === null);
 ok('a path is passed through', occuaid_ssl_ca_file('/etc/ssl/ca.pem') === '/etc/ssl/ca.pem');
 $pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";

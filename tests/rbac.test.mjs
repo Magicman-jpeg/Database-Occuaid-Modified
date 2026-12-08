@@ -1,5 +1,5 @@
 // Authentication, sessions, CSRF guard and the role matrix for every endpoint.
-import { ACCOUNTS, check, finish, client, login, show } from './helpers.mjs';
+import { ACCOUNTS, advanceServerClock, check, finish, client, login, show } from './helpers.mjs';
 
 const anon = client();
 
@@ -30,16 +30,55 @@ check('logout 200', r.status === 200, show(r));
 r = await jar.get('/api/auth/me');
 check('after logout /me is 401', r.status === 401, show(r));
 
-// ---- throttle (dedicated name, so real accounts are not locked)
+// ---- lockout: 5 consecutive failures lock the account for 30 seconds
 let last;
-for (let i = 0; i < 6; i++) last = await anon.post('/api/auth/login', { username: 'throttle-me', password: 'bad' });
-check('6th failed attempt is throttled with 429', last.status === 429, show(last));
+for (let i = 0; i < 4; i++) {
+  last = await anon.post('/api/auth/login', { username: 'throttle-me', password: 'bad' });
+  check(`failure ${i + 1} of 5 is the generic 401`, last.status === 401 && last.data.error === 'Invalid username or password.', show(last));
+}
+last = await anon.post('/api/auth/login', { username: 'throttle-me', password: 'bad' });
+check('5th failure returns 429 with retry_after_seconds <= 30 and Retry-After',
+  last.status === 429 && last.data.retry_after_seconds >= 1 && last.data.retry_after_seconds <= 30
+  && Number(last.headers.get('retry-after')) === last.data.retry_after_seconds, show(last) + ' ' + last.headers.get('retry-after'));
 
 // username and email forms of one account share a single budget
 for (let i = 0; i < 3; i++) await anon.post('/api/auth/login', { username: 'inactive', password: 'bad' });
 for (let i = 0; i < 2; i++) await anon.post('/api/auth/login', { username: 'inactive@occuaid.local', password: 'bad' });
 r = await anon.post('/api/auth/login', { username: 'INACTIVE', password: 'bad' });
-check('username and email attempts share one throttle budget', r.status === 429, show(r));
+check('username and email attempts share one lockout budget', r.status === 429, show(r));
+
+// every role: lock, correct password refused during the lock, status route, new session, expiry, reset on success
+let clockOffset = 0;
+const later = (s) => { clockOffset += s; advanceServerClock(clockOffset); };
+for (const role of Object.keys(ACCOUNTS)) {
+  const a = ACCOUNTS[role];
+  let x;
+  for (let i = 0; i < 5; i++) x = await client().post('/api/auth/login', { username: a.username, password: 'wrong' + i });
+  check(`${role}: 5th failure locks (429, Retry-After)`, x.status === 429 && x.data.retry_after_seconds <= 30 && x.headers.get('retry-after') === String(x.data.retry_after_seconds), show(x));
+  const fresh = client(); // a new session (as after a reload or in another tab)
+  x = await fresh.post('/api/auth/login', { username: a.username, password: a.password });
+  check(`${role}: correct password during the lock is still 429 with the seconds left`, x.status === 429 && x.data.retry_after_seconds >= 1 && x.data.retry_after_seconds <= 30
+    && x.headers.get('retry-after') === String(x.data.retry_after_seconds), show(x));
+  x = await fresh.get(`/api/auth/lockout?username=${a.username}`);
+  check(`${role}: lockout status is public and reports the countdown`, x.status === 200 && x.data.locked === true && x.data.retry_after_seconds >= 1 && x.data.retry_after_seconds <= 30, show(x));
+  later(10);
+  const mid = await fresh.get(`/api/auth/lockout?username=${a.username}`);
+  check(`${role}: countdown shrinks as time passes`, mid.data.locked === true && mid.data.retry_after_seconds <= 20 && mid.data.retry_after_seconds >= 1, show(mid));
+  later(25);
+  x = await fresh.get(`/api/auth/lockout?username=${a.username}`);
+  check(`${role}: status is clear once 30 seconds have passed`, x.status === 200 && x.data.locked === false && x.data.retry_after_seconds === 0, show(x));
+  x = await fresh.post('/api/auth/login', { username: a.username, password: a.password });
+  check(`${role}: signs in after the lock ends`, x.status === 200 && x.data.user.role === a.role, show(x));
+  // success reset the count: four more failures do not lock
+  for (let i = 0; i < 4; i++) x = await client().post('/api/auth/login', { username: a.username, password: 'again' + i });
+  check(`${role}: success resets the failure count`, x.status === 401, show(x));
+  x = await client().post('/api/auth/login', { username: a.username, password: a.password });
+  check(`${role}: correct password clears the count`, x.status === 200, show(x));
+}
+r = await anon.get('/api/auth/lockout?username=ghost-account');
+check('lockout status for an unknown name looks like any other', r.status === 200 && r.data.locked === false, show(r));
+r = await anon.get('/api/auth/lockout');
+check('lockout status without a name is not locked', r.status === 200 && r.data.locked === false, show(r));
 
 // ---- CSRF guard
 const nurse = await login('supervisor');
@@ -58,6 +97,7 @@ const matrix = [
   ['GET', '/api/rooms/eligible?admission_id=999999', [N]],
   ['GET', '/api/rooms/1/beds', [A, N, H]],
   ['POST', '/api/rooms', [H], {}],
+  ['PATCH', '/api/rooms/999999', [H], {}],
   ['PATCH', '/api/rooms/999999/amenities', [H], {}],
   ['PATCH', '/api/rooms/999999/status', [H], {}],
   ['DELETE', '/api/rooms/999999', [H]],

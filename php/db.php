@@ -32,7 +32,15 @@ function occuaid_lock_clause(): string
 /** Current Asia/Manila time as 'Y-m-d H:i:s'. Business timestamps always come from here. */
 function occuaid_now_dt(): DateTimeImmutable
 {
-    return new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
+    $now = new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
+    // Test-only clock: OCCUAID_CLOCK_OFFSET_FILE names a file holding a number of seconds to add,
+    // so a suite can move past the 30 second sign-in lock without sleeping. Unset in production.
+    $file = occuaid_env('OCCUAID_CLOCK_OFFSET_FILE');
+    if ($file !== null && is_readable($file)) {
+        $offset = (int)trim((string)file_get_contents($file));
+        if ($offset !== 0) $now = $now->modify(($offset > 0 ? '+' : '') . $offset . ' seconds');
+    }
+    return $now;
 }
 
 function occuaid_now(): string

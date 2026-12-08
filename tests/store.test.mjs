@@ -120,6 +120,7 @@ const matrix = [
   ['POST', '/api/admissions/1/move', ['supervisor']],
   ['POST', '/api/admissions/1/discharge', ['supervisor']],
   ['POST', '/api/rooms', ['admin']],
+  ['PATCH', '/api/rooms/1', ['admin']],
   ['PATCH', '/api/rooms/1/status', ['admin']],
   ['PATCH', '/api/rooms/1/amenities', ['admin']],
   ['DELETE', '/api/rooms/999999', ['admin']],
@@ -135,17 +136,51 @@ for (const [method, path, allowed] of matrix) {
   }
 }
 
-// login throttling
+// login lockout: 5 consecutive failures lock for 30 seconds (injected clock, no waiting)
+let offset = 0;
+store.setClock(() => Date.now() + offset);
 const t = client();
 let last;
-for (let i = 0; i < 6; i++) last = await t.post('/api/auth/login', { username: 'ghost', password: 'bad' + i });
-check('6th failed attempt is throttled with 429', last.status === 429, show(last));
+for (let i = 0; i < 4; i++) {
+  last = await t.post('/api/auth/login', { username: 'ghost', password: 'bad' + i });
+  check(`failure ${i + 1} of 5 is the generic 401`, last.status === 401 && last.data.error === 'Invalid username or password.', show(last));
+}
+last = await t.post('/api/auth/login', { username: 'ghost', password: 'bad4' });
+check('5th failure returns 429 with retry_after_seconds <= 30', last.status === 429 && last.data.retry_after_seconds >= 1 && last.data.retry_after_seconds <= 30, show(last));
 const th = client();
-for (let i = 0; i < 5; i++) await th.post('/api/auth/login', { username: 'admitting', password: 'bad' + i });
-r = await th.post('/api/auth/login', { username: 'admitting@occuaid.local', password: 'Admitting2025!' });
-check('username and email share one throttle budget', r.status === 429, show(r));
+for (let i = 0; i < 4; i++) await th.post('/api/auth/login', { username: 'admitting', password: 'bad' + i });
+r = await th.post('/api/auth/login', { username: 'admitting@occuaid.local', password: 'bad' });
+check('username and email share one lockout budget', r.status === 429, show(r));
 r = await th.post('/api/auth/login', { username: 'supervisor', password: 'Supervisor2025!' });
-check('throttling one account does not lock another', r.status === 200, show(r));
+check('locking one account does not lock another', r.status === 200, show(r));
+offset += 31000;
+r = await client().post('/api/auth/login', { username: 'admitting', password: 'Admitting2025!' });
+check('account signs in once the lock has run out', r.status === 200, show(r));
+for (const role of Object.keys(ACCOUNTS)) {
+  const [username, password] = ACCOUNTS[role];
+  let x;
+  for (let i = 0; i < 5; i++) x = await client().post('/api/auth/login', { username, password: 'wrong' + i });
+  check(`${role}: 5th failure locks (429)`, x.status === 429 && x.data.retry_after_seconds === 30, show(x));
+  const reload = client(); // new tab or reload: nothing but stored data survives
+  x = await reload.post('/api/auth/login', { username, password });
+  check(`${role}: correct password during the lock is 429 with the seconds left`, x.status === 429 && x.data.retry_after_seconds === 30, show(x));
+  offset += 12000;
+  x = await reload.get(`/api/auth/lockout?username=${username}`);
+  check(`${role}: lockout status restores the exact countdown`, x.status === 200 && x.data.locked === true && x.data.retry_after_seconds === 18, show(x));
+  x = await reload.post('/api/auth/login', { username, password });
+  check(`${role}: attempt during the lock reports the remaining seconds`, x.status === 429 && x.data.retry_after_seconds === 18 && /18 seconds/.test(x.data.error), show(x));
+  offset += 18000;
+  x = await reload.get(`/api/auth/lockout?username=${username}`);
+  check(`${role}: status is clear after 30 seconds`, x.data.locked === false && x.data.retry_after_seconds === 0, show(x));
+  x = await reload.post('/api/auth/login', { username, password });
+  check(`${role}: signs in after the lock`, x.status === 200, show(x));
+  for (let i = 0; i < 4; i++) x = await client().post('/api/auth/login', { username, password: 'again' + i });
+  check(`${role}: success reset the count (4 more failures stay 401)`, x.status === 401, show(x));
+  x = await client().post('/api/auth/login', { username, password });
+  check(`${role}: correct password clears the count again`, x.status === 200, show(x));
+}
+r = await anon.get('/api/auth/lockout?username=nobody');
+check('lockout status is public and clear for an unknown name', r.status === 200 && r.data.locked === false, show(r));
 
 // ---------------------------------------------------------------- seed
 let rooms = (await nurse.get('/api/rooms')).data;
@@ -410,6 +445,64 @@ check('store re-seeds after reset', r.status === 200 && (await anon.get('/api/su
   check('failed login still answers 401', bad.status === 401, show(bad));
   check('successful login in a race still answers 200', good.status === 200, show(good));
   check('concurrent write survives failed and successful logins', (await adm2.get('/api/patients')).data.length === before + 2);
+}
+
+// ---------------------------------------------------------------- sorting and uniqueness
+{
+  const adm4 = await login('admitting');
+  const nurse4 = await login('supervisor');
+  const admin4 = await login('admin');
+  const types4 = (await admin4.get('/api/room-types')).data;
+  const icu = types4.find((x) => x.name === 'ICU Single');
+  const priv = types4.find((x) => x.name === 'Private');
+  const semi4 = types4.find((x) => x.name === 'Semi-Private');
+  for (const [n, ty] of [['ICU-104', icu], ['ICU-103', icu], ['Room 10', priv], ['Room 2', priv]]) await admin4.post('/api/rooms', { room_number: n, room_type_id: ty.id });
+  const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
+  const sortedOk = (list) => list.every((x, i) => i === 0 || natural(list[i - 1].type_name, x.type_name) < 0
+    || (list[i - 1].type_name === x.type_name && natural(list[i - 1].room_number, x.room_number) <= 0));
+  for (const [label, c] of [['nurse', nurse4], ['admin', admin4], ['admitting', adm4]]) {
+    const list = (await c.get('/api/rooms')).data;
+    const nums = list.map((x) => x.room_number);
+    check(`${label}: ICU-104 after ICU-103 although created first`, nums.indexOf('ICU-103') < nums.indexOf('ICU-104'));
+    check(`${label}: Room 2 before Room 10`, nums.indexOf('Room 2') < nums.indexOf('Room 10'));
+    check(`${label}: whole list in type then natural order`, sortedOk(list));
+  }
+  const p = await register(adm4);
+  const elig = (await nurse4.get(`/api/rooms/eligible?admission_id=${p.admission_id}`)).data;
+  const firstOther = elig.findIndex((x) => !x.recommended);
+  check('assign list: recommended first', firstOther === -1 || elig.slice(firstOther).every((x) => !x.recommended));
+  check('assign list: each group in type then natural order', [true, false].every((g) => sortedOk(elig.filter((x) => x.recommended === g))));
+  const en = elig.map((x) => x.room_number);
+  check('assign list: Room 2 before Room 10, ICU-103 before ICU-104', en.indexOf('Room 2') < en.indexOf('Room 10') && en.indexOf('ICU-103') < en.indexOf('ICU-104'));
+
+  const DUP = 'This room number already exists. Please enter a unique room number.';
+  const mk = (n) => admin4.post('/api/rooms', { room_number: n, room_type_id: semi4.id });
+  const uniq = (await mk('UQ-1')).data;
+  for (const v of ['UQ-1', 'uq-1', 'Uq-1', ' UQ-1 ', 'UQ-1  ']) {
+    const x = await mk(v);
+    check(`create '${v}' is rejected with the exact message`, x.status === 409 && x.data.error === DUP && x.data.errors.room_number === DUP, show(x));
+  }
+  const other = (await mk('UQ-2')).data;
+  let x = await admin4.patch(`/api/rooms/${other.id}`, { room_number: ' uq-1 ' });
+  check('edit to another room number (case, spaces) is rejected', x.status === 409 && x.data.error === DUP, show(x));
+  x = await admin4.patch(`/api/rooms/${other.id}`, { room_number: 'UQ-2' });
+  check('edit keeping its own number is allowed', x.status === 200 && x.data.room_number === 'UQ-2', show(x));
+  x = await admin4.patch(`/api/rooms/${other.id}`, { room_number: 'uq-2' });
+  check('edit changing only its own number case is allowed', x.status === 200 && x.data.room_number === 'uq-2', show(x));
+  x = await admin4.patch(`/api/rooms/${other.id}`, { room_number: '' });
+  check('edit with an empty number is 422', x.status === 422 && 'room_number' in x.data.errors, show(x));
+  await nurse4.post(`/api/admissions/${p.admission_id}/assign`, { room_id: uniq.id, bed_id: uniq.beds[0].id });
+  await nurse4.post(`/api/admissions/${p.admission_id}/discharge`);
+  x = await admin4.del(`/api/rooms/${uniq.id}`);
+  check('room with history is deactivated', x.status === 200 && x.data.result === 'deactivated', show(x));
+  x = await mk('uq-1');
+  check('inactive room keeps its number reserved', x.status === 409 && x.data.error === DUP, show(x));
+  x = await admin4.patch(`/api/rooms/${other.id}`, { room_number: 'UQ-1' });
+  check('editing onto an inactive room number is rejected', x.status === 409 && x.data.error === DUP, show(x));
+  x = await admin4.del(`/api/rooms/${other.id}`);
+  check('room without history is deleted', x.status === 200 && x.data.result === 'deleted', show(x));
+  x = await mk('uq-2');
+  check('a hard-deleted room frees its number', x.status === 201, show(x));
 }
 
 // ---------------------------------------------------------------- storage write failures

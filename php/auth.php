@@ -10,7 +10,7 @@ const ALL_ROLES = [ROLE_ADMITTING, ROLE_NURSE, ROLE_ADMIN];
 const SESSION_COOKIE = 'occuaid_session';
 const SESSION_SECONDS = 8 * 3600;
 const LOGIN_MAX_FAILURES = 5;
-const LOGIN_WINDOW_SECONDS = 900;
+const LOGIN_LOCK_SECONDS = 30;
 
 function auth_session_user(PDO $db): ?array
 {
@@ -70,34 +70,74 @@ function auth_throttle_key(?int $userId, string $ident): string
     return substr($who . '|' . auth_client_ip(), 0, 120);
 }
 
+/** Resolve the account behind a username or email, or null. */
+function auth_find_user(PDO $db, string $ident): array|false
+{
+    return q($db, 'SELECT id, username, email, password_hash, full_name, role, is_active
+                     FROM users WHERE username = ? OR email = ?', [$ident, $ident])->fetch();
+}
+
+function auth_ident(mixed $raw): string
+{
+    return is_string($raw) ? mb_strtolower(trim($raw)) : '';
+}
+
+/**
+ * Seconds left on the lock for this key, 0 when not locked. The lock is 5 consecutive failures,
+ * then LOGIN_LOCK_SECONDS from the latest failure. Once it has run out the count starts again.
+ */
+function auth_lock_remaining(PDO $db, string $key, DateTimeImmutable $now): int
+{
+    $row = q($db, 'SELECT COUNT(*) AS n, MAX(attempted_at) AS last_at FROM login_attempts WHERE username = ?', [$key])->fetch();
+    if ((int)$row['n'] < LOGIN_MAX_FAILURES) return 0;
+    $lastAt = new DateTimeImmutable((string)$row['last_at'], new DateTimeZone('Asia/Manila'));
+    $remaining = $lastAt->getTimestamp() + LOGIN_LOCK_SECONDS - $now->getTimestamp();
+    if ($remaining <= 0) {
+        q($db, 'DELETE FROM login_attempts WHERE username = ?', [$key]);
+        return 0;
+    }
+    return min($remaining, LOGIN_LOCK_SECONDS);
+}
+
+function auth_locked_error(int $seconds): HttpError
+{
+    return new HttpError(429, 'Too many failed sign-in attempts. Try again in ' . $seconds . ' second' . ($seconds === 1 ? '' : 's') . '.',
+        ['retry_after_seconds' => $seconds], ['Retry-After' => (string)$seconds]);
+}
+
+/** Public: lets the sign-in page restore the countdown after a reload. */
+function auth_lockout_status(PDO $db, array $query): array
+{
+    $ident = auth_ident($query['username'] ?? null);
+    if ($ident === '' || mb_strlen($ident) > 120) return ['locked' => false, 'retry_after_seconds' => 0];
+    $user = auth_find_user($db, $ident);
+    $remaining = auth_lock_remaining($db, auth_throttle_key($user ? (int)$user['id'] : null, $ident), occuaid_now_dt());
+    return ['locked' => $remaining > 0, 'retry_after_seconds' => $remaining];
+}
+
 function auth_login(PDO $db, array $body): array
 {
-    $ident = is_string($body['username'] ?? null) ? mb_strtolower(trim($body['username'])) : '';
+    $ident = auth_ident($body['username'] ?? null);
     $password = is_string($body['password'] ?? null) ? $body['password'] : '';
     $generic = new HttpError(401, 'Invalid username or password.');
     if ($ident === '' || $password === '' || mb_strlen($ident) > 120 || strlen($password) > 200) throw $generic;
 
     $now = occuaid_now_dt();
-    $since = $now->modify('-' . LOGIN_WINDOW_SECONDS . ' seconds')->format('Y-m-d H:i:s');
-    $user = q($db, 'SELECT id, username, email, password_hash, full_name, role, is_active
-                      FROM users WHERE username = ? OR email = ?', [$ident, $ident])->fetch();
+    $user = auth_find_user($db, $ident);
     // Throttle per resolved account and client address, so the username and email forms
     // share one budget and a remote attacker cannot lock an account out for everyone else.
     $throttleKey = auth_throttle_key($user ? (int)$user['id'] : null, $ident);
-    $failures = (int)q($db, 'SELECT COUNT(*) FROM login_attempts WHERE username = ? AND attempted_at > ?',
-        [$throttleKey, $since])->fetchColumn();
-    if ($failures >= LOGIN_MAX_FAILURES) {
-        throw new HttpError(429, 'Too many failed sign-in attempts. Try again in a few minutes.');
-    }
+    $remaining = auth_lock_remaining($db, $throttleKey, $now);
+    if ($remaining > 0) throw auth_locked_error($remaining);
 
     static $dummy = null;
     if ($user === false && $dummy === null) $dummy = password_hash('occuaid-timing-pad', PASSWORD_DEFAULT);
     $valid = password_verify($password, $user ? $user['password_hash'] : $dummy);
 
     if (!$user || !$valid || (int)$user['is_active'] !== 1) {
-        q($db, 'DELETE FROM login_attempts WHERE attempted_at < ?', [$since]);
         q($db, 'INSERT INTO login_attempts (username, attempted_at) VALUES (?, ?)', [$throttleKey, $now->format('Y-m-d H:i:s')]);
-        throw $generic;
+        $remaining = auth_lock_remaining($db, $throttleKey, $now);
+        throw $remaining > 0 ? auth_locked_error($remaining) : $generic;
     }
 
     q($db, 'DELETE FROM login_attempts WHERE username = ?', [$throttleKey]);

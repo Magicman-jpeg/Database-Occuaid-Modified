@@ -10,6 +10,12 @@ const ROLES = {
   supervisor_nurse: 'Supervisor Nurse',
   hospital_admin: 'Hospital Admin',
 };
+const WELCOME = {
+  admitting_staff: 'Admitting Staff',
+  supervisor_nurse: 'Supervisor Nurse',
+  hospital_admin: 'Hospital Administrator',
+};
+const LOCK_USER_KEY = 'occuaid_lock_user';
 const ROUTES = {
   home: { label: 'Home', roles: ['admitting_staff', 'supervisor_nurse', 'hospital_admin'] },
   capacity: { label: 'Capacity', roles: ['admitting_staff', 'supervisor_nurse', 'hospital_admin'] },
@@ -270,6 +276,41 @@ function renderLogin(notice) {
   const form = $('#login-form');
   if (notice) setAlert(form, 'info', esc(notice));
   $('#login-username').focus();
+
+  // Sign-in lock: the button stays disabled and the message counts down until the lock ends.
+  let lockTimer = null;
+  const remember = (name) => { try { name ? localStorage.setItem(LOCK_USER_KEY, name) : localStorage.removeItem(LOCK_USER_KEY); } catch (e) { /* storage unavailable */ } };
+  function endLock() {
+    clearInterval(lockTimer);
+    lockTimer = null;
+    remember('');
+    setAlert(form, 'err', '');
+    setPending($('#login-submit'), false, 'Sign in');
+  }
+  function startLock(seconds, username) {
+    clearInterval(lockTimer);
+    remember(username);
+    const deadline = Date.now() + seconds * 1000;
+    const btn = $('#login-submit');
+    const tick = () => {
+      const left = Math.ceil((deadline - Date.now()) / 1000);
+      if (left <= 0) { endLock(); return; }
+      setPending(btn, true, 'Sign in');
+      setAlert(form, 'err', esc(`Too many failed sign-in attempts. Try again in ${left} second${left === 1 ? '' : 's'}.`));
+    };
+    tick();
+    lockTimer = setInterval(tick, 250);
+  }
+  async function restoreLock(username) {
+    if (!username) return;
+    const r = await api('GET', '/api/auth/lockout?username=' + encodeURIComponent(username));
+    if (r.status === 200 && r.data.locked && r.data.retry_after_seconds > 0) startLock(r.data.retry_after_seconds, username);
+    else if (r.status === 200 && lockTimer === null) remember('');
+  }
+  let remembered = '';
+  try { remembered = localStorage.getItem(LOCK_USER_KEY) || ''; } catch (e) { /* storage unavailable */ }
+  if (remembered) { form.username.value = remembered; restoreLock(remembered); }
+  form.username.addEventListener('change', () => { if (lockTimer === null) restoreLock(form.username.value.trim()); });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const username = form.username.value.trim();
@@ -281,14 +322,19 @@ function renderLogin(notice) {
     const loose = setFieldErrors(form, errors);
     if (Object.keys(errors).length) return;
     const btn = $('#login-submit');
+    if (btn.disabled) return;
     setPending(btn, true, 'Signing in...');
     const r = await api('POST', '/api/auth/login', { username, password });
     if (r.handled) return;
     if (r.status === 200) {
+      clearInterval(lockTimer);
+      remember('');
       state.user = r.data.user;
       startApp();
       return;
     }
+    form.password.value = '';
+    if (r.status === 429 && r.data.retry_after_seconds > 0) { startLock(r.data.retry_after_seconds, username); form.password.focus(); return; }
     setPending(btn, false, 'Sign in');
     setAlert(form, 'err', esc(r.status === 401 ? 'Invalid username or password.' : errMsg(r)));
     if (loose.length) setAlert(form, 'err', esc(loose[0]));
@@ -664,7 +710,7 @@ VIEWS.home = (main, token) => {
     <header class="page-header">
       <div>
         <p class="eyebrow">Hospital operations</p>
-        <h1 class="page-title">Welcome, ${esc(state.user.full_name.split(' ')[0])}</h1>
+        <h1 class="page-title">Welcome, ${esc(WELCOME[state.user.role] || ROLES[state.user.role] || 'User')}!</h1>
         <p class="page-intro">Live room and bed capacity, patient placement and admission records. Figures update every 15 seconds and whenever you change page.</p>
       </div>
       <div class="page-actions"><a class="button button--primary" href="#capacity">View Current Capacity</a></div>
@@ -967,7 +1013,7 @@ async function addRoomDialog(onDone) {
     if (r.handled) { dlg.close(false); return; }
     if (r.status === 201) { dlg.close(); toast(`Room ${r.data.room_number} added with ${r.data.bed_capacity} beds.`); onDone(); return; }
     setPending(submit, false, 'Add Room');
-    if (r.status === 422 && r.data.errors) { const loose = setFieldErrors(form, r.data.errors); if (loose.length) setAlert(form, 'err', esc(loose.join(' '))); }
+    if ((r.status === 422 || r.status === 409) && r.data.errors) { const loose = setFieldErrors(form, r.data.errors); if (loose.length) setAlert(form, 'err', esc(loose.join(' '))); }
     else setAlert(form, 'err', esc(errMsg(r)));
   });
   dlg.focusFirst();

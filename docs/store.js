@@ -19,7 +19,7 @@
   const ALL_ROLES = [ROLE_ADMITTING, ROLE_NURSE, ROLE_ADMIN];
   const SESSION_SECONDS = 8 * 3600;
   const LOGIN_MAX_FAILURES = 5;
-  const LOGIN_WINDOW_SECONDS = 900;
+  const LOGIN_LOCK_SECONDS = 30;
   const KID_AGE_CUTOFF = 13;
 
   class HttpError extends Error {
@@ -31,6 +31,9 @@
   }
 
   // ------------------------------------------------------------------ time
+
+  // Replaceable clock (milliseconds) so tests can move past the sign-in lock without waiting.
+  let clock = () => Date.now();
 
   const manilaFmt = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -308,7 +311,7 @@
         beds, _occupants: occ.map((x) => x.patient),
       });
     }
-    return out;
+    return out.sort(compareRooms);
   }
   const roomsStrip = (room) => {
     const { _occupants, ...rest } = room;
@@ -399,6 +402,12 @@
     });
   }
 
+  /** Room type name A to Z, then natural room number (ICU-2 before ICU-10), then id. */
+  const roomCollator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+  const compareRooms = (a, b) => roomCollator.compare(a.type_name, b.type_name) || roomCollator.compare(a.room_number, b.room_number) || a.id - b.id;
+  const ROOM_DUPLICATE_MESSAGE = 'This room number already exists. Please enter a unique room number.';
+  const roomKey = (n) => n.trim().toLowerCase();
+
   /** Validate the target room and bed. Hard blocks throw 409/404. Returns [room, bed, occupants]. */
   function lockTarget(s, roomId, bedId, exceptAdmission) {
     const raw = byId(s.rooms, roomId);
@@ -441,7 +450,7 @@
       const warnings = allocWarnings(patient, room, room._occupants);
       out.push({ ...roomsStrip(room), warnings, recommended: warnings.length === 0 });
     }
-    out.sort((a, b) => (a.recommended === b.recommended ? a.id - b.id : a.recommended ? -1 : 1));
+    out.sort((a, b) => (a.recommended === b.recommended ? compareRooms(a, b) : a.recommended ? -1 : 1));
     return out;
   }
 
@@ -637,11 +646,34 @@
     return r;
   }
 
-  function roomsCreate(s, body) {
-    const errors = {};
+  function cleanRoomNumber(body, errors) {
     const number = typeof body.room_number === 'string' ? body.room_number.replace(/\s+/g, ' ').trim() : '';
     if (number === '') errors.room_number = 'Room number is required.';
     else if (number.length > 20 || !/^[A-Za-z0-9][A-Za-z0-9 \-]*$/.test(number)) errors.room_number = 'Use up to 20 letters, digits, spaces or hyphens.';
+    return number;
+  }
+
+  /** Removed rooms and rooms that only exist in history stay in s.rooms, so their numbers stay reserved. */
+  function assertRoomUnique(s, number, exceptId) {
+    if (s.rooms.some((r) => r.id !== exceptId && roomKey(r.room_number) === roomKey(number))) {
+      throw new HttpError(409, ROOM_DUPLICATE_MESSAGE, { errors: { room_number: ROOM_DUPLICATE_MESSAGE } });
+    }
+  }
+
+  function roomsRename(s, id, body) {
+    const errors = {};
+    const number = cleanRoomNumber(body, errors);
+    if (Object.keys(errors).length) throw invalid(errors);
+    const room = roomLock(s, id);
+    if (room.is_active !== 1) throw new HttpError(409, 'Room has been removed.');
+    assertRoomUnique(s, number, id);
+    room.room_number = number;
+    return roomById(s, id);
+  }
+
+  function roomsCreate(s, body) {
+    const errors = {};
+    const number = cleanRoomNumber(body, errors);
     const typeId = vPositiveInt(body.room_type_id);
     if (!typeId) errors.room_type_id = 'Select a room type.';
     let capacity = null;
@@ -657,9 +689,7 @@
     if (!type) throw invalid({ room_type_id: 'Unknown room type.' });
     const beds = capacity ?? type.default_beds;
     if (type.default_beds === 1 && beds !== 1) throw invalid({ bed_capacity: 'This room type has exactly 1 bed.' });
-    if (s.rooms.some((r) => r.room_number.toLowerCase() === number.toLowerCase())) {
-      throw new HttpError(409, `Room number ${number} already exists.`);
-    }
+    assertRoomUnique(s, number, null);
     const room = addRoom(s, number, typeId, beds, amenities === null || amenities === '' ? type.default_amenities : amenities, nowManila());
     return roomById(s, room.id);
   }
@@ -724,32 +754,60 @@
   }
   const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, full_name: u.full_name, role: u.role });
 
+  const authIdent = (raw) => (typeof raw === 'string' ? raw.trim().toLowerCase() : '');
+
+  /** Throttle key: one per resolved account, shared by the username and email forms. */
+  async function throttleKey(s, ident) {
+    const user = s.users.find((u) => u.username === ident || u.email === ident) || null;
+    return { user, key: user ? `u${user.id}` : `n${(await sha256(ident)).slice(0, 40)}` };
+  }
+
+  /** Seconds left on the lock, 0 when not locked: 5 consecutive failures lock for LOGIN_LOCK_SECONDS from the latest one. */
+  function lockRemaining(s, key, nowMs) {
+    const mine = s.login_attempts.filter((a) => a.key === key);
+    if (mine.length < LOGIN_MAX_FAILURES) return 0;
+    const lastAt = Math.max(...mine.map((a) => a.at));
+    const remaining = Math.ceil((lastAt + LOGIN_LOCK_SECONDS * 1000 - nowMs) / 1000);
+    return remaining > 0 ? Math.min(remaining, LOGIN_LOCK_SECONDS) : 0;
+  }
+  const lockedError = (seconds) => new HttpError(429,
+    `Too many failed sign-in attempts. Try again in ${seconds} second${seconds === 1 ? '' : 's'}.`, { retry_after_seconds: seconds });
+
+  async function authLockoutStatus(s, query) {
+    const ident = authIdent(query.get('username'));
+    if (ident === '' || ident.length > 120) return { locked: false, retry_after_seconds: 0 };
+    const { key } = await throttleKey(s, ident);
+    const remaining = lockRemaining(s, key, clock());
+    return { locked: remaining > 0, retry_after_seconds: remaining };
+  }
+
   async function authLogin(s, body) {
-    const ident = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    const ident = authIdent(body.username);
     const password = typeof body.password === 'string' ? body.password : '';
     const generic = new HttpError(401, 'Invalid username or password.');
     if (ident === '' || password === '' || ident.length > 120 || password.length > 200) throw generic;
-    const nowMs = Date.now();
-    const since = nowMs - LOGIN_WINDOW_SECONDS * 1000;
-    const user = s.users.find((u) => u.username === ident || u.email === ident) || null;
-    // One budget per resolved account, shared by the username and email forms.
-    const key = user ? `u${user.id}` : `n${(await sha256(ident)).slice(0, 40)}`;
-    const failures = s.login_attempts.filter((a) => a.key === key && a.at > since).length;
-    if (failures >= LOGIN_MAX_FAILURES) throw new HttpError(429, 'Too many failed sign-in attempts. Try again in a few minutes.');
+    const nowMs = clock();
+    const { user, key } = await throttleKey(s, ident);
+    const remaining = lockRemaining(s, key, nowMs);
+    if (remaining > 0) throw lockedError(remaining);
     const digest = await hashPassword(user ? user.salt : 'occuaid-timing-pad', password);
     const valid = user !== null && digest === user.password_hash;
     if (!user || !valid || user.is_active !== 1) {
       // Hashing yielded to other tabs, so apply the attempt to freshly read state, not the stale snapshot.
       const fresh = readState();
       if (!fresh) throw new Error('Stored data could not be read.');
-      fresh.login_attempts = fresh.login_attempts.filter((a) => a.at > since);
+      // A lock that has run out starts a new count.
+      if (fresh.login_attempts.filter((a) => a.key === key).length >= LOGIN_MAX_FAILURES && !lockRemaining(fresh, key, nowMs)) {
+        fresh.login_attempts = fresh.login_attempts.filter((a) => a.key !== key);
+      }
       fresh.login_attempts.push({ key, at: nowMs });
+      const left = lockRemaining(fresh, key, nowMs);
       writeState(fresh); // failed attempts must persist even though the request fails
-      throw generic;
+      throw left > 0 ? lockedError(left) : generic;
     }
     const fresh = readState();
     if (!fresh) throw new Error('Stored data could not be read.');
-    fresh.login_attempts = fresh.login_attempts.filter((a) => a.key !== key && a.at > since);
+    fresh.login_attempts = fresh.login_attempts.filter((a) => a.key !== key);
     writeState(fresh);
     storage('sessionStorage').setItem(SESSION_KEY, JSON.stringify({ user_id: user.id, expires: nowMs + SESSION_SECONDS * 1000 }));
     return { user: publicUser(user) };
@@ -766,6 +824,7 @@
   const ROUTES = [
     ['GET', /^\/api\/health$/, null, () => ({ ok: true })],
     ['POST', /^\/api\/auth\/login$/, null, (s, m, body) => authLogin(s, body)],
+    ['GET', /^\/api\/auth\/lockout$/, null, (s, m, body, user, q) => authLockoutStatus(s, q)],
     ['POST', /^\/api\/auth\/logout$/, ALL_ROLES, () => {
       storage('sessionStorage').removeItem(SESSION_KEY);
       return { ok: true };
@@ -783,6 +842,7 @@
       return { room, beds: room.beds };
     }],
     ['POST', /^\/api\/rooms$/, ADMIN, (s, m, body) => [201, roomsCreate(s, body)]],
+    ['PATCH', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m, body) => roomsRename(s, routeId(m), body)],
     ['PATCH', /^\/api\/rooms\/([^/]+)\/amenities$/, ADMIN, (s, m, body) => roomsSetAmenities(s, routeId(m), body)],
     ['PATCH', /^\/api\/rooms\/([^/]+)\/status$/, ADMIN, (s, m, body) => roomsSetStatus(s, routeId(m), body)],
     ['DELETE', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m) => roomsRemove(s, routeId(m))],
@@ -846,7 +906,12 @@
     storage('sessionStorage').removeItem(SESSION_KEY);
   }
 
-  const api = { request, reset, STATE_KEY, SESSION_KEY };
+  /** Test hook: replace the clock used by the sign-in lock. Pass nothing to restore the real clock. */
+  function setClock(fn) {
+    clock = typeof fn === 'function' ? fn : () => Date.now();
+  }
+
+  const api = { request, reset, setClock, STATE_KEY, SESSION_KEY };
   root.OccuaidStore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -4,7 +4,7 @@
 class HttpError extends Exception
 {
     /** The JSON body is {error: $message} merged with $payload. */
-    public function __construct(public int $status, string $message, public array $payload = [])
+    public function __construct(public int $status, string $message, public array $payload = [], public array $headers = [])
     {
         parent::__construct($message);
     }

@@ -108,4 +108,70 @@ check('parallel identical registrations: one 201, one 409', codes[0] === 201 && 
 const dup = (await nurse.get('/api/patients')).data.filter((p) => p.first_name === same.first_name);
 check('parallel registrations leave one patient row', dup.length === 1, String(dup.length));
 
+// ---- natural sorting: type name A to Z, then natural room number
+const icu = types.find((t) => t.name === 'ICU Single');
+const priv = types.find((t) => t.name === 'Private');
+await admin.post('/api/rooms', { room_number: 'ICU-104', room_type_id: icu.id });
+await admin.post('/api/rooms', { room_number: 'ICU-103', room_type_id: icu.id });
+await admin.post('/api/rooms', { room_number: 'Room 10', room_type_id: priv.id });
+await admin.post('/api/rooms', { room_number: 'Room 2', room_type_id: priv.id });
+const natural = (a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
+const sortedOk = (list) => list.every((x, i) => i === 0 || natural(list[i - 1].type_name, x.type_name) < 0
+  || (list[i - 1].type_name === x.type_name && natural(list[i - 1].room_number, x.room_number) <= 0));
+for (const [label, c] of [['nurse', nurse], ['admin', admin], ['admitting', admit]]) {
+  const list = (await c.get('/api/rooms')).data;
+  const nums = list.map((x) => x.room_number);
+  check(`${label}: ICU-104 is listed after ICU-103 although created first`, nums.indexOf('ICU-103') < nums.indexOf('ICU-104'));
+  check(`${label}: Room 2 is listed before Room 10`, nums.indexOf('Room 2') < nums.indexOf('Room 10'));
+  check(`${label}: whole room list is in type then natural order`, sortedOk(list));
+}
+const withIcu = (await nurse.get('/api/rooms')).data;
+const typeNames = [...new Set(withIcu.map((x) => x.type_name))];
+check('types are in alphabetical order', typeNames.every((n, i) => i === 0 || natural(typeNames[i - 1], n) < 0), typeNames.join(','));
+const eligPatient = await register(admit);
+const elig = (await nurse.get(`/api/rooms/eligible?admission_id=${eligPatient.admission_id}`)).data;
+const eligNums = elig.map((x) => x.room_number);
+const firstOther = elig.findIndex((x) => !x.recommended);
+check('assign list: recommended rooms first', firstOther === -1 || elig.slice(firstOther).every((x) => !x.recommended));
+check('assign list: Room 2 before Room 10 and ICU-103 before ICU-104', eligNums.indexOf('Room 2') < eligNums.indexOf('Room 10') && eligNums.indexOf('ICU-103') < eligNums.indexOf('ICU-104'));
+check('assign list: within a group rooms are in type then natural order', [true, false].every((g) => sortedOk(elig.filter((x) => x.recommended === g))));
+await admin.del(`/api/rooms/${(await roomByNumber(admin, 'ICU-104')).id}`);
+await admin.del(`/api/rooms/${(await roomByNumber(admin, 'ICU-103')).id}`);
+await admin.del(`/api/rooms/${(await roomByNumber(admin, 'Room 10')).id}`);
+await admin.del(`/api/rooms/${(await roomByNumber(admin, 'Room 2')).id}`);
+
+// ---- uniqueness: trimmed, case-insensitive; edits too; reserved when inactive
+const DUP = 'This room number already exists. Please enter a unique room number.';
+const mk = (n) => admin.post('/api/rooms', { room_number: n, room_type_id: semi.id });
+const uniq = (await mk('UQ-1')).data;
+for (const variant of ['UQ-1', 'uq-1', 'Uq-1', ' UQ-1 ', 'UQ-1  ']) {
+  r = await mk(variant);
+  check(`create '${variant}' is rejected with the exact message`, r.status === 409 && r.data.error === DUP && r.data.errors.room_number === DUP, show(r));
+}
+const other = (await mk('UQ-2')).data;
+r = await admin.patch(`/api/rooms/${other.id}`, { room_number: ' uq-1 ' });
+check('edit to another room\'s number (case, spaces) is rejected with the exact message', r.status === 409 && r.data.error === DUP, show(r));
+r = await admin.patch(`/api/rooms/${other.id}`, { room_number: 'UQ-2' });
+check('edit keeping the room\'s own number is allowed', r.status === 200 && r.data.room_number === 'UQ-2', show(r));
+r = await admin.patch(`/api/rooms/${other.id}`, { room_number: 'uq-2' });
+check('edit changing only the case of its own number is allowed', r.status === 200 && r.data.room_number === 'uq-2', show(r));
+r = await admin.patch(`/api/rooms/${other.id}`, { room_number: 'UQ-3' });
+check('edit to a new unique number works', r.status === 200 && r.data.room_number === 'UQ-3', show(r));
+r = await admin.patch(`/api/rooms/${other.id}`, { room_number: '' });
+check('edit with an empty number is 422', r.status === 422 && 'room_number' in r.data.errors, show(r));
+// a room that held a patient is deactivated, and its number stays reserved
+const uqPatient = await register(admit);
+await nurse.post(`/api/admissions/${uqPatient.admission_id}/assign`, { room_id: uniq.id, bed_id: uniq.beds[0].id });
+await nurse.post(`/api/admissions/${uqPatient.admission_id}/discharge`);
+r = await admin.del(`/api/rooms/${uniq.id}`);
+check('room with history is deactivated, not deleted', r.status === 200 && r.data.result === 'deactivated', show(r));
+r = await mk('uq-1');
+check('inactive room with history keeps its number reserved', r.status === 409 && r.data.error === DUP, show(r));
+r = await admin.patch(`/api/rooms/${other.id}`, { room_number: 'UQ-1' });
+check('editing onto an inactive room number is rejected', r.status === 409 && r.data.error === DUP, show(r));
+r = await admin.del(`/api/rooms/${other.id}`);
+check('room without history is deleted', r.status === 200 && r.data.result === 'deleted', show(r));
+r = await mk('uq-3');
+check('a hard-deleted room frees its number', r.status === 201, show(r));
+
 finish();

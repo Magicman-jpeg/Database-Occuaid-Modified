@@ -13,6 +13,49 @@ function rooms_status(int $capacity, int $occupied, bool $maintenance): string
     return 'Available';
 }
 
+const ROOM_DUPLICATE_MESSAGE = 'This room number already exists. Please enter a unique room number.';
+
+/** Normalised uniqueness key: trimmed, lower-case. The same value the database indexes. */
+function rooms_key(string $number): string
+{
+    return mb_strtolower(trim($number));
+}
+
+/** Room type name A to Z, then natural room number (ICU-2 before ICU-10), then id. */
+function rooms_compare(array $a, array $b): int
+{
+    return [strcasecmp($a['type_name'], $b['type_name']), strnatcasecmp($a['room_number'], $b['room_number']), (int)$a['id']]
+        <=> [0, 0, (int)$b['id']];
+}
+
+/** Validated, whitespace-normalised room number or a 422. */
+function rooms_clean_number(array $body, array &$errors): string
+{
+    $number = is_string($body['room_number'] ?? null) ? trim(preg_replace('/\s+/', ' ', $body['room_number'])) : '';
+    if ($number === '') {
+        $errors['room_number'] = 'Room number is required.';
+    } elseif (mb_strlen($number) > 20 || !preg_match('/^[A-Za-z0-9][A-Za-z0-9 \-]*$/', $number)) {
+        $errors['room_number'] = 'Use up to 20 letters, digits, spaces or hyphens.';
+    }
+    return $number;
+}
+
+/**
+ * Reject a number whose normalised key belongs to another room. Removed rooms and rooms that
+ * only exist in history still hold their number, so it is never reused.
+ */
+function rooms_assert_unique(PDO $db, string $number, ?int $exceptId): void
+{
+    $row = q($db, 'SELECT id FROM rooms WHERE LOWER(TRIM(room_number)) = ?' . ($exceptId ? ' AND id <> ' . (int)$exceptId : ''),
+        [rooms_key($number)])->fetch();
+    if ($row) throw rooms_duplicate_error();
+}
+
+function rooms_duplicate_error(): HttpError
+{
+    return new HttpError(409, ROOM_DUPLICATE_MESSAGE, ['errors' => ['room_number' => ROOM_DUPLICATE_MESSAGE]]);
+}
+
 /**
  * Active rooms with beds. With $withOccupants each bed carries the patient
  * in it (nurse only). Also returns raw occupant rows per room for rules.
@@ -24,6 +67,7 @@ function rooms_load(PDO $db, bool $withOccupants, ?int $onlyId = null): array
                         FROM rooms r JOIN room_types rt ON rt.id = r.room_type_id
                        WHERE r.is_active = 1' . ($onlyId ? ' AND r.id = ' . (int)$onlyId : '') . '
                        ORDER BY r.id')->fetchAll();
+    usort($rooms, 'rooms_compare');
     $beds = q($db, 'SELECT b.id, b.room_id, b.bed_number FROM beds b JOIN rooms r ON r.id = b.room_id
                      WHERE r.is_active = 1 ORDER BY b.room_id, b.bed_number')->fetchAll();
     $occ = q($db, "SELECT pl.bed_id, pl.room_id, pl.admission_id, p.id AS patient_id, p.first_name, p.last_name,
@@ -145,7 +189,7 @@ function rooms_eligible(PDO $db, array $query): array
         $row['recommended'] = !$warnings;
         $out[] = $row;
     }
-    usort($out, fn($a, $b) => [$a['recommended'] ? 0 : 1, $a['id']] <=> [$b['recommended'] ? 0 : 1, $b['id']]);
+    usort($out, fn($a, $b) => ($a['recommended'] ? 0 : 1) <=> ($b['recommended'] ? 0 : 1) ?: rooms_compare($a, $b));
     return $out;
 }
 
@@ -183,12 +227,7 @@ function room_by_id(PDO $db, int $id): array
 function rooms_create(PDO $db, array $body): array
 {
     $errors = [];
-    $number = is_string($body['room_number'] ?? null) ? trim(preg_replace('/\s+/', ' ', $body['room_number'])) : '';
-    if ($number === '') {
-        $errors['room_number'] = 'Room number is required.';
-    } elseif (mb_strlen($number) > 20 || !preg_match('/^[A-Za-z0-9][A-Za-z0-9 \-]*$/', $number)) {
-        $errors['room_number'] = 'Use up to 20 letters, digits, spaces or hyphens.';
-    }
+    $number = rooms_clean_number($body, $errors);
     $typeId = v_positive_int($body['room_type_id'] ?? null);
     if (!$typeId) $errors['room_type_id'] = 'Select a room type.';
     $capacity = null;
@@ -210,12 +249,13 @@ function rooms_create(PDO $db, array $body): array
         if ((int)$type['default_beds'] === 1 && $beds !== 1) {
             throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => ['bed_capacity' => 'This room type has exactly 1 bed.']]);
         }
+        rooms_assert_unique($db, $number, null);
         try {
             q($db, 'INSERT INTO rooms (room_number, room_type_id, bed_capacity, amenities, is_maintenance, is_active, created_at)
                     VALUES (?, ?, ?, ?, 0, 1, ?)',
                 [$number, $typeId, $beds, ($amenities === null || $amenities === '') ? $type['default_amenities'] : $amenities, occuaid_now()]);
         } catch (PDOException $e) {
-            if (occuaid_is_duplicate($e)) throw new HttpError(409, 'Room number ' . $number . ' already exists.');
+            if (occuaid_is_duplicate($e)) throw rooms_duplicate_error();
             throw $e;
         }
         $roomId = (int)$db->lastInsertId();
@@ -223,6 +263,25 @@ function rooms_create(PDO $db, array $body): array
             q($db, 'INSERT INTO beds (room_id, bed_number) VALUES (?, ?)', [$roomId, $b]);
         }
         return $roomId;
+    });
+    return room_by_id($db, $id);
+}
+
+function rooms_rename(PDO $db, int $id, array $body): array
+{
+    $errors = [];
+    $number = rooms_clean_number($body, $errors);
+    if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
+    occuaid_tx($db, function () use ($db, $id, $number) {
+        $room = room_lock($db, $id);
+        if ((int)$room['is_active'] !== 1) throw new HttpError(409, 'Room has been removed.');
+        rooms_assert_unique($db, $number, $id);
+        try {
+            q($db, 'UPDATE rooms SET room_number = ? WHERE id = ?', [$number, $id]);
+        } catch (PDOException $e) {
+            if (occuaid_is_duplicate($e)) throw rooms_duplicate_error();
+            throw $e;
+        }
     });
     return room_by_id($db, $id);
 }
