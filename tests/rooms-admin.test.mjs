@@ -128,7 +128,7 @@ for (const [label, c] of [['nurse', nurse], ['admin', admin], ['admitting', admi
 const withIcu = (await nurse.get('/api/rooms')).data;
 const typeNames = [...new Set(withIcu.map((x) => x.type_name))];
 check('types are in alphabetical order', typeNames.every((n, i) => i === 0 || natural(typeNames[i - 1], n) < 0), typeNames.join(','));
-const eligPatient = await register(admit);
+const eligPatient = await register(admit, { is_critical: true });
 const elig = (await nurse.get(`/api/rooms/eligible?admission_id=${eligPatient.admission_id}`)).data;
 const eligNums = elig.map((x) => x.room_number);
 const firstOther = elig.findIndex((x) => !x.recommended);

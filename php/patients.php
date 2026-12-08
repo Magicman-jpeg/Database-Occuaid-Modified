@@ -231,6 +231,7 @@ function admissions_assign(PDO $db, array $user, int $id, array $body): array
         }
         $patient = q($db, 'SELECT * FROM patients WHERE id = ?', [$adm['patient_id']])->fetch();
         [$room, $bed, $occupants] = alloc_lock_target($db, $roomId, $bedId, $id);
+        alloc_require_permitted($patient, $room);
         alloc_require_confirmation(alloc_warnings($patient, $room, $occupants), $body);
         $now = occuaid_now();
         try {
@@ -259,6 +260,7 @@ function admissions_move(PDO $db, array $user, int $id, array $body): array
         if ((int)$cur['bed_id'] === $bedId) throw new HttpError(409, 'The patient is already in that bed.');
         $patient = q($db, 'SELECT * FROM patients WHERE id = ?', [$adm['patient_id']])->fetch();
         [$room, $bed, $occupants] = alloc_lock_target($db, $roomId, $bedId, $id);
+        alloc_require_permitted($patient, $room);
         alloc_require_confirmation(alloc_warnings($patient, $room, $occupants), $body);
         $now = occuaid_now();
         try {
@@ -293,15 +295,39 @@ function admissions_discharge(PDO $db, int $id): array
 function admission_placements(PDO $db, int $id): array
 {
     if (!q($db, 'SELECT id FROM admissions WHERE id = ?', [$id])->fetch()) throw new HttpError(404, 'Admission not found.');
-    $rows = q($db, 'SELECT pl.id, pl.admission_id, pl.status, pl.placed_at, pl.ended_at, pl.room_id, pl.bed_id, r.room_number, b.bed_number
+    $rows = q($db, 'SELECT pl.id, pl.admission_id, pl.status, pl.placed_at, pl.ended_at, pl.room_id, pl.bed_id, r.room_number, b.bed_number, rt.name AS room_type
                        FROM placements pl
                        LEFT JOIN rooms r ON r.id = pl.room_id
                        LEFT JOIN beds b ON b.id = pl.bed_id
+                       LEFT JOIN room_types rt ON rt.id = r.room_type_id
                       WHERE pl.admission_id = ? ORDER BY pl.id', [$id])->fetchAll();
     return array_map(fn($r) => [
         'id' => (int)$r['id'], 'admission_id' => (int)$r['admission_id'], 'status' => $r['status'],
         'placed_at' => $r['placed_at'], 'ended_at' => $r['ended_at'],
-        'room_id' => $r['room_id'] === null ? null : (int)$r['room_id'], 'room_number' => $r['room_number'],
+        'room_id' => $r['room_id'] === null ? null : (int)$r['room_id'], 'room_number' => $r['room_number'], 'room_type' => $r['room_type'],
         'bed_id' => $r['bed_id'] === null ? null : (int)$r['bed_id'], 'bed_number' => $r['bed_number'] === null ? null : (int)$r['bed_number'],
     ], $rows);
+}
+
+/** Every admission episode of one patient, oldest first, with its placement trail. */
+function patient_history(PDO $db, int $patientId): array
+{
+    $p = q($db, 'SELECT * FROM patients WHERE id = ?', [$patientId])->fetch();
+    if (!$p) throw new HttpError(404, 'Patient not found.');
+    $out = [];
+    $n = 0;
+    foreach (q($db, 'SELECT id, admitted_at, status, discharged_at FROM admissions WHERE patient_id = ? ORDER BY id', [$patientId])->fetchAll() as $a) {
+        $n++;
+        $placed = array_values(array_filter(admission_placements($db, (int)$a['id']), fn($pl) => $pl['room_id'] !== null));
+        $cur = $placed ? $placed[count($placed) - 1] : null;
+        $out[] = [
+            'episode_number' => $n, 'admission_id' => (int)$a['id'], 'patient_id' => $patientId,
+            'patient_name' => $p['first_name'] . ' ' . $p['last_name'],
+            'admitted_at' => $a['admitted_at'], 'status' => $a['status'], 'discharged_at' => $a['discharged_at'],
+            'room_type' => $cur['room_type'] ?? null, 'room_number' => $cur['room_number'] ?? null, 'bed_number' => $cur['bed_number'] ?? null,
+            'placed_at' => $cur['placed_at'] ?? null, 'previous_placements' => array_slice($placed, 0, -1),
+            'move_count' => count(array_filter($placed, fn($pl) => $pl['status'] === 'MOVED')),
+        ];
+    }
+    return $out;
 }

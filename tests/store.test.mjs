@@ -273,49 +273,114 @@ sum = (await nurse.get('/api/summary')).data;
 check('summary arithmetic holds with maintenance', sum.maintenance_beds === 2 && sum.occupied_beds + sum.available_beds + sum.maintenance_beds === sum.total_beds && sum.awaiting_placement >= 1, JSON.stringify(sum));
 r = await assignTo(nurse, reg2.admission_id, 'SP-1', { confirm_warnings: true, warning_codes: [] });
 check('maintenance room blocked even when confirmed', r.status === 409 && /maintenance/.test(r.data.error), show(r));
-let elig = (await nurse.get(`/api/rooms/eligible?admission_id=${reg2.admission_id}`)).data;
-check('eligible rooms exclude maintenance and full rooms, carry warnings', !elig.some((x) => ['SP-1', 'PVT-101'].includes(x.room_number)) && elig.length > 20 && elig.every((x) => Array.isArray(x.warnings) && typeof x.recommended === 'boolean') && elig[0].recommended);
 check('eligible needs an id (422)', (await nurse.get('/api/rooms/eligible')).status === 422);
+const eligM = (await nurse.get(`/api/rooms/eligible?admission_id=${reg2.admission_id}`)).data;
+check('eligible rooms exclude maintenance and full rooms', !eligM.some((x) => ['SP-1', 'PVT-101'].includes(x.room_number)) && eligM.length > 15, String(eligM.length));
 await admin.patch(`/api/rooms/${(await roomByNumber(nurse, 'SP-1')).id}/status`, { status: 'available' });
 
-// warnings
-const crit = await register(adm, { is_critical: true });
-r = await assignTo(nurse, crit.admission_id, 'PVT-102');
-check('critical patient in a non-ICU room warns CRITICAL_NOT_ICU', r.status === 409 && r.data.requires_confirmation === true && codes(r).join() === 'CRITICAL_NOT_ICU', show(r));
-r = await assignTo(nurse, crit.admission_id, 'PVT-102', { confirm_warnings: true });
-check('confirm without warning codes is rejected', r.status === 409 && r.data.requires_confirmation === true);
-r = await assignTo(nurse, crit.admission_id, 'PVT-102', { confirm_warnings: true, warning_codes: ['WARD_MISMATCH'] });
-check('confirm with the wrong codes is rejected', r.status === 409 && r.data.requires_confirmation === true);
-check('nothing placed by rejected confirms', (await roomByNumber(nurse, 'PVT-102')).occupied === 0);
-r = await assignTo(nurse, crit.admission_id, 'ICU-S1');
-check('critical patient in ICU accepted with no warnings', r.status === 200, show(r));
-r = await assignTo(nurse, (await register(adm)).admission_id, 'ICU-S2');
-check('non-critical patient in ICU warns', r.status === 409 && codes(r).join() === 'NON_CRITICAL_IN_ICU', show(r));
-r = await assignTo(nurse, (await register(adm)).admission_id, 'ISO-1');
-check('non-contagious patient in Isolation warns', r.status === 409 && codes(r).join() === 'NOT_CONTAGIOUS_IN_ISOLATION', show(r));
+// ---- placement policy: hard blocks (never overridable) and the remaining warnings
+const blockedWith = (r, re) => r.status === 409 && r.data.blocked === true && r.data.code === 'placement_blocked' && re.test(r.data.error);
+const cats = (list) => [...new Set(list.map((x) => x.category))].sort().join();
+const eligFor = async (over) => (await nurse.get(`/api/rooms/eligible?admission_id=${(await register(adm, over)).admission_id}`)).data;
+
+// normal male adult: Private, Semi-Private and male wards only
+const normalMale = await register(adm);
+let el = (await nurse.get(`/api/rooms/eligible?admission_id=${normalMale.admission_id}`)).data;
+check('normal patient is offered only Private, Semi-Private and Ward rooms', cats(el) === 'PRIVATE,SEMI_PRIVATE,WARD', cats(el));
+check('normal male is offered male wards (and the boy ward with a warning), never female or girl wards', el.filter((x) => x.category === 'WARD').every((x) => /^(MW|BW)-/.test(x.room_number)) && el.some((x) => x.room_number === 'MW-1'), el.map((x) => x.room_number).join());
+check('eligible rooms exclude maintenance and full rooms', !el.some((x) => x.room_number === 'PVT-101') && el.length > 15, String(el.length));
+check('eligible rooms carry warnings and recommended flag', el.every((x) => Array.isArray(x.warnings) && typeof x.recommended === 'boolean') && el.some((x) => x.recommended));
+for (const room of ['FW-1', 'GW-1', 'ICU-S2', 'ISO-2']) {
+  r = await assignTo(nurse, normalMale.admission_id, room, { confirm_warnings: true, warning_codes: [] });
+  check(`normal male cannot be placed in ${room}, even with confirmation`, blockedWith(r, /./), show(r));
+}
+check('male in the Female Ward names the sex rule', /must match the patient's sex/.test((await assignTo(nurse, normalMale.admission_id, 'FW-1')).data.error));
+check('blocked requests changed nothing', (await roomByNumber(nurse, 'FW-1')).occupied === 0 && (await roomByNumber(nurse, 'ICU-S2')).occupied === 0
+  && (await nurse.get('/api/admissions?status=AWAITING_PLACEMENT')).data.some((x) => x.id === normalMale.admission_id));
+r = await assignTo(nurse, normalMale.admission_id, 'MW-1');
+check('normal male in the Male Ward is accepted without warnings', r.status === 200 && r.data.status === 'ADMITTED', show(r));
+
+const woman = await register(adm, { sex: 'Female' });
+r = await assignTo(nurse, woman.admission_id, 'MW-1');
+check('adult woman in the Male Ward is blocked', blockedWith(r, /male ward/i) && (await roomByNumber(nurse, 'MW-1')).occupied === 1, show(r));
+r = await assignTo(nurse, woman.admission_id, 'FW-1');
+check('adult woman in the Female Ward is accepted', r.status === 200, show(r));
+el = await eligFor({ sex: 'Female' });
+check('normal female is offered female wards only', el.filter((x) => x.category === 'WARD').every((x) => /^(FW|GW)-/.test(x.room_number)) && el.some((x) => x.room_number === 'FW-2'));
+
+// contagious only
 const contagious = await register(adm, { is_contagious: true });
-r = await assignTo(nurse, contagious.admission_id, 'SP-2');
-check('contagious in a semi-private room warns CONTAGIOUS_NOT_ISOLATED', r.status === 409 && codes(r).join() === 'CONTAGIOUS_NOT_ISOLATED', show(r));
-r = await assignTo(nurse, contagious.admission_id, 'SP-2', { confirm_warnings: true, warning_codes: ['CONTAGIOUS_NOT_ISOLATED'] });
+el = (await nurse.get(`/api/rooms/eligible?admission_id=${contagious.admission_id}`)).data;
+check('contagious patient is offered only Isolation and Private rooms', cats(el) === 'ISOLATION,PRIVATE', cats(el));
+for (const room of ['SP-2', 'MW-2', 'ICU-S2']) {
+  r = await assignTo(nurse, contagious.admission_id, room, { confirm_warnings: true, warning_codes: [] });
+  check(`contagious patient cannot be placed in ${room}`, blockedWith(r, /contagious/), show(r));
+}
+r = await assignTo(nurse, contagious.admission_id, 'ISO-1');
+check('contagious patient in Isolation is accepted without warnings', r.status === 200, show(r));
+const neighbour = await register(adm, { is_contagious: true });
+r = await assignTo(nurse, neighbour.admission_id, 'PVT-102');
+check('contagious patient in a Private room is accepted (PRIVATE_PERMITTED_FOR_FLAGGED)', r.status === 200, show(r));
+
+// critical only
+const critical = await register(adm, { is_critical: true });
+el = (await nurse.get(`/api/rooms/eligible?admission_id=${critical.admission_id}`)).data;
+check('critical patient is offered only ICU and Private rooms', cats(el) === 'ICU,PRIVATE', cats(el));
+for (const room of ['SP-3', 'MW-2', 'ISO-2']) {
+  r = await assignTo(nurse, critical.admission_id, room, { confirm_warnings: true, warning_codes: [] });
+  check(`critical patient cannot be placed in ${room}`, blockedWith(r, /critical/), show(r));
+}
+r = await assignTo(nurse, critical.admission_id, 'ICU-S1');
+check('critical patient in ICU is accepted without warnings', r.status === 200, show(r));
+
+// both flags: Isolation, ICU, Private candidates, warnings for the two that are not a full fit
+const both = await register(adm, { is_contagious: true, is_critical: true });
+el = (await nurse.get(`/api/rooms/eligible?admission_id=${both.admission_id}`)).data;
+check('contagious and critical patient is offered Isolation, ICU and Private', cats(el) === 'ICU,ISOLATION,PRIVATE', cats(el));
+check('both-flag candidates: Private is clean, ICU and Isolation carry a warning', el.filter((x) => x.category === 'PRIVATE').every((x) => x.warnings.length === 0)
+  && el.filter((x) => x.category === 'ICU').every((x) => x.warnings.some((w) => w.code === 'CONTAGIOUS_IN_ICU'))
+  && el.filter((x) => x.category === 'ISOLATION').every((x) => x.warnings.some((w) => w.code === 'CRITICAL_IN_ISOLATION')));
+r = await assignTo(nurse, both.admission_id, 'SP-3', { confirm_warnings: true, warning_codes: [] });
+check('both-flag patient cannot be placed in a Semi-Private room', blockedWith(r, /contagious and critical/), show(r));
+r = await assignTo(nurse, both.admission_id, 'ISO-2');
+check('both-flag patient in Isolation warns CRITICAL_IN_ISOLATION', r.status === 409 && r.data.requires_confirmation === true && codes(r).join() === 'CRITICAL_IN_ISOLATION', show(r));
+r = await assignTo(nurse, both.admission_id, 'ICU-T1');
+check('both-flag patient in ICU warns CONTAGIOUS_IN_ICU', r.status === 409 && codes(r).join() === 'CONTAGIOUS_IN_ICU', show(r));
+r = await assignTo(nurse, both.admission_id, 'ICU-T1', { confirm_warnings: true });
+check('confirm without warning codes is rejected', r.status === 409 && r.data.requires_confirmation === true, show(r));
+r = await assignTo(nurse, both.admission_id, 'ICU-T1', { confirm_warnings: true, warning_codes: ['SOMETHING_ELSE'] });
+check('confirm with the wrong codes is rejected', r.status === 409 && r.data.requires_confirmation === true, show(r));
+check('nothing placed by rejected confirms', (await roomByNumber(nurse, 'ICU-T1')).occupied === 0);
+r = await assignTo(nurse, both.admission_id, 'ICU-T1', { confirm_warnings: true, warning_codes: ['CONTAGIOUS_IN_ICU'] });
 check('exact confirmation succeeds', r.status === 200 && r.data.status === 'ADMITTED', show(r));
-r = await assignTo(nurse, (await register(adm)).admission_id, 'SP-2');
-check('non-contagious next to contagious warns', r.status === 409 && codes(r).join() === 'NON_CONTAGIOUS_WITH_CONTAGIOUS', show(r));
-r = await assignTo(nurse, (await register(adm, { is_contagious: true })).admission_id, 'ISO-1');
-check('contagious in Isolation has no warnings', r.status === 200, show(r));
-r = await assignTo(nurse, (await register(adm, { sex: 'Female', birth_date: '1985-01-01' })).admission_id, 'MW-1');
-check('adult woman in the Male Ward warns WARD_MISMATCH', r.status === 409 && codes(r).join() === 'WARD_MISMATCH', show(r));
-r = await assignTo(nurse, (await register(adm, { sex: 'Female', birth_date: '1985-01-01' })).admission_id, 'FW-1');
-check('adult woman in the Female Ward accepted', r.status === 200, show(r));
-r = await assignTo(nurse, (await register(adm, { sex: 'Female', birth_date: dateAgo(5) })).admission_id, 'FW-1');
-check('girl in an adult ward warns WARD_MISMATCH', r.status === 409 && codes(r).join() === 'WARD_MISMATCH', show(r));
-r = await assignTo(nurse, (await register(adm, { sex: 'Female', birth_date: dateAgo(5) })).admission_id, 'GW-1');
-check('girl in the Girl Kid Ward accepted', r.status === 200, show(r));
-r = await assignTo(nurse, (await register(adm, { sex: 'Male', birth_date: dateAgo(5) })).admission_id, 'BW-1');
-check('boy in the Boy Kid Ward accepted', r.status === 200, show(r));
-r = await assignTo(nurse, (await register(adm, { is_critical: true, sex: 'Female', birth_date: dateAgo(30) })).admission_id, 'MW-2');
-check('two warnings reported together, sorted', r.status === 409 && codes(r).join() === 'CRITICAL_NOT_ICU,WARD_MISMATCH', show(r));
-r = await assignTo(nurse, (await register(adm, { is_critical: true, sex: 'Female', birth_date: dateAgo(30) })).admission_id, 'MW-2', { confirm_warnings: true, warning_codes: ['CRITICAL_NOT_ICU'] });
+r = await assignTo(nurse, (await register(adm, { is_critical: true })).admission_id, 'ICU-T1');
+check('critical non-contagious patient next to a contagious one warns', r.status === 409 && codes(r).join() === 'NON_CONTAGIOUS_WITH_CONTAGIOUS', show(r));
+const mixed = await register(adm, { is_contagious: true, is_critical: true });
+await assignTo(nurse, (await register(adm, { is_critical: true })).admission_id, 'ICU-T2');
+r = await assignTo(nurse, mixed.admission_id, 'ICU-T2');
+check('two warnings are reported together, sorted', r.status === 409 && codes(r).join() === 'CONTAGIOUS_IN_ICU,CONTAGIOUS_WITH_NON_CONTAGIOUS', show(r));
+r = await assignTo(nurse, mixed.admission_id, 'ICU-T2', { confirm_warnings: true, warning_codes: ['CONTAGIOUS_IN_ICU'] });
 check('stale confirm missing a warning cannot bypass it', r.status === 409 && codes(r).length === 2, show(r));
+r = await assignTo(nurse, mixed.admission_id, 'ICU-T2', { confirm_warnings: true, warning_codes: ['CONTAGIOUS_WITH_NON_CONTAGIOUS', 'CONTAGIOUS_IN_ICU'] });
+check('exact two-code confirmation succeeds', r.status === 200, show(r));
+
+// age rule: sex is a hard block, age only warns (under 13 is a kid)
+const girl = await register(adm, { sex: 'Female', birth_date: dateAgo(5) });
+r = await assignTo(nurse, girl.admission_id, 'FW-2');
+check('girl in an adult ward warns WARD_AGE_MISMATCH', r.status === 409 && codes(r).join() === 'WARD_AGE_MISMATCH', show(r));
+r = await assignTo(nurse, girl.admission_id, 'BW-1');
+check('girl in the Boy Kid Ward is blocked', blockedWith(r, /boy kid ward/), show(r));
+r = await assignTo(nurse, girl.admission_id, 'GW-1');
+check('girl in the Girl Kid Ward is accepted', r.status === 200, show(r));
+const boy = await register(adm, { sex: 'Male', birth_date: dateAgo(5) });
+r = await assignTo(nurse, boy.admission_id, 'BW-1');
+check('boy in the Boy Kid Ward is accepted', r.status === 200, show(r));
+r = await assignTo(nurse, (await register(adm)).admission_id, 'BW-2');
+check('adult man in the Boy Kid Ward warns WARD_AGE_MISMATCH', r.status === 409 && codes(r).join() === 'WARD_AGE_MISMATCH', show(r));
+for (const old of ['CRITICAL_NOT_ICU', 'NON_CRITICAL_IN_ICU', 'NOT_CONTAGIOUS_IN_ISOLATION', 'CONTAGIOUS_NOT_ISOLATED', 'WARD_MISMATCH']) {
+  const all = [...el, ...(await eligFor({ is_critical: true })), ...(await eligFor({}))];
+  check(`obsolete warning ${old} is never produced`, !all.some((x) => x.warnings.some((w) => w.code === old)));
+}
 
 // move and history
 const mover = await register(adm);
@@ -333,14 +398,24 @@ const hist = (await adm.get(`/api/admissions/${mover.admission_id}/placements`))
 check('history: MOVED with ended_at then ACTIVE', hist.length === 2 && hist[0].status === 'MOVED' && hist[0].ended_at && hist[1].status === 'ACTIVE' && hist[1].ended_at === null, JSON.stringify(hist));
 const oldRoom = await roomByNumber(nurse, 'PVT-103');
 check('old bed freed after the move', oldRoom.occupied === 0 && oldRoom.status === 'Available');
-r = await nurse.post(`/api/admissions/${crit.admission_id}/move`, { room_id: (await roomByNumber(nurse, 'SP-3')).id, bed_id: (await roomByNumber(nurse, 'SP-3')).beds[0].id });
-check('move out of ICU of a critical patient warns first', r.status === 409 && r.data.requires_confirmation === true, show(r));
+const sp3 = await roomByNumber(nurse, 'SP-3');
+r = await nurse.post(`/api/admissions/${critical.admission_id}/move`, { room_id: sp3.id, bed_id: sp3.beds[0].id, confirm_warnings: true, warning_codes: [] });
+check('move of a critical patient to Semi-Private is blocked and changes nothing', blockedWith(r, /critical/) && (await roomByNumber(nurse, 'ICU-S1')).occupied === 1 && (await roomByNumber(nurse, 'SP-3')).occupied === 0, show(r));
+const fw2 = await roomByNumber(nurse, 'FW-2');
+r = await nurse.post(`/api/admissions/${mover.admission_id}/move`, { room_id: fw2.id, bed_id: fw2.beds[0].id });
+check('move of a male patient to the Female Ward is blocked', blockedWith(r, /sex/), show(r));
+const iso2 = await roomByNumber(nurse, 'ISO-2');
+r = await nurse.post(`/api/admissions/${mover.admission_id}/move`, { room_id: iso2.id, bed_id: iso2.beds[0].id });
+check('move of a normal patient to Isolation is blocked', blockedWith(r, /./), show(r));
+const pvt105 = await roomByNumber(nurse, 'PVT-105');
+r = await nurse.post(`/api/admissions/${critical.admission_id}/move`, { room_id: pvt105.id, bed_id: pvt105.beds[0].id });
+check('move of a critical patient from ICU to Private is allowed without warnings', r.status === 200 && r.data.room_number === 'PVT-105', show(r));
 r = await nurse.post(`/api/admissions/${mover.admission_id}/discharge`);
 check('discharge succeeds, bed freed', r.status === 200 && r.data.status === 'DISCHARGED' && (await roomByNumber(nurse, 'PVT-104')).occupied === 0, show(r));
 const hist2 = (await adm.get(`/api/admissions/${mover.admission_id}/placements`)).data;
 check('history keeps MOVED and DISCHARGED', hist2.map((h) => h.status).join() === 'MOVED,DISCHARGED' && hist2[1].ended_at, JSON.stringify(hist2));
 check('second discharge is 409', (await nurse.post(`/api/admissions/${mover.admission_id}/discharge`)).status === 409);
-r = await assignTo(nurse, mover.admission_id, 'PVT-105');
+r = await assignTo(nurse, mover.admission_id, 'PVT-110');
 check('discharged admission cannot be assigned', r.status === 409, show(r));
 const all = (await adm.get('/api/admissions')).data;
 const keys = all.map((x) => x.last_activity);
@@ -349,6 +424,32 @@ check('status filter works and unknown filter is 422', (await adm.get('/api/admi
 check('patient search filters by name and contact', (await adm.get('/api/patients?q=maria%20cruz')).data.length === 1 && (await adm.get('/api/patients?q=09171234567')).data.length === 1);
 check('patient status filter', (await adm.get('/api/patients?status=ADMITTED')).data.every((x) => x.status === 'ADMITTED'));
 check('nurse view shows occupants', (await roomByNumber(nurse, 'PVT-101')).beds[0].occupant.name.length > 0);
+
+// ---- admission history: one episode per admission, with placement trail and move count
+const hBody = person();
+const h1 = (await adm.post('/api/patients', hBody)).data;
+await assignTo(nurse, h1.admission_id, 'SP-4');
+const sp5h = await roomByNumber(nurse, 'SP-5');
+await nurse.post(`/api/admissions/${h1.admission_id}/move`, { room_id: sp5h.id, bed_id: sp5h.beds[0].id });
+r = await nurse.get(`/api/patients/${h1.patient_id}/history`);
+check('history of a moved patient: one episode, move_count 1, previous placement listed', r.status === 200 && r.data.length === 1 && r.data[0].move_count === 1
+  && r.data[0].previous_placements.length === 1 && r.data[0].previous_placements[0].room_number === 'SP-4' && r.data[0].room_number === 'SP-5', show(r));
+await nurse.post(`/api/admissions/${h1.admission_id}/discharge`);
+const rd = await adm.post('/api/patients', { ...hBody, confirm_duplicate: true });
+check('readmission creates a second admission and the count rises by exactly 1', rd.status === 201 && rd.data.admissions_count === 2 && rd.data.admission_id !== h1.admission_id, show(rd));
+await assignTo(nurse, rd.data.admission_id, 'SP-6');
+const hist3 = (await nurse.get(`/api/patients/${h1.patient_id}/history`)).data;
+const ep1 = hist3[0];
+const ep2 = hist3[1];
+check('history lists both episodes oldest first with episode numbers', hist3.length === 2 && ep1.episode_number === 1 && ep2.episode_number === 2 && ep1.admission_id === h1.admission_id);
+check('episode 1 keeps its details after readmission', ep1.status === 'DISCHARGED' && ep1.room_number === 'SP-5' && ep1.room_type === 'Semi-Private' && ep1.bed_number === 1
+  && ep1.discharged_at && ep1.placed_at && ep1.admitted_at && ep1.move_count === 1 && ep1.previous_placements[0].room_number === 'SP-4' && ep1.previous_placements[0].ended_at, JSON.stringify(ep1));
+check('episode 2 is active in SP-6 with no moves', ep2.status === 'ADMITTED' && ep2.room_number === 'SP-6' && ep2.move_count === 0 && ep2.discharged_at === null && ep2.previous_placements.length === 0, JSON.stringify(ep2));
+check('history rows carry the patient name', hist3.every((e) => e.patient_name === `${hBody.first_name} ${hBody.last_name}`));
+check('history timestamps are Asia/Manila Y-m-d H:i:s', hist3.every((e) => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(e.admitted_at) && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(e.placed_at)));
+check('move did not change the admissions count', (await nurse.get('/api/patients?q=' + encodeURIComponent(hBody.first_name))).data[0].admissions_count === 2);
+check('history for an unknown patient is 404', (await nurse.get('/api/patients/999999/history')).status === 404);
+check('administrator cannot read patient history', (await admin.get(`/api/patients/${h1.patient_id}/history`)).status === 403);
 
 // ---------------------------------------------------------------- room administration
 const types = (await admin.get('/api/room-types')).data;
@@ -383,7 +484,7 @@ const occ = [];
 for (let i = 0; i < 2; i++) {
   const reg = await register(adm);
   const room = await roomByNumber(nurse, 'TST-1');
-  const res = await nurse.post(`/api/admissions/${reg.admission_id}/assign`, { room_id: room.id, bed_id: freeBed(room).id, confirm_warnings: true, warning_codes: ['WARD_MISMATCH'] });
+  const res = await nurse.post(`/api/admissions/${reg.admission_id}/assign`, { room_id: room.id, bed_id: freeBed(room).id, confirm_warnings: true, warning_codes: [] });
   if (res.status === 409) {
     const w = codes(res);
     const again = await nurse.post(`/api/admissions/${reg.admission_id}/assign`, { room_id: room.id, bed_id: freeBed(room).id, confirm_warnings: true, warning_codes: w });
@@ -467,7 +568,7 @@ check('store re-seeds after reset', r.status === 200 && (await anon.get('/api/su
     check(`${label}: Room 2 before Room 10`, nums.indexOf('Room 2') < nums.indexOf('Room 10'));
     check(`${label}: whole list in type then natural order`, sortedOk(list));
   }
-  const p = await register(adm4);
+  const p = await register(adm4, { is_critical: true });
   const elig = (await nurse4.get(`/api/rooms/eligible?admission_id=${p.admission_id}`)).data;
   const firstOther = elig.findIndex((x) => !x.recommended);
   check('assign list: recommended first', firstOther === -1 || elig.slice(firstOther).every((x) => !x.recommended));
@@ -491,8 +592,9 @@ check('store re-seeds after reset', r.status === 200 && (await anon.get('/api/su
   check('edit changing only its own number case is allowed', x.status === 200 && x.data.room_number === 'uq-2', show(x));
   x = await admin4.patch(`/api/rooms/${other.id}`, { room_number: '' });
   check('edit with an empty number is 422', x.status === 422 && 'room_number' in x.data.errors, show(x));
-  await nurse4.post(`/api/admissions/${p.admission_id}/assign`, { room_id: uniq.id, bed_id: uniq.beds[0].id });
-  await nurse4.post(`/api/admissions/${p.admission_id}/discharge`);
+  const pn = await register(adm4);
+  await nurse4.post(`/api/admissions/${pn.admission_id}/assign`, { room_id: uniq.id, bed_id: uniq.beds[0].id });
+  await nurse4.post(`/api/admissions/${pn.admission_id}/discharge`);
   x = await admin4.del(`/api/rooms/${uniq.id}`);
   check('room with history is deactivated', x.status === 200 && x.data.result === 'deactivated', show(x));
   x = await mk('uq-1');

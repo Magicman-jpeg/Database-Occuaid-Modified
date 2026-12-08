@@ -554,6 +554,7 @@ function placementDialog(row, mode, onDone) {
           ${errSlot('bed_id')}
         </label>
         <div id="room-warn"></div>
+        <div id="room-policy"></div>
         <div class="form-actions">
           <button type="button" class="button button--secondary" data-cancel>Cancel</button>
           <button type="submit" class="button button--primary" id="place-submit" disabled>${moving ? 'Move Patient' : 'Assign Room'}</button>
@@ -593,6 +594,7 @@ function placementDialog(row, mode, onDone) {
     const box = $('#room-options', dlg.panel);
     if (r.status !== 200) { box.innerHTML = ''; setAlert(form, 'err', esc(errMsg(r))); return; }
     rooms = r.data;
+    $('#room-policy', dlg.panel).innerHTML = `<p class="modal-help">${esc(policyNote(row))}</p>`;
     if (!rooms.length) { box.innerHTML = '<p class="empty-note">No room has a vacant bed right now.</p>'; syncBeds(); return; }
     const prev = keepChoice;
     box.innerHTML = rooms.map((room) => `
@@ -667,6 +669,48 @@ function dischargeDialog(row, onDone) {
     setAlert(form, 'err', esc(errMsg(r)));
   });
   $('[data-cancel]', form).focus();
+}
+
+/** Plain-language list of the room groups a patient may and may not be placed in. Mirrors the backend policy. */
+function policyNote(p) {
+  if (p.is_contagious && p.is_critical) {
+    return 'Contagious and critical: only Isolation, ICU and Private rooms are listed. Nothing is chosen for you, and ICU or Isolation will ask you to confirm. Wards and Semi-Private rooms are not allowed.';
+  }
+  if (p.is_contagious) return 'Contagious: only Isolation and Private rooms are listed. ICU, Semi-Private and ward rooms are not allowed.';
+  if (p.is_critical) return 'Critical: only ICU and Private rooms are listed. Isolation, Semi-Private and ward rooms are not allowed.';
+  return `Not contagious or critical: Private, Semi-Private and ${p.sex === 'Female' ? 'female' : 'male'} ward rooms are listed. ICU, Isolation and the ${p.sex === 'Female' ? 'male' : 'female'} wards are not allowed.`;
+}
+
+const HISTORY_STATUS = { AWAITING_PLACEMENT: 'Awaiting placement', ADMITTED: 'Active', DISCHARGED: 'Discharged' };
+
+/** Every admission episode of one patient, with where they were placed and any moves. */
+async function historyDialog(patient) {
+  const dlg = openDialog({
+    title: 'Admission History',
+    wide: true,
+    html: `
+      <p class="modal-help">${esc(fullName(patient))}. Times are Asia/Manila (PHT).</p>
+      <div id="hx"><p class="empty-note">Loading history...</p></div>
+      <div class="form-actions"><button type="button" class="button button--secondary" data-cancel>Close</button></div>`,
+  });
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+  $('[data-cancel]', dlg.panel).focus();
+  const r = await api('GET', `/api/patients/${patient.id}/history`);
+  const box = $('#hx', dlg.panel);
+  if (!box) return;
+  if (r.status !== 200) { box.innerHTML = `<p class="alert alert--err">${esc(errMsg(r))}</p>`; return; }
+  box.innerHTML = `<ol class="history">${r.data.map((e) => `<li>
+    <strong>Episode ${esc(e.episode_number)}: ${esc(e.patient_name)}</strong> ${esc(HISTORY_STATUS[e.status] || e.status)}
+    <dl class="dl">
+      <dt>Admitted</dt><dd>${dash(e.admitted_at)}</dd>
+      <dt>Room type</dt><dd>${dash(e.room_type)}</dd>
+      <dt>Room number</dt><dd>${dash(e.room_number)}</dd>
+      <dt>Bed number</dt><dd>${dash(e.bed_number)}</dd>
+      <dt>Placed</dt><dd>${dash(e.placed_at)}</dd>
+      <dt>Previous placements</dt><dd>${e.previous_placements.length ? e.previous_placements.map((x) => `Room ${esc(x.room_number)} (${esc(x.room_type)}), Bed ${esc(x.bed_number)}, ${esc(x.placed_at)} to ${dash(x.ended_at)}`).join('<br>') : 'None'}</dd>
+      <dt>Times moved</dt><dd>${esc(e.move_count)}</dd>
+      <dt>Discharged</dt><dd>${dash(e.discharged_at)}</dd>
+    </dl></li>`).join('')}</ol>`;
 }
 
 async function detailsDialog(row) {
@@ -885,8 +929,8 @@ VIEWS.admissions = (main, token) => {
     <div class="table-wrap" role="region" aria-label="Admissions table" tabindex="0">
       <table class="data-table"><thead><tr>
         <th scope="col">Patient</th><th scope="col">Room Type</th><th scope="col">Room Number</th><th scope="col">Bed Number</th>
-        <th scope="col">Original Admission Date</th><th scope="col">Placement Date/Time</th><th scope="col">Discharge Date/Time</th><th scope="col">Status</th>
-      </tr></thead><tbody id="ad-body"><tr><td colspan="8" class="table-loading">Loading admissions...</td></tr></tbody></table>
+        <th scope="col">Original Admission Date</th><th scope="col">Placement Date/Time</th><th scope="col">Discharge Date/Time</th><th scope="col">Status</th><th scope="col">Actions</th>
+      </tr></thead><tbody id="ad-body"><tr><td colspan="9" class="table-loading">Loading admissions...</td></tr></tbody></table>
     </div>`;
   let rows = [];
   const paint = () => {
@@ -897,14 +941,20 @@ VIEWS.admissions = (main, token) => {
       <td>${dash(a.room_type)}</td><td>${dash(a.room_number)}</td><td>${dash(a.bed_number)}</td>
       <td class="nowrap">${esc(String(a.admitted_at).slice(0, 10))}</td>
       <td class="nowrap">${dash(a.placed_at)}</td><td class="nowrap">${dash(a.discharged_at)}</td>
-      <td>${admissionBadges(a)}</td></tr>`).join('') : '<tr><td colspan="8" class="table-loading">No admissions match.</td></tr>';
+      <td>${admissionBadges(a)}</td>
+      <td><button type="button" class="button button--quiet" data-act="history" data-pid="${a.patient.id}">View History</button></td></tr>`).join('') : '<tr><td colspan="9" class="table-loading">No admissions match.</td></tr>';
   };
+  $('#ad-body', main).addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-act="history"]');
+    const a = btn && rows.find((x) => String(x.patient.id) === btn.dataset.pid);
+    if (a) historyDialog(a.patient);
+  });
   $('#f-status', main).addEventListener('change', paint);
   return {
     async refresh() {
       const r = await api('GET', '/api/admissions');
       if (stale(token) || r.handled) return;
-      if (r.status !== 200) { $('#ad-body', main).innerHTML = `<tr><td colspan="8" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
+      if (r.status !== 200) { $('#ad-body', main).innerHTML = `<tr><td colspan="9" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
       rows = r.data;
       paint();
     },

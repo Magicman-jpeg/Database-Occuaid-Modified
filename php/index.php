@@ -55,6 +55,7 @@ function api_routes(): array
 
         ['GET', '#^/api/patients$#', $clinical, fn(PDO $db) => patients_list($db, $_GET)],
         ['POST', '#^/api/patients$#', [ROLE_ADMITTING], fn(PDO $db, $m, $body, $user) => [201, patients_register($db, $user, $body)]],
+        ['GET', '#^/api/patients/([^/]+)/history$#', $clinical, fn(PDO $db, $m) => patient_history($db, route_id($m))],
         ['GET', '#^/api/admissions$#', $clinical, fn(PDO $db) => admissions_list($db, $_GET)],
         ['GET', '#^/api/admissions/([^/]+)/placements$#', $clinical, fn(PDO $db, $m) => admission_placements($db, route_id($m))],
         ['POST', '#^/api/admissions/([^/]+)/assign$#', $nurse, fn(PDO $db, $m, $body, $user) => admissions_assign($db, $user, route_id($m), $body)],

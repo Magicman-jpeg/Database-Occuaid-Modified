@@ -21,6 +21,8 @@
   const LOGIN_MAX_FAILURES = 5;
   const LOGIN_LOCK_SECONDS = 30;
   const KID_AGE_CUTOFF = 13;
+  // Whether Private rooms are open to contagious or critical patients. One switch for the policy.
+  const PRIVATE_PERMITTED_FOR_FLAGGED = true;
 
   class HttpError extends Error {
     constructor(status, message, payload = {}) {
@@ -356,38 +358,65 @@
     return kid ? 'BOY_KID' : 'MALE';
   }
 
-  /** Warnings for putting patient in room, sorted by code. room needs category, ward_kind, room_number, type_name. */
+  const WARD_NAMES = { MALE: 'Male Ward', FEMALE: 'Female Ward', GIRL_KID: 'Girl Kid Ward', BOY_KID: 'Boy Kid Ward' };
+
+  /**
+   * Hard blocks: reasons this patient may never be placed in room. Empty means permitted.
+   * Neither flag: Private, Semi-Private and sex-matched wards. Contagious only: Isolation (and Private).
+   * Critical only: ICU (and Private). Both: Isolation, ICU and Private. Wards and Semi-Private are
+   * closed to flagged patients. Wards must match the patient's sex.
+   */
+  function allocBlocks(patient, room) {
+    const cat = room.category;
+    const contagious = patient.is_contagious === 1;
+    const critical = patient.is_critical === 1;
+    const label = `${room.room_number} (${room.type_name})`;
+    const b = [];
+    if (!contagious && !critical) {
+      if (cat === 'ICU' || cat === 'ISOLATION') b.push(`${label} is reserved for critical or contagious patients, and this patient is neither.`);
+    } else {
+      const allowed = { ISOLATION: contagious, ICU: critical, PRIVATE: PRIVATE_PERMITTED_FOR_FLAGGED };
+      if (!allowed[cat]) {
+        const what = contagious && critical ? 'contagious and critical' : (contagious ? 'contagious' : 'critical');
+        b.push(`This patient is ${what}, so ${label} is not permitted.`);
+      }
+    }
+    if (cat === 'WARD' && room.ward_kind !== null) {
+      const wardSex = ['FEMALE', 'GIRL_KID'].includes(room.ward_kind) ? 'F' : 'M';
+      if (wardSex !== patient.sex) {
+        b.push(`${label} is a ${WARD_NAMES[room.ward_kind].toLowerCase()} and this patient is ${patient.sex === 'F' ? 'female' : 'male'}. Wards must match the patient's sex.`);
+      }
+    }
+    return b;
+  }
+
+  /** Warnings (judgment calls) for a room that is not blocked, sorted by code. */
   function allocWarnings(patient, room, occupants) {
     const w = {};
     const cat = room.category;
     const contagious = patient.is_contagious === 1;
     const critical = patient.is_critical === 1;
-    const label = `${room.room_number} (${room.type_name})`;
+    if (contagious && critical) {
+      if (cat === 'ICU') w.CONTAGIOUS_IN_ICU = 'Patient is contagious and ICU rooms are not isolation rooms. Confirm that other patients in the ICU are protected.';
+      if (cat === 'ISOLATION') w.CRITICAL_IN_ISOLATION = 'Patient is critical and Isolation rooms are not ICU rooms. Confirm that critical care is available.';
+    }
     if (contagious) {
-      if (cat !== 'ISOLATION' && cat !== 'PRIVATE') {
-        w.CONTAGIOUS_NOT_ISOLATED = `Patient is contagious. Isolation or Private rooms are advised, and ${label} is neither.`;
-      }
       if (occupants.some((o) => o.is_contagious !== 1)) {
         w.CONTAGIOUS_WITH_NON_CONTAGIOUS = `Room ${room.room_number} already has a non-contagious patient.`;
       }
-    } else {
-      if (occupants.some((o) => o.is_contagious === 1)) {
-        w.NON_CONTAGIOUS_WITH_CONTAGIOUS = `Room ${room.room_number} holds a contagious patient.`;
-      }
-      if (cat === 'ISOLATION') {
-        w.NOT_CONTAGIOUS_IN_ISOLATION = 'Patient is not contagious. Isolation rooms are kept for contagious patients.';
-      }
+    } else if (occupants.some((o) => o.is_contagious === 1)) {
+      w.NON_CONTAGIOUS_WITH_CONTAGIOUS = `Room ${room.room_number} holds a contagious patient.`;
     }
-    if (critical && cat !== 'ICU') w.CRITICAL_NOT_ICU = `Patient is critical. An ICU room is advised, and ${label} is not an ICU.`;
-    if (!critical && cat === 'ICU') w.NON_CRITICAL_IN_ICU = 'Patient is not critical. ICU rooms are reserved for critical patients.';
-    if (cat === 'WARD' && room.ward_kind !== null) {
-      const expected = expectedWard(patient);
-      if (room.ward_kind !== expected) {
-        const names = { MALE: 'Male Ward', FEMALE: 'Female Ward', GIRL_KID: 'Girl Kid Ward', BOY_KID: 'Boy Kid Ward' };
-        w.WARD_MISMATCH = `Patient (${patient.sex === 'F' ? 'female' : 'male'}, age ${ageOf(patient.birth_date)}) belongs in a ${names[expected]}, and ${room.room_number} is a ${names[room.ward_kind]}.`;
-      }
+    // Age rule: sex is a hard block, age is a warning (under 13 is a kid).
+    if (cat === 'WARD' && room.ward_kind !== null && room.ward_kind !== expectedWard(patient)) {
+      w.WARD_AGE_MISMATCH = `Patient is age ${ageOf(patient.birth_date)} and the usual ward is the ${WARD_NAMES[expectedWard(patient)]}. ${room.room_number} is a ${WARD_NAMES[room.ward_kind]}.`;
     }
     return Object.keys(w).sort().map((code) => ({ code, message: w[code] }));
+  }
+
+  function requirePermitted(patient, room) {
+    const blocks = allocBlocks(patient, room);
+    if (blocks.length) throw new HttpError(409, blocks.join(' '), { code: 'placement_blocked', blocked: true, reasons: blocks });
   }
 
   function requireConfirmation(warnings, body) {
@@ -447,6 +476,7 @@
     const out = [];
     for (const room of roomsLoad(s, false)) {
       if (room.is_maintenance || room.free < 1) continue;
+      if (allocBlocks(patient, room).length) continue;
       const warnings = allocWarnings(patient, room, room._occupants);
       out.push({ ...roomsStrip(room), warnings, recommended: warnings.length === 0 });
     }
@@ -578,6 +608,7 @@
     }
     const patient = byId(s.patients, adm.patient_id);
     const [room, , occupants] = lockTarget(s, roomId, bedId, id);
+    requirePermitted(patient, room);
     requireConfirmation(allocWarnings(patient, room, occupants), body);
     const pl = s.placements.find((x) => x.admission_id === id && x.status === 'AWAITING_PLACEMENT');
     if (!pl) throw new HttpError(409, 'Admission is no longer awaiting placement.');
@@ -595,6 +626,7 @@
     if (cur.bed_id === bedId) throw new HttpError(409, 'The patient is already in that bed.');
     const patient = byId(s.patients, adm.patient_id);
     const [room, , occupants] = lockTarget(s, roomId, bedId, id);
+    requirePermitted(patient, room);
     requireConfirmation(allocWarnings(patient, room, occupants), body);
     const now = nowManila();
     cur.status = 'MOVED';
@@ -624,10 +656,29 @@
     return s.placements.filter((pl) => pl.admission_id === id).sort((a, b) => a.id - b.id).map((pl) => {
       const room = pl.room_id === null ? null : byId(s.rooms, pl.room_id);
       const bed = pl.bed_id === null ? null : byId(s.beds, pl.bed_id);
+      const type = room ? byId(s.room_types, room.room_type_id) : null;
       return {
         id: pl.id, admission_id: pl.admission_id, status: pl.status, placed_at: pl.placed_at, ended_at: pl.ended_at,
-        room_id: pl.room_id, room_number: room ? room.room_number : null,
+        room_id: pl.room_id, room_number: room ? room.room_number : null, room_type: type ? type.name : null,
         bed_id: pl.bed_id, bed_number: bed ? bed.bed_number : null,
+      };
+    });
+  }
+
+  /** Every admission episode of one patient, oldest first, with its placement trail. */
+  function patientHistory(s, patientId) {
+    const p = byId(s.patients, patientId);
+    if (!p) throw new HttpError(404, 'Patient not found.');
+    const adms = s.admissions.filter((a) => a.patient_id === patientId).sort((a, b) => a.id - b.id);
+    return adms.map((a, i) => {
+      const placed = admissionPlacements(s, a.id).filter((pl) => pl.room_id !== null);
+      const cur = placed.length ? placed[placed.length - 1] : null;
+      return {
+        episode_number: i + 1, admission_id: a.id, patient_id: p.id, patient_name: `${p.first_name} ${p.last_name}`,
+        admitted_at: a.admitted_at, status: a.status, discharged_at: a.discharged_at,
+        room_type: cur ? cur.room_type : null, room_number: cur ? cur.room_number : null, bed_number: cur ? cur.bed_number : null,
+        placed_at: cur ? cur.placed_at : null, previous_placements: placed.slice(0, -1),
+        move_count: placed.filter((pl) => pl.status === 'MOVED').length,
       };
     });
   }
@@ -850,6 +901,7 @@
     ['GET', /^\/api\/patients$/, CLINICAL, (s, m, body, user, q) => patientsList(s, q)],
     ['POST', /^\/api\/patients$/, [ROLE_ADMITTING], (s, m, body, user) => [201, patientsRegister(s, user, body)]],
     ['GET', /^\/api\/admissions$/, CLINICAL, (s, m, body, user, q) => admissionsList(s, q)],
+    ['GET', /^\/api\/patients\/([^/]+)\/history$/, CLINICAL, (s, m) => patientHistory(s, routeId(m))],
     ['GET', /^\/api\/admissions\/([^/]+)\/placements$/, CLINICAL, (s, m) => admissionPlacements(s, routeId(m))],
     ['POST', /^\/api\/admissions\/([^/]+)\/assign$/, NURSE, (s, m, body, user) => admissionsAssign(s, user, routeId(m), body)],
     ['POST', /^\/api\/admissions\/([^/]+)\/move$/, NURSE, (s, m, body, user) => admissionsMove(s, user, routeId(m), body)],

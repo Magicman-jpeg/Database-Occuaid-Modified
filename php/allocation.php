@@ -5,6 +5,9 @@
 
 const KID_AGE_CUTOFF = 13;
 
+// Whether Private rooms are open to contagious or critical patients. One switch for the policy.
+const PRIVATE_PERMITTED_FOR_FLAGGED = true;
+
 function alloc_age(string $birthDate): int
 {
     $tz = new DateTimeZone('Asia/Manila');
@@ -20,10 +23,48 @@ function alloc_expected_ward(array $patient): string
     return $kid ? 'BOY_KID' : 'MALE';
 }
 
+const ALLOC_WARD_NAMES = ['MALE' => 'Male Ward', 'FEMALE' => 'Female Ward', 'GIRL_KID' => 'Girl Kid Ward', 'BOY_KID' => 'Boy Kid Ward'];
+
 /**
- * Warnings for putting $patient in $room. $room needs category, ward_kind,
- * room_number, type_name. $occupants are the other patients now in the room.
- * Returns [['code'=>..., 'message'=>...], ...] sorted by code.
+ * Hard blocks: reasons this patient may never be placed in $room. Empty means permitted.
+ * Neither flag: Private, Semi-Private and sex-matched wards. Contagious only: Isolation
+ * (and Private). Critical only: ICU (and Private). Both: Isolation, ICU and Private.
+ * Wards and Semi-Private are closed to flagged patients. Wards must match the patient's sex.
+ */
+function alloc_blocks(array $patient, array $room): array
+{
+    $cat = $room['category'];
+    $contagious = (int)$patient['is_contagious'] === 1;
+    $critical = (int)$patient['is_critical'] === 1;
+    $label = $room['room_number'] . ' (' . $room['type_name'] . ')';
+    $b = [];
+
+    if (!$contagious && !$critical) {
+        if ($cat === 'ICU' || $cat === 'ISOLATION') {
+            $b[] = $label . ' is reserved for critical or contagious patients, and this patient is neither.';
+        }
+    } else {
+        $allowed = ['ISOLATION' => $contagious, 'ICU' => $critical, 'PRIVATE' => PRIVATE_PERMITTED_FOR_FLAGGED];
+        if (!($allowed[$cat] ?? false)) {
+            $what = $contagious && $critical ? 'contagious and critical' : ($contagious ? 'contagious' : 'critical');
+            $b[] = 'This patient is ' . $what . ', so ' . $label . ' is not permitted.';
+        }
+    }
+
+    if ($cat === 'WARD' && $room['ward_kind'] !== null) {
+        $wardSex = in_array($room['ward_kind'], ['FEMALE', 'GIRL_KID'], true) ? 'F' : 'M';
+        if ($wardSex !== $patient['sex']) {
+            $b[] = $label . ' is a ' . strtolower(ALLOC_WARD_NAMES[$room['ward_kind']]) . ' and this patient is '
+                . ($patient['sex'] === 'F' ? 'female' : 'male') . '. Wards must match the patient\'s sex.';
+        }
+    }
+    return $b;
+}
+
+/**
+ * Warnings (judgment calls) for putting $patient in a room that is not blocked.
+ * $room needs category, ward_kind, room_number, type_name. $occupants are the other
+ * patients now in the room. Returns [['code'=>..., 'message'=>...], ...] sorted by code.
  */
 function alloc_warnings(array $patient, array $room, array $occupants): array
 {
@@ -31,12 +72,13 @@ function alloc_warnings(array $patient, array $room, array $occupants): array
     $cat = $room['category'];
     $contagious = (int)$patient['is_contagious'] === 1;
     $critical = (int)$patient['is_critical'] === 1;
-    $label = $room['room_number'] . ' (' . $room['type_name'] . ')';
+
+    if ($contagious && $critical) {
+        if ($cat === 'ICU') $w['CONTAGIOUS_IN_ICU'] = 'Patient is contagious and ICU rooms are not isolation rooms. Confirm that other patients in the ICU are protected.';
+        if ($cat === 'ISOLATION') $w['CRITICAL_IN_ISOLATION'] = 'Patient is critical and Isolation rooms are not ICU rooms. Confirm that critical care is available.';
+    }
 
     if ($contagious) {
-        if ($cat !== 'ISOLATION' && $cat !== 'PRIVATE') {
-            $w['CONTAGIOUS_NOT_ISOLATED'] = 'Patient is contagious. Isolation or Private rooms are advised, and ' . $label . ' is neither.';
-        }
         foreach ($occupants as $o) {
             if ((int)$o['is_contagious'] !== 1) {
                 $w['CONTAGIOUS_WITH_NON_CONTAGIOUS'] = 'Room ' . $room['room_number'] . ' already has a non-contagious patient.';
@@ -50,31 +92,28 @@ function alloc_warnings(array $patient, array $room, array $occupants): array
                 break;
             }
         }
-        if ($cat === 'ISOLATION') {
-            $w['NOT_CONTAGIOUS_IN_ISOLATION'] = 'Patient is not contagious. Isolation rooms are kept for contagious patients.';
-        }
     }
 
-    if ($critical && $cat !== 'ICU') {
-        $w['CRITICAL_NOT_ICU'] = 'Patient is critical. An ICU room is advised, and ' . $label . ' is not an ICU.';
-    }
-    if (!$critical && $cat === 'ICU') {
-        $w['NON_CRITICAL_IN_ICU'] = 'Patient is not critical. ICU rooms are reserved for critical patients.';
-    }
-
-    if ($cat === 'WARD' && $room['ward_kind'] !== null) {
-        $expected = alloc_expected_ward($patient);
-        if ($room['ward_kind'] !== $expected) {
-            $names = ['MALE' => 'Male Ward', 'FEMALE' => 'Female Ward', 'GIRL_KID' => 'Girl Kid Ward', 'BOY_KID' => 'Boy Kid Ward'];
-            $w['WARD_MISMATCH'] = 'Patient (' . ($patient['sex'] === 'F' ? 'female' : 'male') . ', age ' . alloc_age($patient['birth_date'])
-                . ') belongs in a ' . $names[$expected] . ', and ' . $room['room_number'] . ' is a ' . $names[$room['ward_kind']] . '.';
-        }
+    // Age rule: sex is a hard block, age is a warning. A patient outside the age band of a
+    // kid or adult ward (under 13 is a kid) may still be placed there after confirmation.
+    if ($cat === 'WARD' && $room['ward_kind'] !== null && $room['ward_kind'] !== alloc_expected_ward($patient)) {
+        $w['WARD_AGE_MISMATCH'] = 'Patient is age ' . alloc_age($patient['birth_date']) . ' and the usual ward is the '
+            . ALLOC_WARD_NAMES[alloc_expected_ward($patient)] . '. ' . $room['room_number'] . ' is a ' . ALLOC_WARD_NAMES[$room['ward_kind']] . '.';
     }
 
     ksort($w);
     $out = [];
     foreach ($w as $code => $message) $out[] = ['code' => $code, 'message' => $message];
     return $out;
+}
+
+/** Throw 409 placement_blocked when a hard block applies. Nothing is changed. */
+function alloc_require_permitted(array $patient, array $room): void
+{
+    $blocks = alloc_blocks($patient, $room);
+    if ($blocks) {
+        throw new HttpError(409, implode(' ', $blocks), ['code' => 'placement_blocked', 'blocked' => true, 'reasons' => $blocks]);
+    }
 }
 
 /** Throw 409 requires_confirmation unless the body confirms exactly these warnings. */

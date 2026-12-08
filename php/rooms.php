@@ -183,6 +183,7 @@ function rooms_eligible(PDO $db, array $query): array
     $out = [];
     foreach (rooms_load($db, false) as $room) {
         if ($room['is_maintenance'] || $room['free'] < 1) continue;
+        if (alloc_blocks($patient, $room)) continue;
         $warnings = alloc_warnings($patient, $room, $room['_occupants']);
         $row = rooms_strip($room);
         $row['warnings'] = $warnings;
