@@ -93,7 +93,6 @@ Every route checks the role: a missing session is rejected as 401 and a wrong ro
 - New rooms of a single-bed type (Isolation, Private, ICU Single) must have exactly 1 bed. Other types accept 1 to 8.
 - Fonts load from Google Fonts. If blocked, the system font is used.
 - The PHP backend is optional. Its MySQL code path (`schema.mysql.sql`, `FOR UPDATE` locks, generated-column guards, `GET_LOCK`) was never executed in the build environment, which had no MySQL server. All automated checks run on the SQLite mirror.
-- `docs/paper/Occuaid_Paper.docx` and `docs/paper/build_paper.py` describe an earlier version of the project and are not regenerated here.
 
 ## Run the PHP backend locally
 

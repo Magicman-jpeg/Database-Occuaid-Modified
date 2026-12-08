@@ -1,5 +1,19 @@
 PHP 8.4.27 (cli) (built: Oct 23 2026 00:03:04) (NTS)
 Database driver for all suites: SQLite (OCCUAID_DB)
+PASS  sqlite seeds documented defaults
+PASS  mysql seeds nothing by default
+PASS  mysql seeds defaults with OCCUAID_SEED_ACCOUNTS=1
+PASS  OCCUAID_SEED_PASSWORD applies to all accounts
+PASS  short OCCUAID_SEED_PASSWORD is refused
+Occuaid: no users seeded. Set OCCUAID_SEED_PASSWORD or OCCUAID_SEED_ACCOUNTS=1 to create the three accounts.
+PASS  mysql without opt-in creates no users
+PASS  opt-in creates three users with the chosen password
+PASS  unset DB_SSL_CA gives null
+PASS  a path is passed through
+PASS  PEM text with escaped newlines is written to a file
+PASS  the CA file is private
+
+All policy checks passed
 --- tests/rbac.test.mjs
 PASS  GET /api/health is public
 PASS  wrong password: 401 generic message
@@ -13,6 +27,7 @@ PASS  GET /api/auth/me returns the user
 PASS  logout 200
 PASS  after logout /me is 401
 PASS  6th failed attempt is throttled with 429
+PASS  username and email attempts share one throttle budget
 PASS  mutating call without X-Requested-With is 403
 PASS  mutating call without JSON body/content-type is 415
 PASS  session survives the rejected calls
@@ -88,7 +103,7 @@ PASS  POST /api/auth/logout: unauthenticated is 401
 PASS  unknown route needs no data: 401 or 404 only
 PASS  forged session cookie is 401
 
-86 passed, 0 failed (SQLite)
+87 passed, 0 failed (SQLite)
 --- tests/validation.test.mjs
 PASS  digits in first name rejected
 PASS  symbols in last name rejected
@@ -106,6 +121,7 @@ PASS  unknown sex rejected
 PASS  non-boolean flag rejected
 PASS  empty body reports every required field
 PASS  hyphenated name accepted
+PASS  name with periods accepted
 PASS  apostrophe name accepted
 PASS  accented name accepted
 PASS  names are trimmed and whitespace collapsed
@@ -131,7 +147,7 @@ PASS  admissions count for that patient is 2
 PASS  flags were updated on the patient
 PASS  patient row not duplicated
 
-40 passed, 0 failed (SQLite)
+41 passed, 0 failed (SQLite)
 --- tests/workflow.test.mjs
 PASS  seed: 32 rooms
 PASS  seed: 68 beds
@@ -232,6 +248,193 @@ PASS  discharged history survives the room removal
 PASS  a removed room cannot be assigned
 PASS  removing it twice is 409
 PASS  a removed room number stays reserved (409)
+PASS  multi-bed Isolation room is rejected
+PASS  single-bed Isolation room is accepted
+PASS  parallel identical registrations: one 201, one 409
+PASS  parallel registrations leave one patient row
 
-30 passed, 0 failed (SQLite)
+34 passed, 0 failed (SQLite)
 ALL SUITES PASSED (SQLite)
+--- node tests/store.test.mjs
+PASS  health is public
+PASS  unauthenticated /me is 401
+PASS  unknown route is 404
+PASS  wrong password: 401 generic
+PASS  unknown user: same generic 401
+PASS  empty login body is 401
+PASS  login by email works
+PASS  /me returns the user after login
+PASS  passwords are stored as SHA-256 hex, not plain text
+PASS  after logout /me is 401
+PASS  GET /api/summary: signed out is 401
+PASS  GET /api/summary: admitting passes the gate
+PASS  GET /api/summary: supervisor passes the gate
+PASS  GET /api/summary: admin passes the gate
+PASS  GET /api/rooms: signed out is 401
+PASS  GET /api/rooms: admitting passes the gate
+PASS  GET /api/rooms: supervisor passes the gate
+PASS  GET /api/rooms: admin passes the gate
+PASS  GET /api/room-types: signed out is 401
+PASS  GET /api/room-types: admitting passes the gate
+PASS  GET /api/room-types: supervisor passes the gate
+PASS  GET /api/room-types: admin passes the gate
+PASS  GET /api/rooms/eligible?admission_id=1: signed out is 401
+PASS  GET /api/rooms/eligible?admission_id=1: admitting is 403
+PASS  GET /api/rooms/eligible?admission_id=1: supervisor passes the gate
+PASS  GET /api/rooms/eligible?admission_id=1: admin is 403
+PASS  GET /api/patients: signed out is 401
+PASS  GET /api/patients: admitting passes the gate
+PASS  GET /api/patients: supervisor passes the gate
+PASS  GET /api/patients: admin is 403
+PASS  GET /api/admissions: signed out is 401
+PASS  GET /api/admissions: admitting passes the gate
+PASS  GET /api/admissions: supervisor passes the gate
+PASS  GET /api/admissions: admin is 403
+PASS  POST /api/patients: signed out is 401
+PASS  POST /api/patients: admitting passes the gate
+PASS  POST /api/patients: supervisor is 403
+PASS  POST /api/patients: admin is 403
+PASS  POST /api/admissions/1/assign: signed out is 401
+PASS  POST /api/admissions/1/assign: admitting is 403
+PASS  POST /api/admissions/1/assign: supervisor passes the gate
+PASS  POST /api/admissions/1/assign: admin is 403
+PASS  POST /api/admissions/1/move: signed out is 401
+PASS  POST /api/admissions/1/move: admitting is 403
+PASS  POST /api/admissions/1/move: supervisor passes the gate
+PASS  POST /api/admissions/1/move: admin is 403
+PASS  POST /api/admissions/1/discharge: signed out is 401
+PASS  POST /api/admissions/1/discharge: admitting is 403
+PASS  POST /api/admissions/1/discharge: supervisor passes the gate
+PASS  POST /api/admissions/1/discharge: admin is 403
+PASS  POST /api/rooms: signed out is 401
+PASS  POST /api/rooms: admitting is 403
+PASS  POST /api/rooms: supervisor is 403
+PASS  POST /api/rooms: admin passes the gate
+PASS  PATCH /api/rooms/1/status: signed out is 401
+PASS  PATCH /api/rooms/1/status: admitting is 403
+PASS  PATCH /api/rooms/1/status: supervisor is 403
+PASS  PATCH /api/rooms/1/status: admin passes the gate
+PASS  PATCH /api/rooms/1/amenities: signed out is 401
+PASS  PATCH /api/rooms/1/amenities: admitting is 403
+PASS  PATCH /api/rooms/1/amenities: supervisor is 403
+PASS  PATCH /api/rooms/1/amenities: admin passes the gate
+PASS  DELETE /api/rooms/999999: signed out is 401
+PASS  DELETE /api/rooms/999999: admitting is 403
+PASS  DELETE /api/rooms/999999: supervisor is 403
+PASS  DELETE /api/rooms/999999: admin passes the gate
+PASS  6th failed attempt is throttled with 429
+PASS  username and email share one throttle budget
+PASS  throttling one account does not lock another
+PASS  seed: 32 rooms and 68 beds
+PASS  seed: room mix
+PASS  summary at start
+PASS  occupant details only for nurses
+PASS  empty body reports every required field
+PASS  digits in a name rejected
+PASS  overlong name rejected
+PASS  future birth date rejected
+PASS  impossible birth date rejected
+PASS  birth date before 1900 rejected
+PASS  short contact rejected
+PASS  letters in contact rejected
+PASS  unknown sex rejected
+PASS  non-boolean flag rejected
+PASS  names trimmed, +63 contact normalised, sex case-insensitive
+PASS  timestamp is Y-m-d H:i:s
+PASS  timestamp is Asia/Manila time (UTC+8)
+PASS  registered person is shown with AWAITING_PLACEMENT and no room
+PASS  assign without room is 422 (room first)
+PASS  move on an awaiting admission is 409
+PASS  discharge on an awaiting admission is 409
+PASS  bad id is 400
+PASS  first registration 201, count 1
+PASS  open admission duplicate (case-insensitive): 409 duplicate_active
+PASS  duplicate_active cannot be overridden
+PASS  same name, different birth date registers normally
+PASS  assign the first episode
+PASS  still blocked while admitted
+PASS  discharge the first episode
+PASS  discharged match: 409 possible_duplicate warning
+PASS  warning alone does not add an admission
+PASS  confirmed: new admission under the same patient, count 2
+PASS  patient row not duplicated, status Awaiting again
+PASS  assign to a vacant private bed succeeds, no warnings
+PASS  room status derives to Full
+PASS  occupied bed is a hard block (409)
+PASS  confirmation cannot override an occupied bed
+PASS  bed from another room is a hard block
+PASS  unknown room is 404
+PASS  unknown admission is 404
+PASS  admin sets SP-1 to maintenance
+PASS  summary arithmetic holds with maintenance
+PASS  maintenance room blocked even when confirmed
+PASS  eligible rooms exclude maintenance and full rooms, carry warnings
+PASS  eligible needs an id (422)
+PASS  critical patient in a non-ICU room warns CRITICAL_NOT_ICU
+PASS  confirm without warning codes is rejected
+PASS  confirm with the wrong codes is rejected
+PASS  nothing placed by rejected confirms
+PASS  critical patient in ICU accepted with no warnings
+PASS  non-critical patient in ICU warns
+PASS  non-contagious patient in Isolation warns
+PASS  contagious in a semi-private room warns CONTAGIOUS_NOT_ISOLATED
+PASS  exact confirmation succeeds
+PASS  non-contagious next to contagious warns
+PASS  contagious in Isolation has no warnings
+PASS  adult woman in the Male Ward warns WARD_MISMATCH
+PASS  adult woman in the Female Ward accepted
+PASS  girl in an adult ward warns WARD_MISMATCH
+PASS  girl in the Girl Kid Ward accepted
+PASS  boy in the Boy Kid Ward accepted
+PASS  two warnings reported together, sorted
+PASS  stale confirm missing a warning cannot bypass it
+PASS  move to a vacant bed succeeds
+PASS  move lands in PVT-104, no new admission, moved_count 1
+PASS  moving to the bed it is already in is 409
+PASS  history: MOVED with ended_at then ACTIVE
+PASS  old bed freed after the move
+PASS  move out of ICU of a critical patient warns first
+PASS  discharge succeeds, bed freed
+PASS  history keeps MOVED and DISCHARGED
+PASS  second discharge is 409
+PASS  discharged admission cannot be assigned
+PASS  admissions newest activity first
+PASS  status filter works and unknown filter is 422
+PASS  patient search filters by name and contact
+PASS  patient status filter
+PASS  nurse view shows occupants
+PASS  admin adds a room with 3 beds
+PASS  summary reflects the new room
+PASS  duplicate room number (any case) is 409
+PASS  invalid room fields are 422
+PASS  capacity and amenities default from the room type
+PASS  multi-bed Isolation room is rejected
+PASS  admin edits amenities
+PASS  empty amenities is 422
+PASS  unknown status is 422
+PASS  room with no history is deleted
+PASS  deleted room is gone
+PASS  TST-1 holds two patients, status Near Full
+PASS  maintenance blocked while patients are in the room
+PASS  removal blocked while patients are in the room
+PASS  admin room view carries no occupant details
+PASS  admin cannot read patients or admissions
+PASS  maintenance allowed once the room is empty
+PASS  room returns to Available
+PASS  room with placement history is deactivated, not deleted
+PASS  inactive room hidden from the list and summary
+PASS  removing it twice is 409
+PASS  removed room number stays reserved (409)
+PASS  removed room beds route is 404
+PASS  a removed room cannot be assigned
+PASS  discharged history survives the room removal
+PASS  a second session sees placements made by the first
+PASS  state persists as one localStorage document with a version
+PASS  reset clears session
+PASS  store re-seeds after reset
+PASS  failed login still answers 401
+PASS  successful login in a race still answers 200
+PASS  concurrent write survives failed and successful logins
+PASS  storage write failure is 507 with a clear message
+
+180 passed, 0 failed (in-browser store)
