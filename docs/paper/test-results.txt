@@ -8,12 +8,26 @@ PASS  short OCCUAID_SEED_PASSWORD is refused
 Occuaid: no users seeded. Set OCCUAID_SEED_PASSWORD or OCCUAID_SEED_ACCOUNTS=1 to create the three accounts.
 PASS  mysql without opt-in creates no users
 PASS  opt-in creates three users with the chosen password
+PASS  database rejects room number variant 'rm-1'
+PASS  database rejects room number variant 'RM-1'
+PASS  database rejects room number variant ' Rm-1 '
 PASS  unset DB_SSL_CA gives null
 PASS  a path is passed through
 PASS  PEM text with escaped newlines is written to a file
 PASS  the CA file is private
 
 All policy checks passed
+PASS  a failing audit write makes the reset throw
+PASS  and rolls every delete back
+PASS  OCCUAID_ENV=(unset) is refused with 403
+PASS  OCCUAID_ENV=production is refused with 403
+PASS  OCCUAID_ENV=prod is refused with 403
+PASS  refusals change nothing
+PASS  demo reset clears patients, admissions and placements
+PASS  and keeps rooms, beds and users
+PASS  and writes one audit row
+
+All demo reset checks passed
 --- tests/rbac.test.mjs
 PASS  GET /api/health is public
 PASS  wrong password: 401 generic message
@@ -26,8 +40,44 @@ PASS  session cookie is HttpOnly, SameSite=Lax, Path=/
 PASS  GET /api/auth/me returns the user
 PASS  logout 200
 PASS  after logout /me is 401
-PASS  6th failed attempt is throttled with 429
-PASS  username and email attempts share one throttle budget
+PASS  failure 1 of 5 is the generic 401
+PASS  failure 2 of 5 is the generic 401
+PASS  failure 3 of 5 is the generic 401
+PASS  failure 4 of 5 is the generic 401
+PASS  5th failure returns 429 with retry_after_seconds <= 30 and Retry-After
+PASS  username and email attempts share one lockout budget
+PASS  admitting: 5th failure locks (429, Retry-After)
+PASS  admitting: correct password during the lock is still 429 with the seconds left
+PASS  admitting: lockout status is public and reports the countdown
+PASS  admitting: countdown shrinks as time passes
+PASS  admitting: status is clear once 30 seconds have passed
+PASS  admitting: signs in after the lock ends
+PASS  admitting: success resets the failure count
+PASS  admitting: correct password clears the count
+PASS  supervisor: 5th failure locks (429, Retry-After)
+PASS  supervisor: correct password during the lock is still 429 with the seconds left
+PASS  supervisor: lockout status is public and reports the countdown
+PASS  supervisor: countdown shrinks as time passes
+PASS  supervisor: status is clear once 30 seconds have passed
+PASS  supervisor: signs in after the lock ends
+PASS  supervisor: success resets the failure count
+PASS  supervisor: correct password clears the count
+PASS  admin: 5th failure locks (429, Retry-After)
+PASS  admin: correct password during the lock is still 429 with the seconds left
+PASS  admin: lockout status is public and reports the countdown
+PASS  admin: countdown shrinks as time passes
+PASS  admin: status is clear once 30 seconds have passed
+PASS  admin: signs in after the lock ends
+PASS  admin: success resets the failure count
+PASS  admin: correct password clears the count
+PASS  lockout status for an unknown name looks like any other
+PASS  lockout status without a name is not locked
+PASS  stale: 4 failures are still 401
+PASS  stale: a failure after a long idle gap is 401, not a lock
+PASS  stale: status is not locked after the idle gap
+PASS  stale: 4 failures inside the window are still 401
+PASS  stale: 5 failures inside the window still lock (429)
+PASS  stale: signs in once the lock has run out
 PASS  mutating call without X-Requested-With is 403
 PASS  mutating call without JSON body/content-type is 415
 PASS  session survives the rejected calls
@@ -55,6 +105,10 @@ PASS  POST /api/rooms: unauthenticated is 401
 PASS  POST /api/rooms: admitting is 403
 PASS  POST /api/rooms: supervisor is 403
 PASS  POST /api/rooms: admin passes the gate
+PASS  PATCH /api/rooms/999999: unauthenticated is 401
+PASS  PATCH /api/rooms/999999: admitting is 403
+PASS  PATCH /api/rooms/999999: supervisor is 403
+PASS  PATCH /api/rooms/999999: admin passes the gate
 PASS  PATCH /api/rooms/999999/amenities: unauthenticated is 401
 PASS  PATCH /api/rooms/999999/amenities: admitting is 403
 PASS  PATCH /api/rooms/999999/amenities: supervisor is 403
@@ -67,6 +121,10 @@ PASS  DELETE /api/rooms/999999: unauthenticated is 401
 PASS  DELETE /api/rooms/999999: admitting is 403
 PASS  DELETE /api/rooms/999999: supervisor is 403
 PASS  DELETE /api/rooms/999999: admin passes the gate
+PASS  POST /api/admin/reset-demo: unauthenticated is 401
+PASS  POST /api/admin/reset-demo: admitting is 403
+PASS  POST /api/admin/reset-demo: supervisor is 403
+PASS  POST /api/admin/reset-demo: admin passes the gate
 PASS  GET /api/patients: unauthenticated is 401
 PASS  GET /api/patients: admitting passes the gate
 PASS  GET /api/patients: supervisor passes the gate
@@ -103,7 +161,7 @@ PASS  POST /api/auth/logout: unauthenticated is 401
 PASS  unknown route needs no data: 401 or 404 only
 PASS  forged session cookie is 401
 
-87 passed, 0 failed (SQLite)
+131 passed, 0 failed (SQLite)
 --- tests/validation.test.mjs
 PASS  digits in first name rejected
 PASS  symbols in last name rejected
@@ -175,29 +233,56 @@ PASS  admin sets SP-1 to maintenance
 PASS  summary counts maintenance beds, arithmetic holds
 PASS  maintenance room is a hard block even when confirmed
 PASS  eligible rooms exclude maintenance and full rooms
-PASS  eligible rooms carry warnings and recommended flag
 PASS  bed from another room is a hard block
 PASS  unknown room is 404
-PASS  critical patient in a non-ICU room warns CRITICAL_NOT_ICU
+PASS  normal patient is offered only Private, Semi-Private and Ward rooms
+PASS  normal male is offered male wards (and the boy ward with a warning), never female or girl wards
+PASS  eligible rooms exclude maintenance and full rooms
+PASS  eligible rooms carry warnings and recommended flag
+PASS  normal male cannot be placed in FW-1, even with confirmation
+PASS  normal male cannot be placed in GW-1, even with confirmation
+PASS  normal male cannot be placed in ICU-S2, even with confirmation
+PASS  normal male cannot be placed in ISO-2, even with confirmation
+PASS  male in the Female Ward names the sex rule
+PASS  blocked requests changed nothing
+PASS  normal male in the Male Ward is accepted without warnings
+PASS  adult woman in the Male Ward is blocked
+PASS  adult woman in the Female Ward is accepted
+PASS  normal female is offered female wards only
+PASS  contagious patient is offered only Isolation and Private rooms
+PASS  contagious patient cannot be placed in SP-2
+PASS  contagious patient cannot be placed in MW-2
+PASS  contagious patient cannot be placed in ICU-S2
+PASS  contagious patient in Isolation is accepted without warnings
+PASS  contagious patient in a Private room is accepted (PRIVATE_PERMITTED_FOR_FLAGGED)
+PASS  critical patient is offered only ICU and Private rooms
+PASS  critical patient cannot be placed in SP-3
+PASS  critical patient cannot be placed in MW-2
+PASS  critical patient cannot be placed in ISO-2
+PASS  critical patient in ICU is accepted without warnings
+PASS  contagious and critical patient is offered Isolation, ICU and Private
+PASS  both-flag candidates: Private is clean, ICU and Isolation carry a warning
+PASS  both-flag patient cannot be placed in a Semi-Private room
+PASS  both-flag patient in Isolation warns CRITICAL_IN_ISOLATION
+PASS  both-flag patient in ICU warns CONTAGIOUS_IN_ICU
 PASS  confirm without warning codes is rejected
 PASS  confirm with the wrong codes is rejected
-PASS  nothing was placed by the rejected confirms
-PASS  critical patient in ICU is accepted with no warnings
-PASS  non-critical patient in ICU warns NON_CRITICAL_IN_ICU
-PASS  non-contagious patient in Isolation warns
-PASS  two warnings are reported together, sorted
-PASS  stale confirm missing a new warning cannot bypass it
+PASS  nothing placed by rejected confirms
 PASS  exact confirmation succeeds
-PASS  contagious in a semi-private room warns CONTAGIOUS_NOT_ISOLATED
-PASS  confirmed contagious placement succeeds
-PASS  non-contagious next to a contagious patient warns
-PASS  contagious in Isolation has no warnings
-PASS  adult woman in the Male Ward warns WARD_MISMATCH
-PASS  adult woman in the Female Ward is accepted
-PASS  child in an adult ward warns WARD_MISMATCH
-PASS  girl in the Boy Kid Ward warns WARD_MISMATCH
+PASS  critical non-contagious patient next to a contagious one warns
+PASS  two warnings are reported together, sorted
+PASS  stale confirm missing a warning cannot bypass it
+PASS  exact two-code confirmation succeeds
+PASS  girl in an adult ward warns WARD_AGE_MISMATCH
+PASS  girl in the Boy Kid Ward is blocked
 PASS  girl in the Girl Kid Ward is accepted
 PASS  boy in the Boy Kid Ward is accepted
+PASS  adult man in the Boy Kid Ward warns WARD_AGE_MISMATCH
+PASS  obsolete warning CRITICAL_NOT_ICU is never produced
+PASS  obsolete warning NON_CRITICAL_IN_ICU is never produced
+PASS  obsolete warning NOT_CONTAGIOUS_IN_ISOLATION is never produced
+PASS  obsolete warning CONTAGIOUS_NOT_ISOLATED is never produced
+PASS  obsolete warning WARD_MISMATCH is never produced
 PASS  mover placed in PVT-103
 PASS  move to a vacant bed succeeds
 PASS  moving to the bed it is already in is 409
@@ -205,7 +290,10 @@ PASS  history: old placement MOVED with ended_at, new ACTIVE, same admission
 PASS  move adds no admission
 PASS  old bed is freed after the move
 PASS  move to a non-warning room works (SP-1)
-PASS  move out of ICU of a critical patient warns first
+PASS  move of a critical patient to Semi-Private is blocked and changes nothing
+PASS  move of a male patient to the Female Ward is blocked
+PASS  move of a normal patient to Isolation is blocked
+PASS  move of a critical patient from ICU to Private is allowed without warnings
 PASS  discharge succeeds
 PASS  discharged_at is Y-m-d H:i:s in Asia/Manila (+08:00), within seconds of now
 PASS  placement history kept, now DISCHARGED
@@ -214,9 +302,19 @@ PASS  second discharge is 409
 PASS  discharged admission cannot be assigned
 PASS  discharged admission stays listed with its history
 PASS  admissions are newest activity first
+PASS  history of a moved patient: one episode, move_count 1, previous placement listed
+PASS  readmission creates a second admission and the count rises by exactly 1
+PASS  history lists both episodes oldest first with episode numbers
+PASS  episode 1 keeps its details after readmission
+PASS  episode 2 is active in SP-6 with no moves
+PASS  history rows carry the patient name
+PASS  history timestamps are Asia/Manila Y-m-d H:i:s
+PASS  move did not change the admissions count
+PASS  history for an unknown patient is 404
+PASS  administrator cannot read patient history
 PASS  two simultaneous assigns to one bed: exactly one succeeds (5 rounds)
 
-66 passed, 0 failed (SQLite)
+106 passed, 0 failed (SQLite)
 --- tests/rooms-admin.test.mjs
 PASS  admin adds a room with 3 beds
 PASS  summary reflects the new room (33 rooms, 71 beds)
@@ -252,8 +350,120 @@ PASS  multi-bed Isolation room is rejected
 PASS  single-bed Isolation room is accepted
 PASS  parallel identical registrations: one 201, one 409
 PASS  parallel registrations leave one patient row
+PASS  nurse: ICU-104 is listed after ICU-103 although created first
+PASS  nurse: Room 2 is listed before Room 10
+PASS  nurse: whole room list is in type then natural order
+PASS  admin: ICU-104 is listed after ICU-103 although created first
+PASS  admin: Room 2 is listed before Room 10
+PASS  admin: whole room list is in type then natural order
+PASS  admitting: ICU-104 is listed after ICU-103 although created first
+PASS  admitting: Room 2 is listed before Room 10
+PASS  admitting: whole room list is in type then natural order
+PASS  types are in alphabetical order
+PASS  assign list: recommended rooms first
+PASS  assign list: Room 2 before Room 10 and ICU-103 before ICU-104
+PASS  assign list: within a group rooms are in type then natural order
+PASS  create 'UQ-1' is rejected with the exact message
+PASS  create 'uq-1' is rejected with the exact message
+PASS  create 'Uq-1' is rejected with the exact message
+PASS  create ' UQ-1 ' is rejected with the exact message
+PASS  create 'UQ-1  ' is rejected with the exact message
+PASS  edit to another room's number (case, spaces) is rejected with the exact message
+PASS  edit keeping the room's own number is allowed
+PASS  edit changing only the case of its own number is allowed
+PASS  edit to a new unique number works
+PASS  edit with an empty number is 422
+PASS  room with history is deactivated, not deleted
+PASS  inactive room with history keeps its number reserved
+PASS  editing onto an inactive room number is rejected
+PASS  room without history is deleted
+PASS  a hard-deleted room frees its number
 
-34 passed, 0 failed (SQLite)
+62 passed, 0 failed (SQLite)
+--- tests/reset.test.mjs
+PASS  setup: a patient is placed
+PASS  setup: awaiting placement before reset
+PASS  anonymous reset is 401
+PASS  admitting staff reset is 403
+PASS  supervisor nurse reset is 403
+PASS  refused roles changed nothing
+PASS  OCCUAID_ENV unset: admin reset is refused with 403 and a clear message
+PASS  OCCUAID_ENV=production: admin reset is refused with 403 and a clear message
+PASS  refused environments changed nothing
+PASS  refused environments wrote no audit row
+PASS  admin reset in a demo environment is 200
+PASS  beds are free and nothing awaits placement
+PASS  no patients or admissions remain
+PASS  rooms, capacities, amenities and maintenance flags are kept
+PASS  the edited amenities and maintenance flag survive
+PASS  users and the admin session are kept
+PASS  another role stays signed in after the reset
+PASS  one audit row for the reset
+PASS  audit row names the admin and has an Asia/Manila timestamp
+PASS  audit timestamp is current Manila time
+PASS  registering works after the reset
+PASS  a second reset works
+PASS  audit log keeps both entries
+
+23 passed, 0 failed (SQLite)
+--- tests/demo-seed.test.mjs
+PASS  database starts with the dataset on first boot
+PASS  first boot: 8 to 12 active patients
+PASS  first boot: 3 to 5 awaiting placement
+PASS  first boot: 4 to 6 discharged history patients
+PASS  first boot: names are unique and contact numbers are valid mobile numbers
+PASS  first boot: a readmitted patient has two admissions
+PASS  first boot: readmission history is Moved then Discharged, then a new open episode
+PASS  first boot: an active admission has been moved
+PASS  first boot: a child under 13 is in a kid ward
+PASS  first boot: Capacity shows Available, Near Full, Full and Under Maintenance
+PASS  first boot: 1 or 2 rooms under maintenance and they are empty
+PASS  first boot: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  first boot: every placement satisfies the sex, age, contagious, critical and routine rules
+PASS  first boot: timestamps are Manila format, not in the future and chronological per admission
+PASS  first boot: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  first boot: no room mixes contagious and non-contagious patients
+PASS  first boot: summary shows 10 occupied beds and 4 awaiting placement
+PASS  the admitting role sees the same 19 patients
+PASS  no audit rows are written by seeding
+PASS  booting again does not seed twice
+PASS  a seeded awaiting patient can be assigned to a ward bed
+PASS  a seeded maintenance room still refuses placements
+PASS  setup: an admin removes a seeded maintenance room
+PASS  setup: the dataset has drifted
+PASS  admitting staff reset is 403 and changes nothing
+PASS  supervisor nurse reset is 403 and changes nothing
+PASS  admin reset is 200 and reports cleared and restored counts
+PASS  after reset: 8 to 12 active patients
+PASS  after reset: 3 to 5 awaiting placement
+PASS  after reset: 4 to 6 discharged history patients
+PASS  after reset: names are unique and contact numbers are valid mobile numbers
+PASS  after reset: a readmitted patient has two admissions
+PASS  after reset: readmission history is Moved then Discharged, then a new open episode
+PASS  after reset: an active admission has been moved
+PASS  after reset: a child under 13 is in a kid ward
+PASS  after reset: Capacity shows Available, Near Full, Full and Under Maintenance
+PASS  after reset: 1 or 2 rooms under maintenance and they are empty
+PASS  after reset: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  after reset: every placement satisfies the sex, age, contagious, critical and routine rules
+PASS  after reset: timestamps are Manila format, not in the future and chronological per admission
+PASS  after reset: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  after reset: no room mixes contagious and non-contagious patients
+PASS  after reset: summary shows 10 occupied beds and 4 awaiting placement
+PASS  reset restores the same dataset, maintenance flags and removed room included
+PASS  one audit row for the reset, naming the admin and the restored counts
+PASS  users and the admin session survive the reset
+PASS  a second reset works and the audit log keeps both entries
+PASS  OCCUAID_ENV=demo without OCCUAID_SEED_DEMO: signs in and starts empty
+PASS  OCCUAID_ENV=demo without OCCUAID_SEED_DEMO: no patients and no maintenance flags
+PASS  OCCUAID_ENV=production with OCCUAID_SEED_DEMO=1: signs in and starts empty
+PASS  OCCUAID_ENV=production with OCCUAID_SEED_DEMO=1: no patients and no maintenance flags
+PASS  OCCUAID_SEED_DEMO=1 without OCCUAID_ENV: signs in and starts empty
+PASS  OCCUAID_SEED_DEMO=1 without OCCUAID_ENV: no patients and no maintenance flags
+PASS  demo env without opt-in: reset still just clears (no restored counts)
+PASS  production env with opt-in: reset is refused
+
+55 passed, 0 failed (SQLite)
 ALL SUITES PASSED (SQLite)
 --- node tests/store.test.mjs
 PASS  health is public
@@ -266,6 +476,25 @@ PASS  login by email works
 PASS  /me returns the user after login
 PASS  passwords are stored as SHA-256 hex, not plain text
 PASS  after logout /me is 401
+PASS  fresh store: state version is 2
+PASS  fresh store: 8 to 12 active patients
+PASS  fresh store: 3 to 5 awaiting placement
+PASS  fresh store: 4 to 6 discharged history patients
+PASS  fresh store: a readmitted patient has two admissions
+PASS  fresh store: readmission history is Moved then Discharged, then a new open episode
+PASS  fresh store: an active admission has been moved
+PASS  fresh store: a child under 13 is in a kid ward
+PASS  fresh store: Capacity shows Available, Near Full, Full and Under Maintenance
+PASS  fresh store: 1 or 2 rooms under maintenance and they are empty
+PASS  fresh store: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  fresh store: names are unique and contact numbers are valid mobile numbers
+PASS  fresh store: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  fresh store: no room mixes contagious and non-contagious patients
+PASS  fresh store: one open placement per bed and per admission
+PASS  fresh store: timestamps are Manila format, not in the future and chronological per admission
+PASS  fresh store: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  fresh store: a recent move happened about a day ago
+PASS  fresh store: summary counts match the dataset
 PASS  GET /api/summary: signed out is 401
 PASS  GET /api/summary: admitting passes the gate
 PASS  GET /api/summary: supervisor passes the gate
@@ -310,6 +539,10 @@ PASS  POST /api/rooms: signed out is 401
 PASS  POST /api/rooms: admitting is 403
 PASS  POST /api/rooms: supervisor is 403
 PASS  POST /api/rooms: admin passes the gate
+PASS  PATCH /api/rooms/1: signed out is 401
+PASS  PATCH /api/rooms/1: admitting is 403
+PASS  PATCH /api/rooms/1: supervisor is 403
+PASS  PATCH /api/rooms/1: admin passes the gate
 PASS  PATCH /api/rooms/1/status: signed out is 401
 PASS  PATCH /api/rooms/1/status: admitting is 403
 PASS  PATCH /api/rooms/1/status: supervisor is 403
@@ -322,9 +555,45 @@ PASS  DELETE /api/rooms/999999: signed out is 401
 PASS  DELETE /api/rooms/999999: admitting is 403
 PASS  DELETE /api/rooms/999999: supervisor is 403
 PASS  DELETE /api/rooms/999999: admin passes the gate
-PASS  6th failed attempt is throttled with 429
-PASS  username and email share one throttle budget
-PASS  throttling one account does not lock another
+PASS  failure 1 of 5 is the generic 401
+PASS  failure 2 of 5 is the generic 401
+PASS  failure 3 of 5 is the generic 401
+PASS  failure 4 of 5 is the generic 401
+PASS  5th failure returns 429 with retry_after_seconds <= 30
+PASS  username and email share one lockout budget
+PASS  locking one account does not lock another
+PASS  account signs in once the lock has run out
+PASS  admitting: 5th failure locks (429)
+PASS  admitting: correct password during the lock is 429 with the seconds left
+PASS  admitting: lockout status restores the exact countdown
+PASS  admitting: attempt during the lock reports the remaining seconds
+PASS  admitting: status is clear after 30 seconds
+PASS  admitting: signs in after the lock
+PASS  admitting: success reset the count (4 more failures stay 401)
+PASS  admitting: correct password clears the count again
+PASS  supervisor: 5th failure locks (429)
+PASS  supervisor: correct password during the lock is 429 with the seconds left
+PASS  supervisor: lockout status restores the exact countdown
+PASS  supervisor: attempt during the lock reports the remaining seconds
+PASS  supervisor: status is clear after 30 seconds
+PASS  supervisor: signs in after the lock
+PASS  supervisor: success reset the count (4 more failures stay 401)
+PASS  supervisor: correct password clears the count again
+PASS  admin: 5th failure locks (429)
+PASS  admin: correct password during the lock is 429 with the seconds left
+PASS  admin: lockout status restores the exact countdown
+PASS  admin: attempt during the lock reports the remaining seconds
+PASS  admin: status is clear after 30 seconds
+PASS  admin: signs in after the lock
+PASS  admin: success reset the count (4 more failures stay 401)
+PASS  admin: correct password clears the count again
+PASS  lockout status is public and clear for an unknown name
+PASS  stale: 4 failures are still 401
+PASS  stale: a failure after a long idle gap is 401, not a lock
+PASS  stale: status is not locked after the idle gap
+PASS  stale: 4 failures inside the window are still 401
+PASS  stale: 5 failures inside the window still lock (429)
+PASS  stale: signs in once the lock has run out
 PASS  seed: 32 rooms and 68 beds
 PASS  seed: room mix
 PASS  summary at start
@@ -368,32 +637,65 @@ PASS  unknown admission is 404
 PASS  admin sets SP-1 to maintenance
 PASS  summary arithmetic holds with maintenance
 PASS  maintenance room blocked even when confirmed
-PASS  eligible rooms exclude maintenance and full rooms, carry warnings
 PASS  eligible needs an id (422)
-PASS  critical patient in a non-ICU room warns CRITICAL_NOT_ICU
+PASS  eligible rooms exclude maintenance and full rooms
+PASS  normal patient is offered only Private, Semi-Private and Ward rooms
+PASS  normal male is offered male wards (and the boy ward with a warning), never female or girl wards
+PASS  eligible rooms exclude maintenance and full rooms
+PASS  eligible rooms carry warnings and recommended flag
+PASS  normal male cannot be placed in FW-1, even with confirmation
+PASS  normal male cannot be placed in GW-1, even with confirmation
+PASS  normal male cannot be placed in ICU-S2, even with confirmation
+PASS  normal male cannot be placed in ISO-2, even with confirmation
+PASS  male in the Female Ward names the sex rule
+PASS  blocked requests changed nothing
+PASS  normal male in the Male Ward is accepted without warnings
+PASS  adult woman in the Male Ward is blocked
+PASS  adult woman in the Female Ward is accepted
+PASS  normal female is offered female wards only
+PASS  contagious patient is offered only Isolation and Private rooms
+PASS  contagious patient cannot be placed in SP-2
+PASS  contagious patient cannot be placed in MW-2
+PASS  contagious patient cannot be placed in ICU-S2
+PASS  contagious patient in Isolation is accepted without warnings
+PASS  contagious patient in a Private room is accepted (PRIVATE_PERMITTED_FOR_FLAGGED)
+PASS  critical patient is offered only ICU and Private rooms
+PASS  critical patient cannot be placed in SP-3
+PASS  critical patient cannot be placed in MW-2
+PASS  critical patient cannot be placed in ISO-2
+PASS  critical patient in ICU is accepted without warnings
+PASS  contagious and critical patient is offered Isolation, ICU and Private
+PASS  both-flag candidates: Private is clean, ICU and Isolation carry a warning
+PASS  both-flag patient cannot be placed in a Semi-Private room
+PASS  both-flag patient in Isolation warns CRITICAL_IN_ISOLATION
+PASS  both-flag patient in ICU warns CONTAGIOUS_IN_ICU
 PASS  confirm without warning codes is rejected
 PASS  confirm with the wrong codes is rejected
 PASS  nothing placed by rejected confirms
-PASS  critical patient in ICU accepted with no warnings
-PASS  non-critical patient in ICU warns
-PASS  non-contagious patient in Isolation warns
-PASS  contagious in a semi-private room warns CONTAGIOUS_NOT_ISOLATED
 PASS  exact confirmation succeeds
-PASS  non-contagious next to contagious warns
-PASS  contagious in Isolation has no warnings
-PASS  adult woman in the Male Ward warns WARD_MISMATCH
-PASS  adult woman in the Female Ward accepted
-PASS  girl in an adult ward warns WARD_MISMATCH
-PASS  girl in the Girl Kid Ward accepted
-PASS  boy in the Boy Kid Ward accepted
-PASS  two warnings reported together, sorted
+PASS  critical non-contagious patient next to a contagious one warns
+PASS  two warnings are reported together, sorted
 PASS  stale confirm missing a warning cannot bypass it
+PASS  exact two-code confirmation succeeds
+PASS  girl in an adult ward warns WARD_AGE_MISMATCH
+PASS  girl in the Boy Kid Ward is blocked
+PASS  girl in the Girl Kid Ward is accepted
+PASS  boy in the Boy Kid Ward is accepted
+PASS  adult man in the Boy Kid Ward warns WARD_AGE_MISMATCH
+PASS  obsolete warning CRITICAL_NOT_ICU is never produced
+PASS  obsolete warning NON_CRITICAL_IN_ICU is never produced
+PASS  obsolete warning NOT_CONTAGIOUS_IN_ISOLATION is never produced
+PASS  obsolete warning CONTAGIOUS_NOT_ISOLATED is never produced
+PASS  obsolete warning WARD_MISMATCH is never produced
 PASS  move to a vacant bed succeeds
 PASS  move lands in PVT-104, no new admission, moved_count 1
 PASS  moving to the bed it is already in is 409
 PASS  history: MOVED with ended_at then ACTIVE
 PASS  old bed freed after the move
-PASS  move out of ICU of a critical patient warns first
+PASS  move of a critical patient to Semi-Private is blocked and changes nothing
+PASS  move of a male patient to the Female Ward is blocked
+PASS  move of a normal patient to Isolation is blocked
+PASS  move of a critical patient from ICU to Private is allowed without warnings
 PASS  discharge succeeds, bed freed
 PASS  history keeps MOVED and DISCHARGED
 PASS  second discharge is 409
@@ -403,6 +705,16 @@ PASS  status filter works and unknown filter is 422
 PASS  patient search filters by name and contact
 PASS  patient status filter
 PASS  nurse view shows occupants
+PASS  history of a moved patient: one episode, move_count 1, previous placement listed
+PASS  readmission creates a second admission and the count rises by exactly 1
+PASS  history lists both episodes oldest first with episode numbers
+PASS  episode 1 keeps its details after readmission
+PASS  episode 2 is active in SP-6 with no moves
+PASS  history rows carry the patient name
+PASS  history timestamps are Asia/Manila Y-m-d H:i:s
+PASS  move did not change the admissions count
+PASS  history for an unknown patient is 404
+PASS  administrator cannot read patient history
 PASS  admin adds a room with 3 beds
 PASS  summary reflects the new room
 PASS  duplicate room number (any case) is 409
@@ -432,9 +744,75 @@ PASS  a second session sees placements made by the first
 PASS  state persists as one localStorage document with a version
 PASS  reset clears session
 PASS  store re-seeds after reset
+PASS  store re-seeds the populated dataset after reset
 PASS  failed login still answers 401
 PASS  successful login in a race still answers 200
 PASS  concurrent write survives failed and successful logins
+PASS  nurse: ICU-104 after ICU-103 although created first
+PASS  nurse: Room 2 before Room 10
+PASS  nurse: whole list in type then natural order
+PASS  admin: ICU-104 after ICU-103 although created first
+PASS  admin: Room 2 before Room 10
+PASS  admin: whole list in type then natural order
+PASS  admitting: ICU-104 after ICU-103 although created first
+PASS  admitting: Room 2 before Room 10
+PASS  admitting: whole list in type then natural order
+PASS  assign list: recommended first
+PASS  assign list: each group in type then natural order
+PASS  assign list: Room 2 before Room 10, ICU-103 before ICU-104
+PASS  create 'UQ-1' is rejected with the exact message
+PASS  create 'uq-1' is rejected with the exact message
+PASS  create 'Uq-1' is rejected with the exact message
+PASS  create ' UQ-1 ' is rejected with the exact message
+PASS  create 'UQ-1  ' is rejected with the exact message
+PASS  edit to another room number (case, spaces) is rejected
+PASS  edit keeping its own number is allowed
+PASS  edit changing only its own number case is allowed
+PASS  edit with an empty number is 422
+PASS  room with history is deactivated
+PASS  inactive room keeps its number reserved
+PASS  editing onto an inactive room number is rejected
+PASS  room without history is deleted
+PASS  a hard-deleted room frees its number
+PASS  reset: signed out is 401
+PASS  reset: admitting staff is 403
+PASS  reset: supervisor nurse is 403
+PASS  reset: refused roles change nothing
+PASS  reset: env unset is refused with 403 and a clear message
+PASS  reset: env "" is refused with 403 and a clear message
+PASS  reset: env "production" is refused with 403 and a clear message
+PASS  reset: refused environments change nothing
+PASS  reset: refused environments write no audit row
+PASS  reset: admin in a demo environment is 200
+PASS  reset: the sample dataset is back (10 beds occupied, 4 awaiting placement)
+PASS  reset: the test patients are gone and the sample patients are back
+PASS  reset: rooms, capacities and amenities are kept
+PASS  reset: maintenance flags return to the seeded ones (admin change on ISO-1 is reverted)
+PASS  after reset: 8 to 12 active patients
+PASS  after reset: 3 to 5 awaiting placement
+PASS  after reset: 4 to 6 discharged history patients
+PASS  after reset: a readmitted patient has two admissions
+PASS  after reset: readmission history is Moved then Discharged, then a new open episode
+PASS  after reset: an active admission has been moved
+PASS  after reset: a child under 13 is in a kid ward
+PASS  after reset: Capacity shows Available, Near Full, Full and Under Maintenance
+PASS  after reset: 1 or 2 rooms under maintenance and they are empty
+PASS  after reset: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  after reset: names are unique and contact numbers are valid mobile numbers
+PASS  after reset: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  after reset: no room mixes contagious and non-contagious patients
+PASS  after reset: one open placement per bed and per admission
+PASS  after reset: timestamps are Manila format, not in the future and chronological per admission
+PASS  after reset: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  after reset: a recent move happened about a day ago
+PASS  reset: restored dataset has the same shape as a fresh store
+PASS  reset: users and sessions are kept
+PASS  reset: one audit row names the admin with an Asia/Manila time
+PASS  reset: registering works afterwards
+PASS  reset: a second reset keeps both audit rows
+PASS  reset: the renamed seeded room keeps its new name and is still the maintenance room
+PASS  reset: a seeded room that was removed is recreated
+PASS  version bump: an older empty state is replaced by the populated dataset
 PASS  storage write failure is 507 with a clear message
 
-180 passed, 0 failed (in-browser store)
+348 passed, 0 failed (in-browser store)
