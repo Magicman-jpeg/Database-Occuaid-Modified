@@ -97,18 +97,40 @@ Decision on the age rule: sex is a hard block but age is only a warning. A 12 ye
 - **Natural sorting.** Room lists sort by room type name A to Z, then by room number in natural order (`ICU-S2` before `ICU-S10`), then by id. Every room list returned by the API (Capacity, Room Management and the room picker) uses this order.
 - **Unique room numbers.** A room number is unique ignoring case and surrounding spaces. Adding or renaming onto an existing number returns 409, and a deactivated room keeps its number reserved. An administrator can rename a room (`PATCH /api/rooms/{id}` with `room_number`).
 
-## Reset Demo Data
+## Demo dataset
 
-Hospital Admin only. Room Management shows a Reset Demo Data button when the site is a demo. It opens a two-step confirmation that names what is cleared and what is kept.
+A fresh static site (and a PHP server with the opt-in below) starts with a realistic sample hospital instead of an empty one. All names are fictional Filipino names with `09XXXXXXXXX` mobile numbers, and every row is created through the real registration, assign, move and discharge rules, so no seeded placement can break the placement policy.
 
-- **Cleared:** patients, admissions and placements (all history). Every bed becomes free.
-- **Kept:** rooms, room types, capacities, amenities, maintenance flags, user accounts, sessions and the audit log.
-- **Audit:** the reset writes a row to the `audit_log` table (action, admin user, Asia/Manila time, counts) in the same transaction as the deletes. The table survives resets.
+- **10 active patients:** three critical in ICU (ICU-S1, and two in the three-bed ICU-T1), one contagious in Isolation (ISO-1), Private (PVT-102), Semi-Private (SP-1), male and female wards (MW-1 holds two, FW-1 one), and a child, Mika Dizon (8), in the Girl Kid Ward (GW-1). Jose Mendoza was placed in PVT-101 and moved to MW-1 yesterday.
+- **4 awaiting placement:** Nestor Pascual (a readmission, see below), Rosario Navarro, Joshua Lim (a 10 year old boy) and Gloria Ramos (critical).
+- **5 discharged history patients:** Felicidad Ocampo, Antonio Salazar (contagious, Isolation), Rhea Castillo (critical, ICU), Miguel Fernandez (moved from Private to a ward before discharge) and Liza Soriano (a child in a kid ward).
+- **Readmission:** Nestor Pascual has two admissions. The first was Private, then Semi-Private (Moved, then Discharged); the second is awaiting placement. History shows both episodes.
+- **Capacity mix:** Available, Near Full and Full rooms all appear, and PVT-109 and SP-6 are empty and Under Maintenance.
+- **Timestamps:** relative to the moment of seeding, in Asia/Manila. Admissions are 0 to 6 days old, the move is yesterday and discharges are 1 to 5 days ago, always in chronological order.
 
-The API route is `POST /api/admin/reset-demo`. It answers 401 signed out, 403 for other roles, and 403 when the environment is not a demo. The gate is the environment variable `OCCUAID_ENV`: only `OCCUAID_ENV=demo` allows a reset. Unset or `production` refuses it. Do not set it on a production server.
+The dataset lives in `DEMO_PATIENTS` in `docs/store.js` and `demo_patients()` in `php/demo.php`. The two lists are identical.
+
+**Upgrade behavior for existing browsers.** The stored state carries a version (`DATA_VERSION` in `docs/store.js`, now 2). A browser that holds data from an older version, for example the old empty start, discards it on the first load and receives the populated dataset. Data that is already at the current version is left alone, so work done in a browser is never replaced except by Reset Demo Data.
+
+**PHP opt-in.** The PHP backend seeds the dataset only when both `OCCUAID_ENV=demo` and `OCCUAID_SEED_DEMO=1` are set. It seeds on the first request when the patients table is empty and both the admitting and nurse accounts exist, and never twice. With only one of the two variables, or on MySQL production without them, nothing is seeded.
 
 ```
-OCCUAID_ENV=demo OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
+OCCUAID_ENV=demo OCCUAID_SEED_DEMO=1 OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
+```
+
+## Reset Demo Data
+
+Hospital Admin only. Room Management shows a Reset Demo Data button when the site is a demo. It opens a two-step confirmation that names what is replaced and what is kept.
+
+- **Restored:** the full demo dataset above. Current patients, admissions and placements (all history) are replaced, and the two seeded maintenance flags (PVT-109, SP-6) are restored. Any other maintenance change made by an administrator is reverted, and a seeded room that was removed comes back.
+- **Kept:** rooms, room types, capacities, amenities, user accounts, sessions and the audit log.
+- **Audit:** the reset writes a `reset_demo_data` row to the `audit_log` table (action, admin user, Asia/Manila time, cleared and restored counts) in the same transaction as the deletes and the reseed. The table survives resets.
+- **Without the PHP opt-in:** a PHP demo server that has `OCCUAID_ENV=demo` but not `OCCUAID_SEED_DEMO=1` keeps the earlier behavior: the reset clears patients, admissions and placements and leaves the hospital empty. The response then has no `restored` field.
+
+The API route is `POST /api/admin/reset-demo`. It answers 401 signed out, 403 for other roles, and 403 when the environment is not a demo. The response has `cleared` counts and, when the dataset was restored, `restored` counts. The gate is the environment variable `OCCUAID_ENV`: only `OCCUAID_ENV=demo` allows a reset. Unset or `production` refuses it. Do not set it on a production server.
+
+```
+OCCUAID_ENV=demo OCCUAID_SEED_DEMO=1 OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
 ```
 
 The static site declares itself a demo in `docs/config.js` (`env: 'demo'`). Set `env` to anything else to remove the action.
@@ -132,11 +154,11 @@ The static site declares itself a demo in `docs/config.js` (`env: 'demo'`). Set 
 15. Age warning: register a 10 year old boy and choose the Male Ward. The `WARD_AGE_MISMATCH` warning must ask for confirmation.
 16. Sorting and uniqueness: on Room Management check the order (`PVT-101` before `PVT-110`, `ICU-S2` before any `ICU-S10`). Add a room using an existing number in another letter case and see the 409 message. Rename a room onto a taken number and see the same message.
 17. History: discharge a patient, register them again and place them. On Admissions open View History and see two episodes.
-18. Reset: as `admin` open Room Management, press Reset Demo Data, read the cleared and kept lists, continue, and confirm. Patients and admissions are empty, beds are free, rooms and amenities are unchanged, and the button is not visible to the other roles. Against the PHP server started without `OCCUAID_ENV=demo` the button is hidden and the API refuses the call.
+18. Reset: as `admin` open Room Management, press Reset Demo Data, read the cleared and kept lists, continue, and confirm. The sample dataset returns (10 occupied beds, 4 awaiting placement, 5 discharged patients), PVT-109 and SP-6 are Under Maintenance again, rooms and amenities are unchanged, and the button is not visible to the other roles. Against the PHP server started without `OCCUAID_ENV=demo` the button is hidden and the API refuses the call.
 
 ## Limitations
 
-- State is per browser and per device. Nothing is shared between people or computers. Clearing site data, using private windows or switching browsers gives a fresh seed.
+- State is per browser and per device. Nothing is shared between people or computers. Clearing site data, using private windows or switching browsers gives a fresh copy of the demo dataset.
 - Sign-in is client-side. Accounts, password hashes and every role check ship to the browser and can be read or edited with the browser developer tools. It separates roles for testing and training, and is not real security. Do not enter real patient data.
 - On GitHub Pages and Vercel the site is the static app, so state stays per-browser `localStorage`. The sign-in lockout and Reset Demo Data are enforced in the browser there: clearing site data removes a lock, and the environment gate is a setting in `docs/config.js`. They are only truly server-enforced under the PHP backend, where attempts, the `OCCUAID_ENV` gate and the audit log live in the database.
 - Hospital admins cannot see patients or admissions by design.
@@ -153,7 +175,7 @@ Needs PHP 8.4 with `pdo_sqlite`.
 OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
 ```
 
-Open `http://localhost:8000`. The router serves `docs/` and its own `config.js` with `mode: 'api'`, so the same screens talk to the PHP API and the SQLite file. The schema and seed data are created on the first request. Add `OCCUAID_ENV=demo` to enable Reset Demo Data. Sessions use an HttpOnly cookie, and changing requests need the header `X-Requested-With: occuaid` and a JSON body.
+Open `http://localhost:8000`. The router serves `docs/` and its own `config.js` with `mode: 'api'`, so the same screens talk to the PHP API and the SQLite file. The schema and seed data are created on the first request. Add `OCCUAID_ENV=demo` to enable Reset Demo Data, and `OCCUAID_SEED_DEMO=1` as well to start with (and reset to) the demo dataset. Sessions use an HttpOnly cookie, and changing requests need the header `X-Requested-With: occuaid` and a JSON body.
 
 For MySQL 8, load `schema.mysql.sql` into an empty database and set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` and, if TLS is required, `DB_SSL_CA` (PEM text or a CA file path). Set `OCCUAID_SEED_PASSWORD` (one password of 8+ characters for all three accounts) or `OCCUAID_SEED_ACCOUNTS=1` (the default passwords above) before the first request, otherwise no accounts are created on MySQL. If the database cannot be reached, API calls return `503 {"error":"database_not_configured"}` and the app shows a setup page. SQLite runs always create the test accounts.
 
@@ -170,4 +192,6 @@ In-browser data layer (Node only, no PHP):
 ```
 node tests/store.test.mjs
 ```
+
+The PHP run includes `tests/demo-seed.test.mjs` (55 checks) against a server started with both opt-in variables: dataset counts, history, room status mix, policy validity of every placement, timestamps, Reset Demo Data restoring the dataset, and three fresh servers (demo without opt-in, production with opt-in, opt-in without environment) that must stay empty. The other PHP suites run unseeded. Latest run: rbac 131, validation 41, workflow 106, rooms-admin 62, reset 23, demo-seed 55 on SQLite; store 348. The MySQL path is not executed here.
 

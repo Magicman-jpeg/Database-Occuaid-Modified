@@ -32,7 +32,7 @@ function occuaid_lock_clause(): string
 /** Current Asia/Manila time as 'Y-m-d H:i:s'. Business timestamps always come from here. */
 function occuaid_now_dt(): DateTimeImmutable
 {
-    $now = new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
+    $now = occuaid_clock_override(false) ?? new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
     // Test-only clock: OCCUAID_CLOCK_OFFSET_FILE names a file holding a number of seconds to add,
     // so a suite can move past the 30 second sign-in lock without sleeping. Unset in production.
     $file = occuaid_env('OCCUAID_CLOCK_OFFSET_FILE');
@@ -41,6 +41,17 @@ function occuaid_now_dt(): DateTimeImmutable
         if ($offset !== 0) $now = $now->modify(($offset > 0 ? '+' : '') . $offset . ' seconds');
     }
     return $now;
+}
+
+/**
+ * Fixed instant used only while the demo dataset is built (php/demo.php), so the real rule
+ * functions stamp seeded rows in the past. set = true stores $at (null clears it).
+ */
+function occuaid_clock_override(bool $set, ?DateTimeImmutable $at = null): ?DateTimeImmutable
+{
+    static $fixed = null;
+    if ($set) $fixed = $at;
+    return $fixed;
 }
 
 function occuaid_now(): string
@@ -153,8 +164,12 @@ function occuaid_is_retryable(Throwable $e): bool
 /** Run $fn in a transaction. Rolls back on any throwable; retries deadlocks twice. */
 function occuaid_tx(PDO $db, callable $fn)
 {
+    // Nested call (the demo seeder runs the rule functions inside the reset transaction): join the outer one.
+    static $depth = 0;
+    if ($depth > 0) return $fn();
     for ($attempt = 1;; $attempt++) {
         occuaid_begin($db);
+        $depth++;
         try {
             $result = $fn();
             occuaid_commit($db);
@@ -163,6 +178,8 @@ function occuaid_tx(PDO $db, callable $fn)
             occuaid_rollback($db);
             if ($attempt < 3 && occuaid_is_retryable($e)) continue;
             throw $e;
+        } finally {
+            $depth--;
         }
     }
 }
