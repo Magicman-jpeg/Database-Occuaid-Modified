@@ -6,7 +6,7 @@ Hospital room and bed management for three staff roles. Admitting staff register
 
 | Part | Where | Notes |
 |---|---|---|
-| Front end | `public/` | One single page app (`index.html`, `app.js`, `style.css`). No build step. Design rules in `DESIGN.md`. |
+| Front end | `docs/` | One single page app (`index.html`, `app.js`, `style.css`). No build step. Design rules in `DESIGN.md`. |
 | API | `php/` | PHP 8.4, PDO, JSON. Routed by `php/index.php`. |
 | Vercel entry | `api/index.php` | Serverless function (`vercel-php@0.7.4`), see `vercel.json`. |
 | Database | `schema.mysql.sql` | MySQL 8 is the primary target. `schema.sqlite.sql` is a mirror used only for tests and local runs. |
@@ -60,7 +60,7 @@ Vercel does not host databases, so the MySQL database lives elsewhere.
 
 If `DB_HOST` is missing, or the connection fails (unreachable host, wrong credentials, failed TLS check), every API call returns `503 {"error":"database_not_configured"}` and the app shows a setup page listing the variables above.
 
-`vercel.json` serves `public/`, sends `/api/*` to `api/index.php`, bundles `php/**` and `schema.mysql.sql` with the function, and sets security headers and `Cache-Control: no-store` for the API.
+`vercel.json` serves `docs/`, sends `/api/*` to `api/index.php`, bundles `php/**` and `schema.mysql.sql` with the function, and sets security headers and `Cache-Control: no-store` for the API.
 
 ## Test accounts
 

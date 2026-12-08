@@ -1,6 +1,8 @@
 'use strict';
 /* Occuaid front end: one hash-routed single page app for all roles.
-   Every screen is driven by the PHP API. The server decides what each role may do;
+   Every screen reads and writes through api(method, path, body). By default that is the
+   in-browser store (store.js, static hosting). With docs/config.js set to mode 'api' it is
+   the PHP backend instead. Either way the data layer decides what each role may do;
    this file only hides controls a role cannot use. */
 
 const ROLES = {
@@ -38,21 +40,30 @@ function toast(message, kind = 'ok') {
   setTimeout(() => el.remove(), kind === 'err' ? 7000 : 4000);
 }
 
+const USE_API = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.mode === 'api');
+
 async function api(method, path, body) {
-  const headers = {};
-  if (method !== 'GET') headers['X-Requested-With'] = 'occuaid';
-  const opts = { method, headers, credentials: 'same-origin', cache: 'no-store' };
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-    opts.body = JSON.stringify(body);
-  }
   let res;
-  try {
-    res = await fetch(path, opts);
-  } catch (e) {
-    return { status: 0, data: { error: 'Cannot reach the server. Check your connection and try again.' }, handled: false };
+  let data;
+  if (USE_API) {
+    const headers = {};
+    if (method !== 'GET') headers['X-Requested-With'] = 'occuaid';
+    const opts = { method, headers, credentials: 'same-origin', cache: 'no-store' };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    try {
+      // Relative URL so the app also works under a sub-path.
+      res = await fetch(path.replace(/^\//, ''), opts);
+    } catch (e) {
+      return { status: 0, data: { error: 'Cannot reach the server. Check your connection and try again.' }, handled: false };
+    }
+    data = await res.json().catch(() => ({}));
+  } else {
+    res = await window.OccuaidStore.request(method, path, body);
+    data = res.data;
   }
-  const data = await res.json().catch(() => ({}));
   const out = { status: res.status, data, handled: false };
   if (res.status === 503 && data.error === 'database_not_configured') {
     out.handled = true;
@@ -818,7 +829,7 @@ VIEWS.admissions = (main, token) => {
   main.innerHTML = `
     <header class="page-header">
       <div><p class="eyebrow">Admission records</p><h1 class="page-title">Admissions</h1>
-        <p class="page-intro">Newest activity first. All times are Asia/Manila (PHT), as recorded by the server.</p></div>
+        <p class="page-intro">Newest activity first. All times are Asia/Manila (PHT), as recorded.</p></div>
     </header>
     <div class="filter-row">
       <label class="field-label">Status<select class="field-control" id="f-status">
@@ -1023,5 +1034,15 @@ function removeRoomDialog(room, onDone) {
 }
 
 // ------------------------------------------------------------------ start
+
+// Data is shared through localStorage, so changes made in another tab show up here.
+let storageTimer = null;
+window.addEventListener('storage', (e) => {
+  if (USE_API || (e.key !== null && e.key !== window.OccuaidStore.STATE_KEY)) return;
+  clearTimeout(storageTimer);
+  storageTimer = setTimeout(() => {
+    if (state.user && state.view && state.view.refresh && !document.hidden) state.view.refresh(true);
+  }, 150);
+});
 
 boot();

@@ -1,24 +1,27 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="scroll-smooth">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Occuaid</title>
-  <meta http-equiv="refresh" content="3; url=https://my-minikit-app-vert.vercel.app" />
-  <link rel="canonical" href="https://my-minikit-app-vert.vercel.app" />
-  <style>
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f7f6; color: #13231e; font-family: system-ui, sans-serif; }
-    main { max-width: 30rem; margin: 1rem; padding: 2rem; border: 1px solid #d6dfdb; border-top: 4px solid #005ea8; border-radius: 16px; background: #fff; }
-    h1 { margin: 0 0 .5rem; font-size: 1.75rem; letter-spacing: -.03em; }
-    p { margin: .75rem 0; line-height: 1.5; color: #55655e; }
-    a { color: #004477; font-weight: 600; }
-  </style>
+  <title>Occuaid - Hospital Capacity Management</title>
+  <meta name="description" content="Hospital room and bed capacity, patient placement and admission records for hospital staff." />
+  <meta name="robots" content="noindex" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="style.css" rel="stylesheet" />
 </head>
-<body>
-  <main>
-    <h1>Occuaid</h1>
-    <p>Occuaid is a hospital room and bed management system. It runs on PHP with a MySQL database, so it cannot be served from static pages.</p>
-    <p>You will be sent to the application in a moment. If nothing happens, <a href="https://my-minikit-app-vert.vercel.app">open Occuaid</a>.</p>
-  </main>
+
+<body class="min-h-screen antialiased">
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <div id="app" class="min-h-screen">
+    <p class="table-loading" id="boot-note">Loading Occuaid...</p>
+  </div>
+  <div id="dialog-root"></div>
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
+  <noscript><p class="table-loading">Occuaid needs JavaScript to run.</p></noscript>
+  <script src="config.js"></script>
+  <script src="store.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

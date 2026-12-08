@@ -1,7 +1,8 @@
 <?php
 // Router for PHP's built-in server. Run from the project root:
 //   php -S localhost:8000 php/router.php
-// Sends /api/* to php/index.php and serves public/ for everything else.
+// Sends /api/* to php/index.php and serves docs/ (the static app) for everything else.
+// /config.js is answered here with api mode, so the same UI talks to this PHP backend.
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) ?: '/';
 
 if (strpos($path, '/api/') === 0) {
@@ -9,10 +10,17 @@ if (strpos($path, '/api/') === 0) {
     return true;
 }
 
-$public = realpath(__DIR__ . '/../public');
+if ($path === '/config.js') {
+    header('Content-Type: application/javascript');
+    header('Cache-Control: no-store');
+    echo "window.OCCUAID_CONFIG = { mode: 'api' };\n";
+    return true;
+}
+
+$public = realpath(__DIR__ . '/../docs');
 $file = realpath($public . $path);
 if ($file !== false && is_file($file) && strpos($file, $public . DIRECTORY_SEPARATOR) === 0) {
-    $types = ['css' => 'text/css', 'js' => 'application/javascript', 'html' => 'text/html'];
+    $types = ['css' => 'text/css', 'js' => 'application/javascript', 'html' => 'text/html', 'svg' => 'image/svg+xml', 'json' => 'application/json'];
     $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
     header('Content-Type: ' . ($types[$ext] ?? 'application/octet-stream'));
     readfile($file);

@@ -6,3 +6,7 @@ node_modules
 tests
 docs/paper
 .scratch-*
+api
+php
+schema.mysql.sql
+schema.sqlite.sql

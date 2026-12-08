@@ -1,5 +1,5 @@
 <?php
-// Input validation. The same rules are mirrored in the browser (public/app.js).
+// Input validation. The same rules are mirrored in the browser (docs/app.js).
 
 function v_name($value, string $label, array &$errors, string $field): string
 {

@@ -1,0 +1,840 @@
+'use strict';
+/* Occuaid in-browser data layer. Implements the same route contract and rules as
+   php/index.php (php/validation.php, allocation.php, patients.php, rooms.php, auth.php)
+   on top of localStorage, so the static app needs no server or database.
+
+   Shared state (rooms, patients, admissions, accounts) lives in localStorage under
+   STATE_KEY and is common to every tab and role in this browser. The signed-in
+   session lives in sessionStorage, so each tab has its own login.
+
+   request(method, path, body) resolves to { status, data } like the HTTP API. */
+(function (root) {
+  const STATE_KEY = 'occuaid.state';
+  const SESSION_KEY = 'occuaid.session';
+  const DATA_VERSION = 1;
+
+  const ROLE_ADMITTING = 'admitting_staff';
+  const ROLE_NURSE = 'supervisor_nurse';
+  const ROLE_ADMIN = 'hospital_admin';
+  const ALL_ROLES = [ROLE_ADMITTING, ROLE_NURSE, ROLE_ADMIN];
+  const SESSION_SECONDS = 8 * 3600;
+  const LOGIN_MAX_FAILURES = 5;
+  const LOGIN_WINDOW_SECONDS = 900;
+  const KID_AGE_CUTOFF = 13;
+
+  class HttpError extends Error {
+    constructor(status, message, payload = {}) {
+      super(message);
+      this.status = status;
+      this.payload = payload;
+    }
+  }
+
+  // ------------------------------------------------------------------ time
+
+  const manilaFmt = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  });
+  /** 'YYYY-MM-DD HH:MM:SS' in Asia/Manila. */
+  function nowManila(ms = Date.now()) {
+    const p = {};
+    for (const part of manilaFmt.formatToParts(new Date(ms))) p[part.type] = part.value;
+    return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+  }
+  const todayManila = () => nowManila().slice(0, 10);
+
+  function ageOf(birthDate) {
+    const [by, bm, bd] = birthDate.split('-').map(Number);
+    const [ty, tm, td] = todayManila().split('-').map(Number);
+    let age = ty - by;
+    if (tm < bm || (tm === bm && td < bd)) age--;
+    return Math.max(age, 0);
+  }
+
+  // ------------------------------------------------------------------ crypto
+
+  function hex(buf) {
+    return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  async function sha256(text) {
+    const subtle = (root.crypto || {}).subtle;
+    if (!subtle) throw new Error('Web Crypto is not available in this browser.');
+    return hex(await subtle.digest('SHA-256', new TextEncoder().encode(text)));
+  }
+  function randomSalt() {
+    const a = new Uint8Array(16);
+    root.crypto.getRandomValues(a);
+    return hex(a);
+  }
+  const hashPassword = (salt, password) => sha256(`${salt}:${password}`);
+
+  // ------------------------------------------------------------------ seed and persistence
+
+  async function seedState() {
+    const icu = 'Medical equipment and essential facilities';
+    const priv = 'Television, couch, private comfort room';
+    const ward = 'Chairs, common comfort room';
+    const semi = 'Couch, common comfort room';
+    // name, category, ward_kind, beds, amenities, isolation, prefix, first number, count
+    const types = [
+      ['ICU Single', 'ICU', null, 1, icu, 0, 'ICU-S', 1, 3],
+      ['ICU Three-Bed', 'ICU', null, 3, icu, 0, 'ICU-T', 1, 3],
+      ['Isolation', 'ISOLATION', null, 1, priv, 1, 'ISO-', 1, 2],
+      ['Private', 'PRIVATE', null, 1, priv, 0, 'PVT-', 101, 10],
+      ['Male Ward', 'WARD', 'MALE', 4, ward, 0, 'MW-', 1, 2],
+      ['Female Ward', 'WARD', 'FEMALE', 4, ward, 0, 'FW-', 1, 2],
+      ['Girl Kid Ward', 'WARD', 'GIRL_KID', 4, ward, 0, 'GW-', 1, 2],
+      ['Boy Kid Ward', 'WARD', 'BOY_KID', 4, ward, 0, 'BW-', 1, 2],
+      ['Semi-Private', 'SEMI_PRIVATE', null, 2, semi, 0, 'SP-', 1, 6],
+    ];
+    const now = nowManila();
+    const s = {
+      version: DATA_VERSION,
+      seq: { user: 0, room_type: 0, room: 0, bed: 0, patient: 0, admission: 0, placement: 0 },
+      users: [], room_types: [], rooms: [], beds: [], patients: [], admissions: [], placements: [], login_attempts: [],
+    };
+    const accounts = [
+      ['admitting', 'admitting@occuaid.local', 'Admitting Staff', ROLE_ADMITTING, 'Admitting2025!'],
+      ['supervisor', 'supervisor@occuaid.local', 'Supervisor Nurse', ROLE_NURSE, 'Supervisor2025!'],
+      ['admin', 'admin@occuaid.local', 'Hospital Administrator', ROLE_ADMIN, 'Admin2025!'],
+    ];
+    for (const [username, email, full_name, role, password] of accounts) {
+      const salt = randomSalt();
+      s.users.push({
+        id: ++s.seq.user, username, email, full_name, role, salt,
+        password_hash: await hashPassword(salt, password), is_active: 1, created_at: now,
+      });
+    }
+    for (const [name, category, ward_kind, beds, amen, iso, prefix, first, count] of types) {
+      const t = { id: ++s.seq.room_type, name, category, ward_kind, default_beds: beds, default_amenities: amen, is_isolation_unit: iso };
+      s.room_types.push(t);
+      for (let i = 0; i < count; i++) addRoom(s, prefix + (first + i), t.id, beds, amen, now);
+    }
+    return s;
+  }
+
+  function addRoom(s, number, typeId, beds, amenities, now) {
+    const room = {
+      id: ++s.seq.room, room_number: number, room_type_id: typeId, bed_capacity: beds,
+      amenities, is_maintenance: 0, is_active: 1, created_at: now,
+    };
+    s.rooms.push(room);
+    for (let b = 1; b <= beds; b++) s.beds.push({ id: ++s.seq.bed, room_id: room.id, bed_number: b });
+    return room;
+  }
+
+  const storage = (name) => root[name];
+  let initPromise = null;
+
+  function readState() {
+    const raw = storage('localStorage').getItem(STATE_KEY);
+    if (!raw) return null;
+    try {
+      const s = JSON.parse(raw);
+      return s && s.version === DATA_VERSION ? s : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function writeState(s) {
+    storage('localStorage').setItem(STATE_KEY, JSON.stringify(s));
+  }
+
+  /** Create the seed on first use, or replace data written by an older version. */
+  function ensureSeeded() {
+    if (readState()) return Promise.resolve();
+    if (!initPromise) {
+      initPromise = seedState().then((s) => {
+        if (!readState()) writeState(s);
+      }).finally(() => { initPromise = null; });
+    }
+    return initPromise;
+  }
+
+  // ------------------------------------------------------------------ validation
+
+  function vName(value, label, errors, field) {
+    const s = typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
+    if (s === '') errors[field] = `${label} is required.`;
+    else if ([...s].length > 60) errors[field] = `${label} must be 60 characters or fewer.`;
+    else if (!/^[\p{L}\p{M}][\p{L}\p{M}' \u2019.\-]*$/u.test(s)) errors[field] = `${label} may contain letters, spaces, periods, hyphens and apostrophes only.`;
+    return s;
+  }
+
+  function vContact(value) {
+    if (typeof value !== 'string' && !Number.isInteger(value)) return null;
+    const s = String(value).trim().replace(/[\s\-().]/g, '');
+    if (s === '' || !/^\+?\d+$/.test(s)) return null;
+    let m = /^09(\d{9})$/.exec(s);
+    if (m) return '09' + m[1];
+    m = /^\+?639(\d{9})$/.exec(s);
+    if (m) return '09' + m[1];
+    return null;
+  }
+
+  function vBirthDate(value, errors) {
+    const s = typeof value === 'string' ? value.trim() : '';
+    if (s === '') {
+      errors.birth_date = 'Birth date is required.';
+      return '';
+    }
+    let ok = /^\d{4}-\d{2}-\d{2}$/.test(s);
+    if (ok) {
+      const [y, m, d] = s.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      ok = dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+    }
+    if (!ok) errors.birth_date = 'Enter a valid birth date (YYYY-MM-DD).';
+    else if (s > todayManila()) errors.birth_date = 'Birth date cannot be in the future.';
+    else if (s < '1900-01-01') errors.birth_date = 'Birth date cannot be before 1900.';
+    return s;
+  }
+
+  function vFlag(body, key, errors) {
+    if (!(key in body) || body[key] === null) return 0;
+    const v = body[key];
+    if (v === true || v === 1 || v === '1' || v === 'true') return 1;
+    if (v === false || v === 0 || v === '0' || v === 'false' || v === '') return 0;
+    errors[key] = 'Must be true or false.';
+    return 0;
+  }
+
+  function validateRegistration(body) {
+    const errors = {};
+    const clean = {
+      first_name: vName(body.first_name, 'First name', errors, 'first_name'),
+      last_name: vName(body.last_name, 'Last name', errors, 'last_name'),
+      birth_date: vBirthDate(body.birth_date, errors),
+    };
+    const sexNorm = typeof body.sex === 'string' ? body.sex.trim().toLowerCase() : '';
+    if (sexNorm === 'male' || sexNorm === 'm') clean.sex = 'M';
+    else if (sexNorm === 'female' || sexNorm === 'f') clean.sex = 'F';
+    else {
+      clean.sex = '';
+      errors.sex = 'Select Male or Female.';
+    }
+    const raw = body.contact_number;
+    if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+      clean.contact_number = '';
+      errors.contact_number = 'Contact number is required.';
+    } else {
+      const contact = vContact(raw);
+      clean.contact_number = contact || '';
+      if (contact === null) errors.contact_number = 'Enter a valid mobile number, for example 09171234567. Digits only.';
+    }
+    clean.is_contagious = vFlag(body, 'is_contagious', errors);
+    clean.is_critical = vFlag(body, 'is_critical', errors);
+    return [clean, errors];
+  }
+
+  function vPositiveInt(value) {
+    if (Number.isInteger(value)) return value > 0 ? value : null;
+    if (typeof value === 'string' && /^[1-9]\d{0,9}$/.test(value)) return Number(value);
+    return null;
+  }
+
+  function vAmenities(value, errors, field = 'amenities') {
+    const s = typeof value === 'string' ? value.replace(/\s+/gu, ' ').trim() : '';
+    if (typeof value !== 'string') errors[field] = 'Amenities must be text.';
+    else if ([...s].length > 255) errors[field] = 'Amenities must be 255 characters or fewer.';
+    return s;
+  }
+
+  const routeId = (m, i = 1) => {
+    const id = vPositiveInt(m[i]);
+    if (!id) throw new HttpError(400, 'Invalid id.');
+    return id;
+  };
+  const invalid = (errors) => new HttpError(422, 'Please correct the highlighted fields.', { errors });
+
+  // ------------------------------------------------------------------ patients and rooms (reads)
+
+  const sexLabel = (p) => (p.sex === 'F' ? 'Female' : 'Male');
+
+  function patientPublic(p) {
+    return {
+      id: p.id, first_name: p.first_name, last_name: p.last_name, birth_date: p.birth_date,
+      age: ageOf(p.birth_date), sex: sexLabel(p), contact_number: p.contact_number,
+      is_contagious: p.is_contagious === 1, is_critical: p.is_critical === 1,
+    };
+  }
+
+  function roomsStatus(capacity, occupied, maintenance) {
+    if (maintenance) return 'Under Maintenance';
+    if (occupied >= capacity) return 'Full';
+    if (occupied > 0) return 'Near Full';
+    return 'Available';
+  }
+
+  const activePlacements = (s) => s.placements.filter((pl) => pl.status === 'ACTIVE');
+  const byId = (list, id) => list.find((x) => x.id === id);
+
+  /** Active rooms with beds. With withOccupants each bed carries its patient (nurse only). */
+  function roomsLoad(s, withOccupants, onlyId = null) {
+    const active = activePlacements(s);
+    const out = [];
+    for (const r of s.rooms) {
+      if (r.is_active !== 1 || (onlyId && r.id !== onlyId)) continue;
+      const rt = byId(s.room_types, r.room_type_id);
+      const occ = active.filter((pl) => pl.room_id === r.id).map((pl) => {
+        const adm = byId(s.admissions, pl.admission_id);
+        return { pl, patient: byId(s.patients, adm.patient_id) };
+      });
+      const beds = s.beds.filter((b) => b.room_id === r.id).sort((a, b) => a.bed_number - b.bed_number).map((b) => {
+        const o = occ.find((x) => x.pl.bed_id === b.id);
+        const bed = { id: b.id, bed_number: b.bed_number, occupied: !!o };
+        if (withOccupants && o) {
+          bed.occupant = {
+            admission_id: o.pl.admission_id, patient_id: o.patient.id,
+            name: `${o.patient.first_name} ${o.patient.last_name}`, sex: sexLabel(o.patient),
+            age: ageOf(o.patient.birth_date), is_contagious: o.patient.is_contagious === 1, is_critical: o.patient.is_critical === 1,
+          };
+        }
+        return bed;
+      });
+      const maintenance = r.is_maintenance === 1;
+      const occupied = beds.filter((b) => b.occupied).length;
+      out.push({
+        id: r.id, room_number: r.room_number, room_type_id: r.room_type_id, type_name: rt.name, category: rt.category,
+        ward_kind: rt.ward_kind, is_isolation_unit: rt.is_isolation_unit === 1, bed_capacity: beds.length,
+        amenities: r.amenities, is_maintenance: maintenance, occupied,
+        free: maintenance ? 0 : beds.length - occupied, status: roomsStatus(beds.length, occupied, maintenance),
+        beds, _occupants: occ.map((x) => x.patient),
+      });
+    }
+    return out;
+  }
+  const roomsStrip = (room) => {
+    const { _occupants, ...rest } = room;
+    return rest;
+  };
+
+  function roomsList(s, withOccupants, query) {
+    const type = (query.get('type') || '').trim();
+    const status = (query.get('status') || '').trim();
+    const ci = (a, b) => a.toLowerCase() === b.toLowerCase();
+    return roomsLoad(s, withOccupants).filter((r) => {
+      if (type !== '' && type !== String(r.room_type_id) && !ci(type, r.type_name) && !ci(type, r.category)) return false;
+      return status === '' || ci(status, r.status);
+    }).map(roomsStrip);
+  }
+
+  function roomsSummary(s) {
+    const rooms = roomsLoad(s, false);
+    const out = { total_rooms: rooms.length, total_beds: 0, occupied_beds: 0, available_beds: 0, maintenance_beds: 0 };
+    for (const r of rooms) {
+      out.total_beds += r.bed_capacity;
+      out.occupied_beds += r.occupied;
+      if (r.is_maintenance) out.maintenance_beds += r.bed_capacity - r.occupied;
+      else out.available_beds += r.free;
+    }
+    out.awaiting_placement = s.admissions.filter((a) => a.status === 'AWAITING_PLACEMENT').length;
+    return out;
+  }
+
+  function roomTypesList(s) {
+    return s.room_types.map((t) => ({
+      id: t.id, name: t.name, category: t.category, ward_kind: t.ward_kind, default_beds: t.default_beds,
+      default_amenities: t.default_amenities, is_isolation_unit: t.is_isolation_unit === 1,
+    }));
+  }
+
+  // ------------------------------------------------------------------ placement rules
+
+  function expectedWard(p) {
+    const kid = ageOf(p.birth_date) < KID_AGE_CUTOFF;
+    if (p.sex === 'F') return kid ? 'GIRL_KID' : 'FEMALE';
+    return kid ? 'BOY_KID' : 'MALE';
+  }
+
+  /** Warnings for putting patient in room, sorted by code. room needs category, ward_kind, room_number, type_name. */
+  function allocWarnings(patient, room, occupants) {
+    const w = {};
+    const cat = room.category;
+    const contagious = patient.is_contagious === 1;
+    const critical = patient.is_critical === 1;
+    const label = `${room.room_number} (${room.type_name})`;
+    if (contagious) {
+      if (cat !== 'ISOLATION' && cat !== 'PRIVATE') {
+        w.CONTAGIOUS_NOT_ISOLATED = `Patient is contagious. Isolation or Private rooms are advised, and ${label} is neither.`;
+      }
+      if (occupants.some((o) => o.is_contagious !== 1)) {
+        w.CONTAGIOUS_WITH_NON_CONTAGIOUS = `Room ${room.room_number} already has a non-contagious patient.`;
+      }
+    } else {
+      if (occupants.some((o) => o.is_contagious === 1)) {
+        w.NON_CONTAGIOUS_WITH_CONTAGIOUS = `Room ${room.room_number} holds a contagious patient.`;
+      }
+      if (cat === 'ISOLATION') {
+        w.NOT_CONTAGIOUS_IN_ISOLATION = 'Patient is not contagious. Isolation rooms are kept for contagious patients.';
+      }
+    }
+    if (critical && cat !== 'ICU') w.CRITICAL_NOT_ICU = `Patient is critical. An ICU room is advised, and ${label} is not an ICU.`;
+    if (!critical && cat === 'ICU') w.NON_CRITICAL_IN_ICU = 'Patient is not critical. ICU rooms are reserved for critical patients.';
+    if (cat === 'WARD' && room.ward_kind !== null) {
+      const expected = expectedWard(patient);
+      if (room.ward_kind !== expected) {
+        const names = { MALE: 'Male Ward', FEMALE: 'Female Ward', GIRL_KID: 'Girl Kid Ward', BOY_KID: 'Boy Kid Ward' };
+        w.WARD_MISMATCH = `Patient (${patient.sex === 'F' ? 'female' : 'male'}, age ${ageOf(patient.birth_date)}) belongs in a ${names[expected]}, and ${room.room_number} is a ${names[room.ward_kind]}.`;
+      }
+    }
+    return Object.keys(w).sort().map((code) => ({ code, message: w[code] }));
+  }
+
+  function requireConfirmation(warnings, body) {
+    if (!warnings.length) return;
+    const codes = warnings.map((x) => x.code);
+    if (body.confirm_warnings === true && Array.isArray(body.warning_codes)) {
+      const given = [...new Set(body.warning_codes.filter((c) => typeof c === 'string'))].sort();
+      if (given.length === codes.length && given.every((c, i) => c === codes[i])) return;
+    }
+    throw new HttpError(409, 'confirmation_required', {
+      message: 'Review the warnings and confirm to continue.', requires_confirmation: true, warnings,
+    });
+  }
+
+  /** Validate the target room and bed. Hard blocks throw 409/404. Returns [room, bed, occupants]. */
+  function lockTarget(s, roomId, bedId, exceptAdmission) {
+    const raw = byId(s.rooms, roomId);
+    if (!raw) throw new HttpError(404, 'Room not found.');
+    if (raw.is_active !== 1) throw new HttpError(409, `Room ${raw.room_number} has been removed and cannot accept patients.`);
+    if (raw.is_maintenance === 1) {
+      throw new HttpError(409, `Room ${raw.room_number} is under maintenance and cannot accept patients. Choose another room.`);
+    }
+    const type = byId(s.room_types, raw.room_type_id);
+    const room = { ...raw, type_name: type.name, category: type.category, ward_kind: type.ward_kind };
+    const bed = byId(s.beds, bedId);
+    if (!bed) throw new HttpError(404, 'Bed not found.');
+    if (bed.room_id !== roomId) throw new HttpError(409, `That bed is not in room ${room.room_number}. Select a bed from the selected room.`);
+    if (activePlacements(s).some((pl) => pl.bed_id === bedId)) {
+      throw new HttpError(409, `Bed ${bed.bed_number} in room ${room.room_number} is already occupied. Choose another bed.`);
+    }
+    const occupants = activePlacements(s)
+      .filter((pl) => pl.room_id === roomId && pl.admission_id !== exceptAdmission)
+      .map((pl) => byId(s.patients, byId(s.admissions, pl.admission_id).patient_id));
+    return [room, bed, occupants];
+  }
+
+  function roomsEligible(s, query) {
+    const admissionId = vPositiveInt(query.get('admission_id'));
+    const patientId = vPositiveInt(query.get('patient_id'));
+    let patient = null;
+    if (admissionId) {
+      const a = byId(s.admissions, admissionId);
+      patient = a ? byId(s.patients, a.patient_id) : null;
+    } else if (patientId) {
+      const open = s.admissions.some((a) => a.patient_id === patientId && a.status !== 'DISCHARGED');
+      patient = open ? byId(s.patients, patientId) : null;
+    } else {
+      throw new HttpError(422, 'Validation failed.', { errors: { patient_id: 'patient_id or admission_id is required.' } });
+    }
+    if (!patient) throw new HttpError(404, 'Patient has no open admission.');
+    const out = [];
+    for (const room of roomsLoad(s, false)) {
+      if (room.is_maintenance || room.free < 1) continue;
+      const warnings = allocWarnings(patient, room, room._occupants);
+      out.push({ ...roomsStrip(room), warnings, recommended: warnings.length === 0 });
+    }
+    out.sort((a, b) => (a.recommended === b.recommended ? a.id - b.id : a.recommended ? -1 : 1));
+    return out;
+  }
+
+  // ------------------------------------------------------------------ patients and admissions
+
+  function admissionRow(s, a) {
+    const p = byId(s.patients, a.patient_id);
+    const pls = s.placements.filter((pl) => pl.admission_id === a.id);
+    const act = pls.find((pl) => pl.status === 'ACTIVE');
+    const room = act ? byId(s.rooms, act.room_id) : null;
+    const bed = act ? byId(s.beds, act.bed_id) : null;
+    const type = room ? byId(s.room_types, room.room_type_id) : null;
+    const lastPlaced = pls.reduce((m, pl) => (pl.placed_at > m ? pl.placed_at : m), '');
+    const lastEnded = pls.reduce((m, pl) => ((pl.ended_at || '') > m ? pl.ended_at : m), '');
+    const last = [a.admitted_at, a.discharged_at || '', lastPlaced, lastEnded].reduce((m, x) => (x > m ? x : m), '');
+    return {
+      id: a.id, status: a.status, admitted_at: a.admitted_at, discharged_at: a.discharged_at,
+      admissions_count: s.admissions.filter((x) => x.patient_id === p.id).length,
+      patient: patientPublic(p),
+      room_id: act ? act.room_id : null, bed_id: act ? act.bed_id : null,
+      room_number: room ? room.room_number : null, bed_number: bed ? bed.bed_number : null,
+      room_type: type ? type.name : null, placed_at: act ? act.placed_at : null,
+      moved_count: pls.filter((pl) => pl.status === 'MOVED').length, last_activity: last,
+    };
+  }
+  const newestFirst = (a, b) => (a.last_activity === b.last_activity ? b.id - a.id : a.last_activity < b.last_activity ? 1 : -1);
+
+  function admissionsList(s, query) {
+    const status = (query.get('status') || '').trim().toUpperCase();
+    if (status !== '' && !['AWAITING_PLACEMENT', 'ADMITTED', 'DISCHARGED'].includes(status)) {
+      throw new HttpError(422, 'Unknown status filter.', { errors: { status: 'Use AWAITING_PLACEMENT, ADMITTED or DISCHARGED.' } });
+    }
+    return s.admissions.filter((a) => status === '' || a.status === status).map((a) => admissionRow(s, a)).sort(newestFirst);
+  }
+
+  function patientsList(s, query) {
+    const rows = [];
+    for (const p of s.patients) {
+      const latest = s.admissions.filter((a) => a.patient_id === p.id).reduce((m, a) => (!m || a.id > m.id ? a : m), null);
+      if (!latest) continue;
+      const adm = admissionRow(s, latest);
+      rows.push({
+        ...adm.patient, admissions_count: adm.admissions_count, status: adm.status, admission_id: adm.id,
+        admitted_at: adm.admitted_at, discharged_at: adm.discharged_at, room_number: adm.room_number,
+        bed_number: adm.bed_number, last_activity: adm.last_activity,
+      });
+    }
+    const needle = (query.get('q') || '').trim().toLowerCase();
+    const status = (query.get('status') || '').trim().toUpperCase();
+    return rows.filter((p) => {
+      if (status !== '' && p.status !== status) return false;
+      if (needle === '') return true;
+      return `${p.first_name} ${p.last_name} ${p.contact_number}`.toLowerCase().includes(needle);
+    }).sort(newestFirst);
+  }
+
+  function patientsRegister(s, user, body) {
+    const [c, errors] = validateRegistration(body);
+    if (Object.keys(errors).length) throw invalid(errors);
+    const confirm = body.confirm_duplicate === true;
+    const now = nowManila();
+    const match = s.patients.find((p) => p.birth_date === c.birth_date && p.contact_number === c.contact_number
+      && p.first_name.toLowerCase() === c.first_name.toLowerCase() && p.last_name.toLowerCase() === c.last_name.toLowerCase());
+    let patient;
+    let existing = false;
+    if (match) {
+      const open = s.admissions.find((a) => a.patient_id === match.id && a.status !== 'DISCHARGED');
+      if (open) {
+        throw new HttpError(409, 'duplicate_active', {
+          message: `${match.first_name} ${match.last_name} is already registered with an open admission.`,
+          patient: patientPublic(match), admission_id: open.id,
+        });
+      }
+      if (!confirm) {
+        throw new HttpError(409, 'possible_duplicate', {
+          warning: 'possible_duplicate', requires_confirmation: true,
+          message: `${match.first_name} ${match.last_name} was discharged earlier. Confirm to start a new admission for the same patient.`,
+          patient: patientPublic(match),
+        });
+      }
+      match.is_contagious = c.is_contagious;
+      match.is_critical = c.is_critical;
+      patient = match;
+      existing = true;
+    } else {
+      patient = {
+        id: ++s.seq.patient, first_name: c.first_name, last_name: c.last_name, birth_date: c.birth_date, sex: c.sex,
+        contact_number: c.contact_number, is_contagious: c.is_contagious, is_critical: c.is_critical, created_at: now,
+      };
+      s.patients.push(patient);
+    }
+    const adm = { id: ++s.seq.admission, patient_id: patient.id, admitted_at: now, status: 'AWAITING_PLACEMENT', discharged_at: null, created_by: user.id };
+    s.admissions.push(adm);
+    s.placements.push({
+      id: ++s.seq.placement, admission_id: adm.id, bed_id: null, room_id: null, status: 'AWAITING_PLACEMENT',
+      placed_at: now, ended_at: null, created_by: user.id,
+    });
+    return {
+      patient: patientPublic(patient), patient_id: patient.id, admission_id: adm.id, status: 'AWAITING_PLACEMENT',
+      admitted_at: now, admissions_count: s.admissions.filter((a) => a.patient_id === patient.id).length, existing_patient: existing,
+    };
+  }
+
+  function parseTarget(body) {
+    const errors = {};
+    const roomId = vPositiveInt(body.room_id);
+    const bedId = vPositiveInt(body.bed_id);
+    if (!roomId) errors.room_id = 'Select a room first.';
+    if (!bedId) errors.bed_id = roomId ? 'Select a vacant bed in the room.' : 'Select a room before selecting a bed.';
+    if (Object.keys(errors).length) throw invalid(errors);
+    return [roomId, bedId];
+  }
+
+  function admissionLock(s, id) {
+    const a = byId(s.admissions, id);
+    if (!a) throw new HttpError(404, 'Admission not found.');
+    return a;
+  }
+
+  function admissionsAssign(s, user, id, body) {
+    const [roomId, bedId] = parseTarget(body);
+    const adm = admissionLock(s, id);
+    if (adm.status !== 'AWAITING_PLACEMENT') {
+      throw new HttpError(409, 'Only admissions awaiting placement can be assigned. Use move for admitted patients.');
+    }
+    const patient = byId(s.patients, adm.patient_id);
+    const [room, , occupants] = lockTarget(s, roomId, bedId, id);
+    requireConfirmation(allocWarnings(patient, room, occupants), body);
+    const pl = s.placements.find((x) => x.admission_id === id && x.status === 'AWAITING_PLACEMENT');
+    if (!pl) throw new HttpError(409, 'Admission is no longer awaiting placement.');
+    Object.assign(pl, { bed_id: bedId, room_id: roomId, status: 'ACTIVE', placed_at: nowManila(), created_by: user.id });
+    adm.status = 'ADMITTED';
+    return admissionRow(s, adm);
+  }
+
+  function admissionsMove(s, user, id, body) {
+    const [roomId, bedId] = parseTarget(body);
+    const adm = admissionLock(s, id);
+    if (adm.status !== 'ADMITTED') throw new HttpError(409, 'Only admitted patients can be moved.');
+    const cur = s.placements.find((x) => x.admission_id === id && x.status === 'ACTIVE');
+    if (!cur) throw new HttpError(409, 'Admission has no active placement.');
+    if (cur.bed_id === bedId) throw new HttpError(409, 'The patient is already in that bed.');
+    const patient = byId(s.patients, adm.patient_id);
+    const [room, , occupants] = lockTarget(s, roomId, bedId, id);
+    requireConfirmation(allocWarnings(patient, room, occupants), body);
+    const now = nowManila();
+    cur.status = 'MOVED';
+    cur.ended_at = now;
+    s.placements.push({
+      id: ++s.seq.placement, admission_id: id, bed_id: bedId, room_id: roomId, status: 'ACTIVE',
+      placed_at: now, ended_at: null, created_by: user.id,
+    });
+    return admissionRow(s, adm);
+  }
+
+  function admissionsDischarge(s, id) {
+    const adm = admissionLock(s, id);
+    if (adm.status !== 'ADMITTED') throw new HttpError(409, 'Only admitted patients can be discharged.');
+    const cur = s.placements.find((x) => x.admission_id === id && x.status === 'ACTIVE');
+    if (!cur) throw new HttpError(409, 'Admission has no active placement.');
+    const now = nowManila();
+    cur.status = 'DISCHARGED';
+    cur.ended_at = now;
+    adm.status = 'DISCHARGED';
+    adm.discharged_at = now;
+    return admissionRow(s, adm);
+  }
+
+  function admissionPlacements(s, id) {
+    if (!byId(s.admissions, id)) throw new HttpError(404, 'Admission not found.');
+    return s.placements.filter((pl) => pl.admission_id === id).sort((a, b) => a.id - b.id).map((pl) => {
+      const room = pl.room_id === null ? null : byId(s.rooms, pl.room_id);
+      const bed = pl.bed_id === null ? null : byId(s.beds, pl.bed_id);
+      return {
+        id: pl.id, admission_id: pl.admission_id, status: pl.status, placed_at: pl.placed_at, ended_at: pl.ended_at,
+        room_id: pl.room_id, room_number: room ? room.room_number : null,
+        bed_id: pl.bed_id, bed_number: bed ? bed.bed_number : null,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ room administration
+
+  const roomActiveOccupants = (s, roomId) => activePlacements(s).filter((pl) => pl.room_id === roomId).length;
+  function roomById(s, id) {
+    const rows = roomsLoad(s, false, id);
+    if (!rows.length) throw new HttpError(404, 'Room not found.');
+    return roomsStrip(rows[0]);
+  }
+  function roomLock(s, id) {
+    const r = byId(s.rooms, id);
+    if (!r) throw new HttpError(404, 'Room not found.');
+    return r;
+  }
+
+  function roomsCreate(s, body) {
+    const errors = {};
+    const number = typeof body.room_number === 'string' ? body.room_number.replace(/\s+/g, ' ').trim() : '';
+    if (number === '') errors.room_number = 'Room number is required.';
+    else if (number.length > 20 || !/^[A-Za-z0-9][A-Za-z0-9 \-]*$/.test(number)) errors.room_number = 'Use up to 20 letters, digits, spaces or hyphens.';
+    const typeId = vPositiveInt(body.room_type_id);
+    if (!typeId) errors.room_type_id = 'Select a room type.';
+    let capacity = null;
+    if ('bed_capacity' in body && body.bed_capacity !== null && body.bed_capacity !== '') {
+      capacity = vPositiveInt(body.bed_capacity);
+      if (!capacity || capacity > 8) errors.bed_capacity = 'Bed capacity must be a whole number from 1 to 8.';
+    }
+    let amenities = null;
+    if ('amenities' in body && body.amenities !== null) amenities = vAmenities(body.amenities, errors);
+    if (Object.keys(errors).length) throw invalid(errors);
+
+    const type = byId(s.room_types, typeId);
+    if (!type) throw invalid({ room_type_id: 'Unknown room type.' });
+    const beds = capacity ?? type.default_beds;
+    if (type.default_beds === 1 && beds !== 1) throw invalid({ bed_capacity: 'This room type has exactly 1 bed.' });
+    if (s.rooms.some((r) => r.room_number.toLowerCase() === number.toLowerCase())) {
+      throw new HttpError(409, `Room number ${number} already exists.`);
+    }
+    const room = addRoom(s, number, typeId, beds, amenities === null || amenities === '' ? type.default_amenities : amenities, nowManila());
+    return roomById(s, room.id);
+  }
+
+  function roomsSetAmenities(s, id, body) {
+    const errors = {};
+    let text = '';
+    if (typeof body.amenities !== 'string') errors.amenities = 'Amenities are required.';
+    else {
+      text = vAmenities(body.amenities, errors);
+      if (text === '' && !Object.keys(errors).length) errors.amenities = 'Amenities are required.';
+    }
+    if (Object.keys(errors).length) throw invalid(errors);
+    const room = roomLock(s, id);
+    if (room.is_active !== 1) throw new HttpError(409, 'Room has been removed.');
+    room.amenities = text;
+    return roomById(s, id);
+  }
+
+  function roomsSetStatus(s, id, body) {
+    const status = typeof body.status === 'string' ? body.status.trim().toLowerCase() : '';
+    if (status !== 'available' && status !== 'maintenance') throw invalid({ status: "Status must be 'available' or 'maintenance'." });
+    const room = roomLock(s, id);
+    if (room.is_active !== 1) throw new HttpError(409, 'Room has been removed.');
+    if (status === 'maintenance' && roomActiveOccupants(s, id) > 0) {
+      throw new HttpError(409, `Room ${room.room_number} has patients in it. Move or discharge them before maintenance.`);
+    }
+    room.is_maintenance = status === 'maintenance' ? 1 : 0;
+    return roomById(s, id);
+  }
+
+  /** Hard delete when the room never held anyone, otherwise deactivate it. */
+  function roomsRemove(s, id) {
+    const room = roomLock(s, id);
+    if (room.is_active !== 1) throw new HttpError(409, 'Room has already been removed.');
+    if (roomActiveOccupants(s, id) > 0) throw new HttpError(409, `Room ${room.room_number} has patients in it. Move or discharge them first.`);
+    if (!s.placements.some((pl) => pl.room_id === id)) {
+      s.beds = s.beds.filter((b) => b.room_id !== id);
+      s.rooms = s.rooms.filter((r) => r.id !== id);
+      return { ok: true, result: 'deleted' };
+    }
+    room.is_active = 0;
+    return { ok: true, result: 'deactivated' };
+  }
+
+  // ------------------------------------------------------------------ auth
+
+  function readSession() {
+    const ss = storage('sessionStorage');
+    try {
+      const sess = JSON.parse(ss.getItem(SESSION_KEY) || 'null');
+      return sess && typeof sess.user_id === 'number' && sess.expires > Date.now() ? sess : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function sessionUser(s) {
+    const sess = readSession();
+    if (!sess) return null;
+    const u = byId(s.users, sess.user_id);
+    return u && u.is_active === 1 ? u : null;
+  }
+  const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, full_name: u.full_name, role: u.role });
+
+  async function authLogin(s, body) {
+    const ident = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const generic = new HttpError(401, 'Invalid username or password.');
+    if (ident === '' || password === '' || ident.length > 120 || password.length > 200) throw generic;
+    const nowMs = Date.now();
+    const since = nowMs - LOGIN_WINDOW_SECONDS * 1000;
+    const user = s.users.find((u) => u.username === ident || u.email === ident) || null;
+    // One budget per resolved account, shared by the username and email forms.
+    const key = user ? `u${user.id}` : `n${(await sha256(ident)).slice(0, 40)}`;
+    const failures = s.login_attempts.filter((a) => a.key === key && a.at > since).length;
+    if (failures >= LOGIN_MAX_FAILURES) throw new HttpError(429, 'Too many failed sign-in attempts. Try again in a few minutes.');
+    const digest = await hashPassword(user ? user.salt : 'occuaid-timing-pad', password);
+    const valid = user !== null && digest === user.password_hash;
+    if (!user || !valid || user.is_active !== 1) {
+      s.login_attempts = s.login_attempts.filter((a) => a.at > since);
+      s.login_attempts.push({ key, at: nowMs });
+      writeState(s); // failed attempts must persist even though the request fails
+      throw generic;
+    }
+    s.login_attempts = s.login_attempts.filter((a) => a.key !== key && a.at > since);
+    storage('sessionStorage').setItem(SESSION_KEY, JSON.stringify({ user_id: user.id, expires: nowMs + SESSION_SECONDS * 1000 }));
+    return { user: publicUser(user) };
+  }
+
+  // ------------------------------------------------------------------ routes
+
+  const CLINICAL = [ROLE_ADMITTING, ROLE_NURSE];
+  const NURSE = [ROLE_NURSE];
+  const ADMIN = [ROLE_ADMIN];
+  const isNurse = (u) => u.role === ROLE_NURSE;
+
+  /** [method, regex, roles or null for public, handler(s, m, body, user, query)]. Same table as php/index.php. */
+  const ROUTES = [
+    ['GET', /^\/api\/health$/, null, () => ({ ok: true })],
+    ['POST', /^\/api\/auth\/login$/, null, (s, m, body) => authLogin(s, body)],
+    ['POST', /^\/api\/auth\/logout$/, ALL_ROLES, () => {
+      storage('sessionStorage').removeItem(SESSION_KEY);
+      return { ok: true };
+    }],
+    ['GET', /^\/api\/auth\/me$/, ALL_ROLES, (s, m, body, user) => ({ user: publicUser(user) })],
+
+    ['GET', /^\/api\/summary$/, ALL_ROLES, (s) => roomsSummary(s)],
+    ['GET', /^\/api\/room-types$/, ALL_ROLES, (s) => roomTypesList(s)],
+    ['GET', /^\/api\/rooms$/, ALL_ROLES, (s, m, body, user, q) => roomsList(s, isNurse(user), q)],
+    ['GET', /^\/api\/rooms\/eligible$/, NURSE, (s, m, body, user, q) => roomsEligible(s, q)],
+    ['GET', /^\/api\/rooms\/([^/]+)\/beds$/, ALL_ROLES, (s, m, body, user) => {
+      const rooms = roomsLoad(s, isNurse(user), routeId(m));
+      if (!rooms.length) throw new HttpError(404, 'Room not found.');
+      const room = roomsStrip(rooms[0]);
+      return { room, beds: room.beds };
+    }],
+    ['POST', /^\/api\/rooms$/, ADMIN, (s, m, body) => [201, roomsCreate(s, body)]],
+    ['PATCH', /^\/api\/rooms\/([^/]+)\/amenities$/, ADMIN, (s, m, body) => roomsSetAmenities(s, routeId(m), body)],
+    ['PATCH', /^\/api\/rooms\/([^/]+)\/status$/, ADMIN, (s, m, body) => roomsSetStatus(s, routeId(m), body)],
+    ['DELETE', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m) => roomsRemove(s, routeId(m))],
+
+    ['GET', /^\/api\/patients$/, CLINICAL, (s, m, body, user, q) => patientsList(s, q)],
+    ['POST', /^\/api\/patients$/, [ROLE_ADMITTING], (s, m, body, user) => [201, patientsRegister(s, user, body)]],
+    ['GET', /^\/api\/admissions$/, CLINICAL, (s, m, body, user, q) => admissionsList(s, q)],
+    ['GET', /^\/api\/admissions\/([^/]+)\/placements$/, CLINICAL, (s, m) => admissionPlacements(s, routeId(m))],
+    ['POST', /^\/api\/admissions\/([^/]+)\/assign$/, NURSE, (s, m, body, user) => admissionsAssign(s, user, routeId(m), body)],
+    ['POST', /^\/api\/admissions\/([^/]+)\/move$/, NURSE, (s, m, body, user) => admissionsMove(s, user, routeId(m), body)],
+    ['POST', /^\/api\/admissions\/([^/]+)\/discharge$/, NURSE, (s, m) => admissionsDischarge(s, routeId(m))],
+  ];
+
+  async function handle(method, rawPath, rawBody) {
+    const url = new URL(rawPath, 'http://occuaid.invalid');
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+    const query = url.searchParams;
+    let body = {};
+    if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(method) && method !== 'DELETE' && rawBody !== undefined && rawBody !== null) {
+      if (typeof rawBody !== 'object' || Array.isArray(rawBody)) throw new HttpError(400, 'Request body must be a JSON object.');
+      body = JSON.parse(JSON.stringify(rawBody));
+    }
+    await ensureSeeded();
+    for (const [verb, pattern, roles, handler] of ROUTES) {
+      if (verb !== method) continue;
+      const m = pattern.exec(path);
+      if (!m) continue;
+      const s = readState();
+      if (!s) throw new Error('Stored data could not be read.');
+      let user = null;
+      if (roles !== null) {
+        user = sessionUser(s);
+        if (!user) throw new HttpError(401, 'Sign in required.');
+        if (!roles.includes(user.role)) throw new HttpError(403, 'Your role is not allowed to do this.');
+      }
+      const result = await handler(s, m, body, user, query);
+      // Handlers run synchronously on the loaded state, so the write below is the whole transaction.
+      if (method !== 'GET' || path === '/api/auth/login') writeState(s);
+      if (Array.isArray(result) && result.length === 2 && Number.isInteger(result[0])) return { status: result[0], data: result[1] };
+      return { status: 200, data: result };
+    }
+    throw new HttpError(404, 'Not found.');
+  }
+
+  /** Resolves to { status, data } for every outcome, like a fetch against the API. */
+  async function request(method, path, body) {
+    try {
+      const out = await handle(String(method).toUpperCase(), path, body);
+      return { status: out.status, data: JSON.parse(JSON.stringify(out.data)) };
+    } catch (e) {
+      if (e instanceof HttpError) return { status: e.status, data: { error: e.message, ...e.payload } };
+      if (typeof console !== 'undefined') console.error(e);
+      return { status: 500, data: { error: 'Server error.' } };
+    }
+  }
+
+  /** Erase all stored data so the next request re-seeds. Used by tests. */
+  function reset() {
+    storage('localStorage').removeItem(STATE_KEY);
+    storage('sessionStorage').removeItem(SESSION_KEY);
+  }
+
+  const api = { request, reset, STATE_KEY, SESSION_KEY };
+  root.OccuaidStore = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
