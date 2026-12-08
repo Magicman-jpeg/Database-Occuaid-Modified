@@ -12,9 +12,6 @@ const SESSION_SECONDS = 8 * 3600;
 const LOGIN_MAX_FAILURES = 5;
 const LOGIN_WINDOW_SECONDS = 900;
 
-/** Set by require_role(); the dispatcher refuses to answer a protected route without it. */
-$GLOBALS['occuaid_authz_done'] = false;
-
 function auth_session_user(PDO $db): ?array
 {
     $token = $_COOKIE[SESSION_COOKIE] ?? '';
@@ -28,10 +25,9 @@ function auth_session_user(PDO $db): ?array
     return $row;
 }
 
-/** 401 when not signed in, 403 when the role is not allowed. Call first in every endpoint. */
+/** 401 when not signed in, 403 when the role is not allowed. Called by the dispatcher before every protected handler. */
 function require_role(PDO $db, array $roles): array
 {
-    $GLOBALS['occuaid_authz_done'] = true;
     $user = auth_session_user($db);
     if (!$user) throw new HttpError(401, 'Sign in required.');
     if (!in_array($user['role'], $roles, true)) {
@@ -57,6 +53,23 @@ function auth_set_cookie(string $value, int $expires): void
     ]);
 }
 
+/** Client address. On Vercel the platform sets X-Forwarded-For; elsewhere use the socket address. */
+function auth_client_ip(): string
+{
+    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    if (occuaid_env('VERCEL') !== null) {
+        $fwd = trim(explode(',', request_header('X-Forwarded-For'))[0]);
+        if ($fwd !== '' && filter_var($fwd, FILTER_VALIDATE_IP)) $ip = $fwd;
+    }
+    return $ip;
+}
+
+function auth_throttle_key(?int $userId, string $ident): string
+{
+    $who = $userId !== null ? 'u' . $userId : 'n' . sha1($ident);
+    return substr($who . '|' . auth_client_ip(), 0, 120);
+}
+
 function auth_login(PDO $db, array $body): array
 {
     $ident = is_string($body['username'] ?? null) ? mb_strtolower(trim($body['username'])) : '';
@@ -66,25 +79,28 @@ function auth_login(PDO $db, array $body): array
 
     $now = occuaid_now_dt();
     $since = $now->modify('-' . LOGIN_WINDOW_SECONDS . ' seconds')->format('Y-m-d H:i:s');
+    $user = q($db, 'SELECT id, username, email, password_hash, full_name, role, is_active
+                      FROM users WHERE username = ? OR email = ?', [$ident, $ident])->fetch();
+    // Throttle per resolved account and client address, so the username and email forms
+    // share one budget and a remote attacker cannot lock an account out for everyone else.
+    $throttleKey = auth_throttle_key($user ? (int)$user['id'] : null, $ident);
     $failures = (int)q($db, 'SELECT COUNT(*) FROM login_attempts WHERE username = ? AND attempted_at > ?',
-        [$ident, $since])->fetchColumn();
+        [$throttleKey, $since])->fetchColumn();
     if ($failures >= LOGIN_MAX_FAILURES) {
         throw new HttpError(429, 'Too many failed sign-in attempts. Try again in a few minutes.');
     }
 
-    $user = q($db, 'SELECT id, username, email, password_hash, full_name, role, is_active
-                      FROM users WHERE username = ? OR email = ?', [$ident, $ident])->fetch();
     static $dummy = null;
     if ($user === false && $dummy === null) $dummy = password_hash('occuaid-timing-pad', PASSWORD_DEFAULT);
     $valid = password_verify($password, $user ? $user['password_hash'] : $dummy);
 
     if (!$user || !$valid || (int)$user['is_active'] !== 1) {
         q($db, 'DELETE FROM login_attempts WHERE attempted_at < ?', [$since]);
-        q($db, 'INSERT INTO login_attempts (username, attempted_at) VALUES (?, ?)', [$ident, $now->format('Y-m-d H:i:s')]);
+        q($db, 'INSERT INTO login_attempts (username, attempted_at) VALUES (?, ?)', [$throttleKey, $now->format('Y-m-d H:i:s')]);
         throw $generic;
     }
 
-    q($db, 'DELETE FROM login_attempts WHERE username = ?', [$ident]);
+    q($db, 'DELETE FROM login_attempts WHERE username = ?', [$throttleKey]);
     q($db, 'DELETE FROM sessions WHERE expires_at < ?', [$now->format('Y-m-d H:i:s')]);
     $token = bin2hex(random_bytes(32));
     $expires = $now->modify('+' . SESSION_SECONDS . ' seconds');

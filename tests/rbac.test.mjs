@@ -35,6 +35,12 @@ let last;
 for (let i = 0; i < 6; i++) last = await anon.post('/api/auth/login', { username: 'throttle-me', password: 'bad' });
 check('6th failed attempt is throttled with 429', last.status === 429, show(last));
 
+// username and email forms of one account share a single budget
+for (let i = 0; i < 3; i++) await anon.post('/api/auth/login', { username: 'inactive', password: 'bad' });
+for (let i = 0; i < 2; i++) await anon.post('/api/auth/login', { username: 'inactive@occuaid.local', password: 'bad' });
+r = await anon.post('/api/auth/login', { username: 'INACTIVE', password: 'bad' });
+check('username and email attempts share one throttle budget', r.status === 429, show(r));
+
 // ---- CSRF guard
 const nurse = await login('supervisor');
 r = await nurse.call('POST', '/api/auth/logout', {}, { 'X-Requested-With': '' });

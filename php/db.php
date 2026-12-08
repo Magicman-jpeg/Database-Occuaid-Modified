@@ -40,6 +40,26 @@ function occuaid_now(): string
     return occuaid_now_dt()->format('Y-m-d H:i:s');
 }
 
+/**
+ * Resolve DB_SSL_CA to a file path. A value holding PEM text (the CA certificate
+ * pasted into an environment variable) is written to a temp file; any other
+ * value is treated as a path. Returns null when unset.
+ */
+function occuaid_ssl_ca_file(?string $value): ?string
+{
+    if ($value === null) return null;
+    if (strpos($value, '-----BEGIN CERTIFICATE-----') === false) return $value;
+    $pem = str_replace(['\\n', "\r"], ["\n", ''], $value);
+    $path = rtrim(sys_get_temp_dir(), '/\\') . '/occuaid-ca-' . sha1($pem) . '.pem';
+    if (!is_file($path)) {
+        $tmp = $path . '.' . bin2hex(random_bytes(4));
+        file_put_contents($tmp, $pem);
+        chmod($tmp, 0600);
+        rename($tmp, $path);
+    }
+    return $path;
+}
+
 function occuaid_db(): PDO
 {
     static $pdo = null;
@@ -55,9 +75,18 @@ function occuaid_db(): PDO
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES => false,
         ];
-        $ca = occuaid_env('DB_SSL_CA');
-        if ($ca !== null) $options[PDO::MYSQL_ATTR_SSL_CA] = $ca;
-        $conn = new PDO($dsn, occuaid_env('DB_USER') ?? '', occuaid_env('DB_PASS') ?? '', $options);
+        $ca = occuaid_ssl_ca_file(occuaid_env('DB_SSL_CA'));
+        if ($ca !== null) {
+            $options[PDO::MYSQL_ATTR_SSL_CA] = $ca;
+            $options[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT] = true;
+        }
+        try {
+            $conn = new PDO($dsn, occuaid_env('DB_USER') ?? '', occuaid_env('DB_PASS') ?? '', $options);
+        } catch (PDOException $e) {
+            // Unreachable host, bad credentials or failed TLS: report as not configured (503), log the cause.
+            error_log('Database connection failed: ' . $e->getMessage());
+            throw new DatabaseNotConfigured('database_not_configured');
+        }
         $conn->exec("SET time_zone = '+08:00'");
     } else {
         $path = occuaid_env('OCCUAID_DB') ?? __DIR__ . '/../hospital.db';

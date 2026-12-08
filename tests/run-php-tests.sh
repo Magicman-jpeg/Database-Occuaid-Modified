@@ -15,6 +15,8 @@ trap 'kill $PIDS 2>/dev/null; rm -rf "$SCRATCH"' EXIT
 for f in php/*.php api/*.php tests/*.php; do "$PHP_BIN" -l "$f" >/dev/null || { echo "lint failed: $f"; exit 1; }; done
 echo "Database driver for all suites: SQLite (OCCUAID_DB)"
 
+"$PHP_BIN" tests/policy.test.php || exit 1
+
 SUITES="rbac validation workflow rooms-admin"
 i=0
 for s in $SUITES; do

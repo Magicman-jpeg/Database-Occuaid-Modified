@@ -33,7 +33,7 @@ PHP_BIN=/path/to/php bash tests/run-php-tests.sh
 
 ## MySQL schema setup
 
-Run `schema.mysql.sql` once against an empty MySQL 8 database (any client: `mysql -h HOST -u USER -p DBNAME < schema.mysql.sql`). The app also creates missing tables on its first request and seeds the rooms and the three test accounts when the tables are empty.
+Run `schema.mysql.sql` once against an empty MySQL 8 database (any client: `mysql -h HOST -u USER -p DBNAME < schema.mysql.sql`). The app also creates missing tables on its first request and seeds the rooms when the tables are empty. On MySQL it seeds the three test accounts only when you opt in (see Test accounts).
 
 ## MySQL hosting and Vercel setup
 
@@ -51,19 +51,20 @@ Vercel does not host databases, so the MySQL database lives elsewhere.
 | `DB_NAME` | Database name |
 | `DB_USER` | Database user |
 | `DB_PASS` | Database password |
-| `DB_SSL_CA` | Path to a CA file or the CA certificate text, when the provider requires TLS |
-| `OCCUAID_SEED_PASSWORD` | Optional. One password for all three seeded accounts instead of the defaults below |
+| `DB_SSL_CA` | The CA certificate as PEM text (paste it, with `\n` or real line breaks), or a path to a CA file that is bundled with the function. When set, the server certificate is verified. Set it for any provider that requires TLS, such as TiDB Cloud |
+| `OCCUAID_SEED_PASSWORD` | One password (8+ characters) for all three seeded accounts. Recommended |
+| `OCCUAID_SEED_ACCOUNTS` | Set to `1` to seed the three accounts with the documented default passwords below instead |
 
-5. Redeploy. The first request creates any missing tables and seeds rooms and accounts when empty.
+5. Set `OCCUAID_SEED_PASSWORD` or `OCCUAID_SEED_ACCOUNTS=1`, then redeploy. The first request creates any missing tables and seeds rooms and, because of that setting, the three accounts when the users table is empty. Without either setting no accounts are created and sign-in is impossible.
 6. Open the site and sign in with a test account.
 
-If `DB_HOST` is missing or the database is unreachable, every API call returns `503 {"error":"database_not_configured"}` and the app shows a setup page listing the variables above.
+If `DB_HOST` is missing, or the connection fails (unreachable host, wrong credentials, failed TLS check), every API call returns `503 {"error":"database_not_configured"}` and the app shows a setup page listing the variables above.
 
 `vercel.json` serves `public/`, sends `/api/*` to `api/index.php`, bundles `php/**` and `schema.mysql.sql` with the function, and sets security headers and `Cache-Control: no-store` for the API.
 
 ## Test accounts
 
-Change these passwords after grading (set `OCCUAID_SEED_PASSWORD` before the first deploy, or update `users.password_hash`).
+Local development and the SQLite tests always create these accounts. On MySQL they are created only when `OCCUAID_SEED_PASSWORD` (all three accounts get that password) or `OCCUAID_SEED_ACCOUNTS=1` (the passwords below) is set before the first request, so a fresh public deployment never ships published credentials by default. The defaults below are public: if you use `OCCUAID_SEED_ACCOUNTS=1`, change them as soon as you have signed in, or prefer `OCCUAID_SEED_PASSWORD`.
 
 | Role | Username | Password |
 |---|---|---|
@@ -114,10 +115,15 @@ The server enforces this: a missing session returns 401 and a wrong role returns
 
 ## Known limitations
 
-- The MySQL SQL (`schema.mysql.sql`, `FOR UPDATE` locks, generated-column guards, duplicate-key handling) was never executed in the build sandbox, which had no MySQL server. All 222 automated checks ran on the SQLite mirror. Review the MySQL path on first deploy.
+- The MySQL SQL (`schema.mysql.sql`, `FOR UPDATE` locks, generated-column guards, duplicate-key handling) was never executed in the build sandbox, which had no MySQL server. All automated checks (four HTTP suites plus `tests/policy.test.php`) ran on the SQLite mirror. Review the MySQL path on first deploy.
 - The Vercel PHP runtime (`vercel-php@0.7.4`) was not run in the sandbox. Only the PHP built-in server was used.
 - You must create the MySQL host and add the environment variables yourself. Until then the site shows the setup page.
 - Hospital admins cannot see patients or admissions by design.
-- Seeded passwords are published here and must be changed for real use.
-- Login throttling is per username (5 failures in 15 minutes), not per IP.
+- The default seeded passwords are published here. Use `OCCUAID_SEED_PASSWORD` for anything public.
+- Login throttling counts 5 failures in 15 minutes per account and client address. The username and email forms of an account share one budget. An attacker behind the same address as a user can still lock that user out for 15 minutes.
+- Admitting staff see room and bed numbers (not names on beds) in the Patients and Admissions lists, so the front desk can tell families where a patient is. Only the Capacity view hides occupants.
+- New rooms of a single-bed type (Isolation, Private, ICU Single) must have exactly 1 bed. Other types accept 1 to 8.
+- Registration of the same new patient is serialised with a MySQL named lock (`GET_LOCK`). That code path runs only on MySQL and was not executed.
+- `docs/paper/Occuaid_Paper.docx` and `docs/paper/build_paper.py` still describe the earlier SQLite and Node version, including the word "demo". They are not regenerated here and need a rewrite by the author. `docs/index.html` is a redirect page to the previously deployed site outside the Vercel output and can be deleted when that site is retired.
+- The database user needs CREATE rights for first-run schema creation. To avoid that, apply `schema.mysql.sql` yourself and use a user with data rights only.
 - Fonts load from Google Fonts. If blocked, the system font is used.

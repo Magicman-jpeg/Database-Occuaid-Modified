@@ -1,5 +1,5 @@
 // Admin room management, derived status, patient privacy for admins, shared state.
-import { check, finish, login, register, roomByNumber, show } from './helpers.mjs';
+import { check, finish, login, person, register, roomByNumber, show } from './helpers.mjs';
 
 const admit = await login('admitting');
 const nurse = await login('supervisor');
@@ -93,5 +93,19 @@ r = await admin.del(`/api/rooms/${tst1.id}`);
 check('removing it twice is 409', r.status === 409, show(r));
 r = await admin.post('/api/rooms', { room_number: 'TST-1', room_type_id: semi.id });
 check('a removed room number stays reserved (409)', r.status === 409, show(r));
+
+const iso = types.find((t) => t.name === 'Isolation');
+r = await admin.post('/api/rooms', { room_number: 'TST-ISO', room_type_id: iso.id, bed_capacity: 3 });
+check('multi-bed Isolation room is rejected', r.status === 422 && 'bed_capacity' in r.data.errors, show(r));
+r = await admin.post('/api/rooms', { room_number: 'TST-ISO', room_type_id: iso.id, bed_capacity: 1 });
+check('single-bed Isolation room is accepted', r.status === 201 && r.data.beds.length === 1, show(r));
+
+// concurrent registration of the same new patient yields one patient and one admission
+const same = person();
+const both = await Promise.all([admit.post('/api/patients', same), admit.post('/api/patients', same)]);
+const codes = both.map((x) => x.status).sort();
+check('parallel identical registrations: one 201, one 409', codes[0] === 201 && codes[1] === 409, JSON.stringify(codes));
+const dup = (await nurse.get('/api/patients')).data.filter((p) => p.first_name === same.first_name);
+check('parallel registrations leave one patient row', dup.length === 1, String(dup.length));
 
 finish();

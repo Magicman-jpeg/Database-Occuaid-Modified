@@ -24,6 +24,23 @@ function patients_register(PDO $db, array $user, array $body): array
     $confirm = ($body['confirm_duplicate'] ?? false) === true;
     $lock = occuaid_lock_clause();
 
+    // A brand-new patient has no row to lock, so serialise registrations of the same
+    // identity with a named lock on MySQL (SQLite writers are already serialised).
+    $name = 'occuaid-reg-' . sha1(mb_strtolower($c['first_name'] . '|' . $c['last_name']) . '|' . $c['birth_date'] . '|' . $c['contact_number']);
+    $locked = false;
+    if (occuaid_driver() === 'mysql') {
+        $locked = (int)q($db, 'SELECT GET_LOCK(?, 10)', [$name])->fetchColumn() === 1;
+        if (!$locked) throw new HttpError(503, 'Registration is busy. Try again.');
+    }
+    try {
+        return patients_register_locked($db, $user, $c, $confirm, $lock);
+    } finally {
+        if ($locked) q($db, 'SELECT RELEASE_LOCK(?)', [$name])->fetch();
+    }
+}
+
+function patients_register_locked(PDO $db, array $user, array $c, bool $confirm, string $lock): array
+{
     return occuaid_tx($db, function () use ($db, $user, $c, $confirm, $lock) {
         $now = occuaid_now();
         $match = null;

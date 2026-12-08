@@ -29,6 +29,7 @@ check('empty body reports every required field', r.status === 422 && ['first_nam
 // accepted shapes
 for (const [label, over] of [
   ['hyphenated name', { first_name: 'Ana-Maria' }],
+  ['name with periods', { first_name: 'Ma. Teresa', last_name: 'Cruz Jr.' }],
   ['apostrophe name', { last_name: "O'Brien" }],
   ['accented name', { first_name: 'José', last_name: 'Muñoz Reyes' }],
 ]) {

@@ -370,12 +370,12 @@ function manilaToday() {
 }
 function validateRegistration(v) {
   const e = {};
-  const nameRe = /^[\p{L}\p{M}][\p{L}\p{M}' \u2019-]*$/u;
+  const nameRe = /^[\p{L}\p{M}][\p{L}\p{M}' \u2019.-]*$/u;
   for (const [key, label] of [['first_name', 'First name'], ['last_name', 'Last name']]) {
     const s = v[key].trim().replace(/\s+/g, ' ');
     if (!s) e[key] = `${label} is required.`;
     else if (s.length > 60) e[key] = `${label} must be 60 characters or fewer.`;
-    else if (!nameRe.test(s)) e[key] = `${label} may contain letters, spaces, hyphens and apostrophes only.`;
+    else if (!nameRe.test(s)) e[key] = `${label} may contain letters, spaces, periods, hyphens and apostrophes only.`;
   }
   const b = v.birth_date.trim();
   if (!b) e.birth_date = 'Birth date is required.';

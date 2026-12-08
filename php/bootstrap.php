@@ -19,7 +19,7 @@ function occuaid_bootstrap(PDO $db, string $driver): void
         occuaid_apply_schema($db, $driver);
         $counts = $db->query('SELECT (SELECT COUNT(*) FROM users) AS u, (SELECT COUNT(*) FROM room_types) AS t')->fetch();
     }
-    if ((int)$counts['u'] === 0) occuaid_seed_users($db);
+    if ((int)$counts['u'] === 0) occuaid_seed_users($db, $driver);
     if ((int)$counts['t'] === 0) {
         try {
             occuaid_seed_rooms($db);
@@ -31,23 +31,43 @@ function occuaid_bootstrap(PDO $db, string $driver): void
 }
 
 /**
- * Test accounts. Hashes are computed here at install time, never stored in
- * source. Set OCCUAID_SEED_PASSWORD to use one password for all three.
+ * Passwords for the three seeded accounts, or null when seeding is not allowed.
+ * SQLite (local development and tests) always seeds the documented defaults.
+ * MySQL seeds only on explicit opt-in: OCCUAID_SEED_PASSWORD (one password for
+ * all three) or OCCUAID_SEED_ACCOUNTS=1 (the documented defaults). Otherwise a
+ * fresh production database never receives publicly known credentials.
  */
-function occuaid_seed_users(PDO $db): void
+function occuaid_seed_passwords(string $driver): ?array
 {
+    $defaults = ['admitting' => 'Admitting2025!', 'supervisor' => 'Supervisor2025!', 'admin' => 'Admin2025!'];
     $override = occuaid_env('OCCUAID_SEED_PASSWORD');
+    if ($override !== null) {
+        if (strlen($override) < 8) throw new RuntimeException('OCCUAID_SEED_PASSWORD must be at least 8 characters.');
+        return array_fill_keys(array_keys($defaults), $override);
+    }
+    if ($driver !== 'mysql' || occuaid_env('OCCUAID_SEED_ACCOUNTS') === '1') return $defaults;
+    return null;
+}
+
+/** Test accounts. Hashes are computed at install time. See occuaid_seed_passwords(). */
+function occuaid_seed_users(PDO $db, string $driver): void
+{
+    $passwords = occuaid_seed_passwords($driver);
+    if ($passwords === null) {
+        error_log('Occuaid: no users seeded. Set OCCUAID_SEED_PASSWORD or OCCUAID_SEED_ACCOUNTS=1 to create the three accounts.');
+        return;
+    }
     $accounts = [
-        ['admitting', 'admitting@occuaid.local', 'Admitting Staff', 'admitting_staff', 'Admitting2025!'],
-        ['supervisor', 'supervisor@occuaid.local', 'Supervisor Nurse', 'supervisor_nurse', 'Supervisor2025!'],
-        ['admin', 'admin@occuaid.local', 'Hospital Administrator', 'hospital_admin', 'Admin2025!'],
+        ['admitting', 'admitting@occuaid.local', 'Admitting Staff', 'admitting_staff'],
+        ['supervisor', 'supervisor@occuaid.local', 'Supervisor Nurse', 'supervisor_nurse'],
+        ['admin', 'admin@occuaid.local', 'Hospital Administrator', 'hospital_admin'],
     ];
     $now = occuaid_now();
-    foreach ($accounts as [$username, $email, $name, $role, $password]) {
+    foreach ($accounts as [$username, $email, $name, $role]) {
         try {
             q($db, 'INSERT INTO users (username, email, password_hash, full_name, role, is_active, created_at)
                     VALUES (?, ?, ?, ?, ?, 1, ?)',
-                [$username, $email, password_hash($override ?? $password, PASSWORD_DEFAULT), $name, $role, $now]);
+                [$username, $email, password_hash($passwords[$username], PASSWORD_DEFAULT), $name, $role, $now]);
         } catch (PDOException $e) {
             if (!occuaid_is_duplicate($e)) throw $e;
         }

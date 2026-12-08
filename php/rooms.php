@@ -206,6 +206,10 @@ function rooms_create(PDO $db, array $body): array
         $type = q($db, 'SELECT default_beds, default_amenities FROM room_types WHERE id = ?', [$typeId])->fetch();
         if (!$type) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => ['room_type_id' => 'Unknown room type.']]);
         $beds = $capacity ?? (int)$type['default_beds'];
+        // Single-occupancy types (Isolation, Private, ICU Single) keep their one bed.
+        if ((int)$type['default_beds'] === 1 && $beds !== 1) {
+            throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => ['bed_capacity' => 'This room type has exactly 1 bed.']]);
+        }
         try {
             q($db, 'INSERT INTO rooms (room_number, room_type_id, bed_capacity, amenities, is_maintenance, is_active, created_at)
                     VALUES (?, ?, ?, ?, 0, 1, ?)',

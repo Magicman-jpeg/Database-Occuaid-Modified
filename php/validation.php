@@ -8,8 +8,8 @@ function v_name($value, string $label, array &$errors, string $field): string
         $errors[$field] = $label . ' is required.';
     } elseif (mb_strlen($s) > 60) {
         $errors[$field] = $label . ' must be 60 characters or fewer.';
-    } elseif (!preg_match('/^[\p{L}\p{M}][\p{L}\p{M}\' \x{2019}\-]*$/u', $s)) {
-        $errors[$field] = $label . ' may contain letters, spaces, hyphens and apostrophes only.';
+    } elseif (!preg_match('/^[\p{L}\p{M}][\p{L}\p{M}\' \x{2019}.\-]*$/u', $s)) {
+        $errors[$field] = $label . ' may contain letters, spaces, periods, hyphens and apostrophes only.';
     }
     return $s;
 }
