@@ -1,76 +1,46 @@
 # Occuaid
 
-Hospital room and bed management for three staff roles. Admitting staff register patients, supervisor nurses place, move and discharge them, and hospital administrators manage rooms. Every action is stored in a MySQL database and checked on the server.
+Hospital room and bed management for three staff roles. Admitting staff register patients, supervisor nurses place, move and discharge them, and hospital administrators manage rooms.
 
-## Architecture
+The deployed site is a static web app. It needs no server and no database: all data lives in the browser (see Limitations). A PHP and SQL backend is also included for running the same screens against a real database locally.
+
+## How it works
 
 | Part | Where | Notes |
 |---|---|---|
-| Front end | `docs/` | One single page app (`index.html`, `app.js`, `style.css`). No build step. Design rules in `DESIGN.md`. |
-| API | `php/` | PHP 8.4, PDO, JSON. Routed by `php/index.php`. |
-| Vercel entry | `api/index.php` | Serverless function (`vercel-php@0.7.4`), see `vercel.json`. |
-| Database | `schema.mysql.sql` | MySQL 8 is the primary target. `schema.sqlite.sql` is a mirror used only for tests and local runs. |
-| Tests | `tests/` | Node scripts against the PHP server on throwaway SQLite databases. |
-| Paper | `docs/paper/` | Project paper and its build script. `docs/index.html` is a small landing page. |
+| Web app | `docs/` | `index.html`, `app.js`, `style.css`. No build step. Design rules in `DESIGN.md`. |
+| In-browser data layer | `docs/store.js` | Implements the same routes, role checks, validation and placement rules as the PHP API, on top of `localStorage`. |
+| Mode switch | `docs/config.js` | `mode: 'store'` (default) uses the in-browser data layer. `mode: 'api'` sends requests to the PHP backend. |
+| PHP backend | `php/`, `api/index.php` | PHP 8.4, PDO, JSON. Optional, for local or server use. `php/router.php` serves `docs/` in api mode. |
+| Schemas | `schema.mysql.sql`, `schema.sqlite.sql` | Used by the PHP backend only. |
+| Tests | `tests/` | PHP API suites on throwaway SQLite databases, and `tests/store.test.mjs` for the in-browser data layer. |
+| Paper | `docs/paper/` | Project paper and its build script. |
 
-Tables: `users`, `sessions`, `login_attempts`, `room_types`, `rooms`, `beds`, `patients`, `admissions`, `placements`.
+All URLs are relative, so the site works at the root of a host or under a sub-path such as `https://user.github.io/repo/`.
 
 Room status is worked out from beds: **Available** has no occupied beds, **Near Full** has some occupied beds and at least one open bed, **Full** has no open beds, **Under Maintenance** is set by an administrator.
 
-## Run locally
+On first load the browser creates 32 rooms with 68 beds, their amenities and the three test accounts. Seed data has no patients. Data is stored under the `localStorage` key `occuaid.state` and the signed-in session under `sessionStorage`. Changes made in one tab show in other tabs of the same browser through the `storage` event, and views also refresh every 15 seconds.
 
-Needs PHP 8.4 with `pdo_sqlite` and Node 20 or later (tests only).
+## Deploy
 
-```
-OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
-```
+**GitHub Pages:** in the repository settings choose Pages, source "Deploy from a branch", branch `main`, folder `/docs`.
 
-Open http://localhost:8000. The schema and seed data are created on the first request. Tests:
+**Vercel:** import the repository. `vercel.json` sets `outputDirectory` to `docs`, runs no build, and adds security headers. No environment variables or database are needed.
 
-```
-PHP_BIN=/path/to/php bash tests/run-php-tests.sh
-```
-
-## MySQL schema setup
-
-Run `schema.mysql.sql` once against an empty MySQL 8 database (any client: `mysql -h HOST -u USER -p DBNAME < schema.mysql.sql`). The app also creates missing tables on its first request and seeds the rooms when the tables are empty. On MySQL it seeds the three test accounts only when you opt in (see Test accounts).
-
-## MySQL hosting and Vercel setup
-
-Vercel does not host databases, so the MySQL database lives elsewhere.
-
-1. Create a free MySQL 8 compatible database, for example TiDB Cloud Serverless or the Aiven free tier. Check each provider's current free-tier terms before relying on them. Keep the Vercel project on the free Hobby plan.
-2. Create a database (for example `occuaid`) and a user with access to it. Download the provider's CA certificate if TLS is required.
-3. Apply `schema.mysql.sql` to that database.
-4. In the Vercel project, open Settings, Environment Variables, and add:
-
-| Variable | Meaning |
-|---|---|
-| `DB_HOST` | Database host name |
-| `DB_PORT` | Port (default 3306, TiDB Cloud uses 4000) |
-| `DB_NAME` | Database name |
-| `DB_USER` | Database user |
-| `DB_PASS` | Database password |
-| `DB_SSL_CA` | The CA certificate as PEM text (paste it, with `\n` or real line breaks), or a path to a CA file that is bundled with the function. When set, the server certificate is verified. Set it for any provider that requires TLS, such as TiDB Cloud |
-| `OCCUAID_SEED_PASSWORD` | One password (8+ characters) for all three seeded accounts. Recommended |
-| `OCCUAID_SEED_ACCOUNTS` | Set to `1` to seed the three accounts with the documented default passwords below instead |
-
-5. Set `OCCUAID_SEED_PASSWORD` or `OCCUAID_SEED_ACCOUNTS=1`, then redeploy. The first request creates any missing tables and seeds rooms and, because of that setting, the three accounts when the users table is empty. Without either setting no accounts are created and sign-in is impossible.
-6. Open the site and sign in with a test account.
-
-If `DB_HOST` is missing, or the connection fails (unreachable host, wrong credentials, failed TLS check), every API call returns `503 {"error":"database_not_configured"}` and the app shows a setup page listing the variables above.
-
-`vercel.json` serves `docs/`, sends `/api/*` to `api/index.php`, bundles `php/**` and `schema.mysql.sql` with the function, and sets security headers and `Cache-Control: no-store` for the API.
+Any other static host works too: publish the contents of `docs/`.
 
 ## Test accounts
 
-Local development and the SQLite tests always create these accounts. On MySQL they are created only when `OCCUAID_SEED_PASSWORD` (all three accounts get that password) or `OCCUAID_SEED_ACCOUNTS=1` (the passwords below) is set before the first request, so a fresh public deployment never ships published credentials by default. The defaults below are public: if you use `OCCUAID_SEED_ACCOUNTS=1`, change them as soon as you have signed in, or prefer `OCCUAID_SEED_PASSWORD`.
+Created automatically in each browser.
 
 | Role | Username | Password |
 |---|---|---|
 | Admitting Staff | `admitting` | `Admitting2025!` |
 | Supervisor Nurse | `supervisor` | `Supervisor2025!` |
 | Hospital Admin | `admin` | `Admin2025!` |
+
+Passwords are stored as SHA-256 hashes. Five failed sign-ins for one account within 15 minutes lock that account for the rest of the window.
 
 ## Role guide
 
@@ -83,7 +53,7 @@ Local development and the SQLite tests always create these accounts. On MySQL th
 | Assign room, move, discharge | no | yes | no |
 | Add room, edit amenities, maintenance, remove | no | no | yes |
 
-The server enforces this: a missing session returns 401 and a wrong role returns 403. Sessions use an HttpOnly cookie. Changing requests need the header `X-Requested-With: occuaid` and a JSON body.
+Every route checks the role: a missing session is rejected as 401 and a wrong role as 403, in both the in-browser data layer and the PHP backend. In the static site this check runs in the browser, so it guards the screens and not the data (see Limitations).
 
 ## Placement warnings and blocks
 
@@ -100,30 +70,54 @@ The server enforces this: a missing session returns 401 and a wrong role returns
 
 ## Step-by-step QA
 
-1. Open the site signed out. Only the login page shows. Enter a wrong password and see the error. Submit empty fields and see inline messages.
+1. Open the site signed out (a fresh browser profile or cleared site data). Only the login page shows. Enter a wrong password and see the error. Submit empty fields and see inline messages.
 2. Sign in as `admitting`. The nav shows Home, Capacity, Patients, Admissions. Home shows six totals. Capacity shows no occupant names.
 3. Register a patient: submit empty and see each field error. Enter an invalid contact number and see the error. Register a valid contagious patient. The patient appears on Patients as Awaiting Placement, room and bed Not Assigned. The Home Awaiting Placement count rises.
 4. Register the same patient again. The app blocks it because of the open admission.
-5. Sign in as `supervisor` in another browser. The patient is in Patients. Choose Assign Room, pick an ICU room and a bed. Warnings appear. Cancel and confirm nothing changed. Repeat and confirm with the warning button. The patient is Admitted.
+5. Open a second tab of the same browser and sign in as `supervisor`. Each tab keeps its own session, and both share the data. The patient is in Patients. Choose Assign Room, pick an ICU room and a bed. Warnings appear. Cancel and confirm nothing changed. Repeat and confirm with the warning button. The patient is Admitted.
 6. Assign a second patient to a vacant Private room and see no warning. Place a patient in a ward and watch its status go to Near Full while a bed is open, and Full when the last bed is taken.
 7. Move a patient to another room. The old bed is free, Admissions shows the Moved badge, and View Details lists the placement history.
 8. Discharge: cancel first, then confirm. Status is Discharged and the bed is free. Admissions shows the discharge time.
 9. Sign in as `admin`. The nav has Room Management and no Patients page. Add a room (the type fills in beds and amenities). Edit its amenities. Set it Under Maintenance and see it unavailable in the nurse's room list. Try maintenance on an occupied room: the button is disabled with a reason. Remove the new room.
-10. As the nurse open `#rooms` directly. The app returns to Home. Calling an admin endpoint as the nurse returns 403.
-11. Confirm that changes made in one browser show in the other within 15 seconds or on the next page change.
-12. Log out. The login page returns and API calls return 401.
+10. As the nurse open `#rooms` directly. The app returns to Home. The nurse role cannot call room administration routes (403 in the PHP API, covered by `tests/store.test.mjs`).
+11. Confirm that a change made in one tab shows in the other tab within a second or two (storage event), and that reloading a tab keeps you signed in with the data intact.
+12. Log out. The login page returns and data requests are rejected with 401.
 
-## Known limitations
+## Limitations
 
-- The MySQL SQL (`schema.mysql.sql`, `FOR UPDATE` locks, generated-column guards, duplicate-key handling) was never executed in the build sandbox, which had no MySQL server. All automated checks (four HTTP suites plus `tests/policy.test.php`) ran on the SQLite mirror. Review the MySQL path on first deploy.
-- The Vercel PHP runtime (`vercel-php@0.7.4`) was not run in the sandbox. Only the PHP built-in server was used.
-- You must create the MySQL host and add the environment variables yourself. Until then the site shows the setup page.
+- State is per browser and per device. Nothing is shared between people or computers. Clearing site data, using private windows or switching browsers gives a fresh seed.
+- Sign-in is client-side. Accounts, password hashes and every role check ship to the browser and can be read or edited with the browser developer tools. It separates roles for testing and training, and is not real security. Do not enter real patient data.
+- Login throttling in the static site is stored in the browser and can be reset by clearing site data.
 - Hospital admins cannot see patients or admissions by design.
-- The default seeded passwords are published here. Use `OCCUAID_SEED_PASSWORD` for anything public.
-- Login throttling counts 5 failures in 15 minutes per account and client address. The username and email forms of an account share one budget. An attacker behind the same address as a user can still lock that user out for 15 minutes.
-- Admitting staff see room and bed numbers (not names on beds) in the Patients and Admissions lists, so the front desk can tell families where a patient is. Only the Capacity view hides occupants.
+- Admitting staff see room and bed numbers (not names on beds) in the Patients and Admissions lists. Only the Capacity view hides occupants.
 - New rooms of a single-bed type (Isolation, Private, ICU Single) must have exactly 1 bed. Other types accept 1 to 8.
-- Registration of the same new patient is serialised with a MySQL named lock (`GET_LOCK`). That code path runs only on MySQL and was not executed.
-- `docs/paper/Occuaid_Paper.docx` and `docs/paper/build_paper.py` still describe the earlier SQLite and Node version, including the word "demo". They are not regenerated here and need a rewrite by the author. `docs/index.html` is a redirect page to the previously deployed site outside the Vercel output and can be deleted when that site is retired.
-- The database user needs CREATE rights for first-run schema creation. To avoid that, apply `schema.mysql.sql` yourself and use a user with data rights only.
 - Fonts load from Google Fonts. If blocked, the system font is used.
+- The PHP backend is optional. Its MySQL code path (`schema.mysql.sql`, `FOR UPDATE` locks, generated-column guards, `GET_LOCK`) was never executed in the build environment, which had no MySQL server. All automated checks run on the SQLite mirror.
+- `docs/paper/Occuaid_Paper.docx` and `docs/paper/build_paper.py` describe an earlier version of the project and are not regenerated here.
+
+## Run the PHP backend locally
+
+Needs PHP 8.4 with `pdo_sqlite`.
+
+```
+OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
+```
+
+Open http://localhost:8000. The router serves `docs/` and its own `config.js` with `mode: 'api'`, so the same screens talk to the PHP API and the SQLite file. The schema and seed data are created on the first request. Sessions use an HttpOnly cookie, and changing requests need the header `X-Requested-With: occuaid` and a JSON body.
+
+For MySQL 8, load `schema.mysql.sql` into an empty database and set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` and, if TLS is required, `DB_SSL_CA` (PEM text or a CA file path). Set `OCCUAID_SEED_PASSWORD` (one password of 8+ characters for all three accounts) or `OCCUAID_SEED_ACCOUNTS=1` (the default passwords above) before the first request, otherwise no accounts are created on MySQL. If the database cannot be reached, API calls return `503 {"error":"database_not_configured"}` and the app shows a setup page. SQLite runs always create the test accounts.
+
+## Run the tests
+
+PHP API suites (needs Node 20 or later for the HTTP test scripts):
+
+```
+PHP_BIN=/path/to/php bash tests/run-php-tests.sh
+```
+
+In-browser data layer (Node only, no PHP):
+
+```
+node tests/store.test.mjs
+```
+
