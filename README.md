@@ -40,7 +40,11 @@ Created automatically in each browser.
 | Supervisor Nurse | `supervisor` | `Supervisor2025!` |
 | Hospital Admin | `admin` | `Admin2025!` |
 
-Passwords are stored as SHA-256 hashes. Five failed sign-ins for one account within 15 minutes lock that account for the rest of the window.
+Passwords are stored as SHA-256 hashes in the static site (PHP uses `password_hash`).
+
+**Sign-in lockout.** Five consecutive failed sign-ins for one account lock it for 30 seconds. The fifth failure and every attempt during the lock (even with the correct password) answer `429` with `retry_after_seconds` and a `Retry-After` header. The login page shows a live countdown, keeps the sign-in button disabled until it ends, and resumes the countdown after a reload. The username and its email form share one count, a successful sign-in clears it, and `GET /api/auth/lockout?username=...` reports the seconds left. The PHP backend stores attempts in the database, so the lock holds across browsers and devices. The static site stores them in that browser only.
+
+**Welcome banner.** Home greets the signed-in role: Welcome, Admitting Staff, Welcome, Supervisor Nurse or Welcome, Hospital Administrator.
 
 ## Role guide
 
@@ -51,22 +55,63 @@ Passwords are stored as SHA-256 hashes. Five failed sign-ins for one account wit
 | Register patient | yes | no | no |
 | Patients and Admissions pages | yes (read) | yes | no |
 | Assign room, move, discharge | no | yes | no |
-| Add room, edit amenities, maintenance, remove | no | no | yes |
+| Add room, rename, edit amenities, maintenance, remove | no | no | yes |
+| Reset Demo Data (demo environments only) | no | no | yes |
+| Admission history (View History on Admissions) | yes | yes | no |
 
 Every route checks the role: a missing session is rejected as 401 and a wrong role as 403, in both the in-browser data layer and the PHP backend. In the static site this check runs in the browser, so it guards the screens and not the data (see Limitations).
 
-## Placement warnings and blocks
+## Placement policy
 
-| Situation | Result |
+The nurse picks a room, then a vacant bed. Rooms a patient may never use are blocked and cannot be overridden. Judgment calls are warnings that need a confirmation naming the exact warning codes.
+
+**Hard blocks by room type** (patient flags are set at registration):
+
+| Patient | ICU | Isolation | Private | Semi-Private | Ward |
+|---|---|---|---|---|---|
+| Neither contagious nor critical | blocked | blocked | allowed | allowed | allowed if sex matches |
+| Contagious only | blocked | allowed | allowed | blocked | blocked |
+| Critical only | allowed | blocked | allowed | blocked | blocked |
+| Contagious and critical | allowed (warning) | allowed (warning) | allowed | blocked | blocked |
+
+Private rooms are open to flagged patients through the constant `PRIVATE_PERMITTED_FOR_FLAGGED` (`php/allocation.php`, mirrored in `docs/store.js`). Set it to `false` to close Private rooms to contagious or critical patients. Wards must also match the patient's sex: a male cannot be placed in a female or girl kid ward and the reverse.
+
+**Other blocks (no override):** room under maintenance or removed, bed already taken, bed not in the chosen room, and a patient who already has an open admission (`duplicate_active`).
+
+**Warnings (confirm to continue):**
+
+| Situation | Code |
 |---|---|
-| Room under maintenance, removed, bed taken, bed not in room | Blocked, cannot be overridden |
-| Patient already has an open admission | Blocked (`duplicate_active`) |
-| Same patient discharged earlier | Warning, confirm to start a new admission |
-| Contagious patient in a non Isolation or Private room | Warning, confirm |
-| Contagious and non-contagious patients sharing a room | Warning, confirm |
-| Non-contagious patient in an Isolation room | Warning, confirm |
-| Critical patient outside ICU, or non-critical patient in ICU | Warning, confirm |
-| Ward room that does not match sex and age (under 13 is a kid ward) | Warning, confirm |
+| Patient discharged earlier is admitted again | confirm to start a new admission |
+| Contagious and critical patient in ICU | `CONTAGIOUS_IN_ICU` |
+| Contagious and critical patient in Isolation | `CRITICAL_IN_ISOLATION` |
+| Contagious patient into a room holding a non-contagious patient | `CONTAGIOUS_WITH_NON_CONTAGIOUS` |
+| Non-contagious patient into a room holding a contagious patient | `NON_CONTAGIOUS_WITH_CONTAGIOUS` |
+| Age outside the usual ward (under 13 is a kid) | `WARD_AGE_MISMATCH` |
+
+Decision on the age rule: sex is a hard block but age is only a warning. A 12 year old boy can be placed in the Male Ward, and a 30 year old man in the Boy Kid Ward, after confirmation, because wards sometimes mix ages when beds run short. If your policy needs age to block, change the `WARD_AGE_MISMATCH` warning in `alloc_warnings` and `docs/store.js` into a block in `alloc_blocks`.
+
+## Admission history, sorting and room numbers
+
+- **History view.** On Admissions, View History lists every admission episode for that patient (episode number, status, admitted and discharged times) with its placement trail, so repeat admissions can be told apart.
+- **Natural sorting.** Room lists sort by room type name A to Z, then by room number in natural order (`ICU-S2` before `ICU-S10`), then by id. Every room list returned by the API (Capacity, Room Management and the room picker) uses this order.
+- **Unique room numbers.** A room number is unique ignoring case and surrounding spaces. Adding or renaming onto an existing number returns 409, and a deactivated room keeps its number reserved. An administrator can rename a room (`PATCH /api/rooms/{id}` with `room_number`).
+
+## Reset Demo Data
+
+Hospital Admin only. Room Management shows a Reset Demo Data button when the site is a demo. It opens a two-step confirmation that names what is cleared and what is kept.
+
+- **Cleared:** patients, admissions and placements (all history). Every bed becomes free.
+- **Kept:** rooms, room types, capacities, amenities, maintenance flags, user accounts, sessions and the audit log.
+- **Audit:** the reset writes a row to the `audit_log` table (action, admin user, Asia/Manila time, counts) in the same transaction as the deletes. The table survives resets.
+
+The API route is `POST /api/admin/reset-demo`. It answers 401 signed out, 403 for other roles, and 403 when the environment is not a demo. The gate is the environment variable `OCCUAID_ENV`: only `OCCUAID_ENV=demo` allows a reset. Unset or `production` refuses it. Do not set it on a production server.
+
+```
+OCCUAID_ENV=demo OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
+```
+
+The static site declares itself a demo in `docs/config.js` (`env: 'demo'`). Set `env` to anything else to remove the action.
 
 ## Step-by-step QA
 
@@ -82,12 +127,18 @@ Every route checks the role: a missing session is rejected as 401 and a wrong ro
 10. As the nurse open `#rooms` directly. The app returns to Home. The nurse role cannot call room administration routes (403 in the PHP API, covered by `tests/store.test.mjs`).
 11. Confirm that a change made in one tab shows in the other tab within a second or two (storage event), and that reloading a tab keeps you signed in with the data intact.
 12. Log out. The login page returns and data requests are rejected with 401.
+13. Lockout: enter five wrong passwords for one account. The fifth shows a 30 second countdown with the button disabled. Reload during the countdown and see it resume. Try the correct password during the lock: still refused. After the countdown the correct password signs in. Repeat for each role and check the welcome banner names that role.
+14. Placement policy: register a patient with neither flag and see ICU and Isolation rooms missing from the room list. Register a contagious patient and see Isolation and Private only. Register a critical patient and see ICU and Private only. Register a male patient and confirm female wards are missing.
+15. Age warning: register a 10 year old boy and choose the Male Ward. The `WARD_AGE_MISMATCH` warning must ask for confirmation.
+16. Sorting and uniqueness: on Room Management check the order (`PVT-101` before `PVT-110`, `ICU-S2` before any `ICU-S10`). Add a room using an existing number in another letter case and see the 409 message. Rename a room onto a taken number and see the same message.
+17. History: discharge a patient, register them again and place them. On Admissions open View History and see two episodes.
+18. Reset: as `admin` open Room Management, press Reset Demo Data, read the cleared and kept lists, continue, and confirm. Patients and admissions are empty, beds are free, rooms and amenities are unchanged, and the button is not visible to the other roles. Against the PHP server started without `OCCUAID_ENV=demo` the button is hidden and the API refuses the call.
 
 ## Limitations
 
 - State is per browser and per device. Nothing is shared between people or computers. Clearing site data, using private windows or switching browsers gives a fresh seed.
 - Sign-in is client-side. Accounts, password hashes and every role check ship to the browser and can be read or edited with the browser developer tools. It separates roles for testing and training, and is not real security. Do not enter real patient data.
-- Login throttling in the static site is stored in the browser and can be reset by clearing site data.
+- On GitHub Pages and Vercel the site is the static app, so state stays per-browser `localStorage`. The sign-in lockout and Reset Demo Data are enforced in the browser there: clearing site data removes a lock, and the environment gate is a setting in `docs/config.js`. They are only truly server-enforced under the PHP backend, where attempts, the `OCCUAID_ENV` gate and the audit log live in the database.
 - Hospital admins cannot see patients or admissions by design.
 - Admitting staff see room and bed numbers (not names on beds) in the Patients and Admissions lists. Only the Capacity view hides occupants.
 - New rooms of a single-bed type (Isolation, Private, ICU Single) must have exactly 1 bed. Other types accept 1 to 8.
@@ -102,7 +153,7 @@ Needs PHP 8.4 with `pdo_sqlite`.
 OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
 ```
 
-Open http://localhost:8000. The router serves `docs/` and its own `config.js` with `mode: 'api'`, so the same screens talk to the PHP API and the SQLite file. The schema and seed data are created on the first request. Sessions use an HttpOnly cookie, and changing requests need the header `X-Requested-With: occuaid` and a JSON body.
+Open `http://localhost:8000`. The router serves `docs/` and its own `config.js` with `mode: 'api'`, so the same screens talk to the PHP API and the SQLite file. The schema and seed data are created on the first request. Add `OCCUAID_ENV=demo` to enable Reset Demo Data. Sessions use an HttpOnly cookie, and changing requests need the header `X-Requested-With: occuaid` and a JSON body.
 
 For MySQL 8, load `schema.mysql.sql` into an empty database and set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` and, if TLS is required, `DB_SSL_CA` (PEM text or a CA file path). Set `OCCUAID_SEED_PASSWORD` (one password of 8+ characters for all three accounts) or `OCCUAID_SEED_ACCOUNTS=1` (the default passwords above) before the first request, otherwise no accounts are created on MySQL. If the database cannot be reached, API calls return `503 {"error":"database_not_configured"}` and the app shows a setup page. SQLite runs always create the test accounts.
 

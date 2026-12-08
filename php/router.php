@@ -13,7 +13,9 @@ if (strpos($path, '/api/') === 0) {
 if ($path === '/config.js') {
     header('Content-Type: application/javascript');
     header('Cache-Control: no-store');
-    echo "window.OCCUAID_CONFIG = { mode: 'api' };\n";
+    // env mirrors OCCUAID_ENV so the UI only offers Reset Demo Data on a demo server. The API enforces it either way.
+    $env = strtolower(trim((string)(getenv('OCCUAID_ENV') ?: '')));
+    echo "window.OCCUAID_CONFIG = " . json_encode(['mode' => 'api', 'env' => $env === 'demo' ? 'demo' : 'other']) . ";\n";
     return true;
 }
 

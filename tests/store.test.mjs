@@ -607,6 +607,55 @@ check('store re-seeds after reset', r.status === 200 && (await anon.get('/api/su
   check('a hard-deleted room frees its number', x.status === 201, show(x));
 }
 
+// ---------------------------------------------------------------- Reset Demo Data
+{
+  const RESET = '/api/admin/reset-demo';
+  const anonR = client();
+  const admR = await login('admitting');
+  const nurseR = await login('supervisor');
+  const adminR = await login('admin');
+  const regd = await register(admR);
+  const pvt = await roomByNumber(nurseR, 'PVT-102');
+  await nurseR.post(`/api/admissions/${regd.admission_id}/assign`, { room_id: pvt.id, bed_id: freeBed(pvt).id });
+  await register(admR);
+  const iso = await roomByNumber(adminR, 'ISO-1');
+  await adminR.patch(`/api/rooms/${iso.id}/amenities`, { amenities: 'Kept amenities' });
+  await adminR.patch(`/api/rooms/${iso.id}/status`, { status: 'maintenance' });
+  const roomsBefore = JSON.stringify((await adminR.get('/api/rooms')).data.map((x) => [x.id, x.room_number, x.bed_capacity, x.amenities, x.status === 'Under Maintenance', x.beds.length]));
+  const awaiting = (await nurseR.get('/api/summary')).data.awaiting_placement;
+  const config = globalThis.OCCUAID_CONFIG;
+
+  globalThis.OCCUAID_CONFIG = { mode: 'store', env: 'demo' };
+  check('reset: signed out is 401', (await anonR.post(RESET)).status === 401);
+  check('reset: admitting staff is 403', (await admR.post(RESET)).status === 403);
+  check('reset: supervisor nurse is 403', (await nurseR.post(RESET)).status === 403);
+  check('reset: refused roles change nothing', (await nurseR.get('/api/summary')).data.awaiting_placement === awaiting);
+
+  for (const env of [undefined, '', 'production']) {
+    globalThis.OCCUAID_CONFIG = env === undefined ? { mode: 'store' } : { mode: 'store', env };
+    const x = await adminR.post(RESET);
+    check(`reset: env ${env === undefined ? 'unset' : JSON.stringify(env)} is refused with 403 and a clear message`, x.status === 403 && /not a demo environment/.test(x.data.error), show(x));
+  }
+  check('reset: refused environments change nothing', (await nurseR.get('/api/summary')).data.awaiting_placement === awaiting);
+  check('reset: refused environments write no audit row', (JSON.parse(local.getItem(store.STATE_KEY)).audit_log || []).length === 0);
+
+  globalThis.OCCUAID_CONFIG = { mode: 'store', env: 'demo' };
+  let x = await adminR.post(RESET);
+  check('reset: admin in a demo environment is 200', x.status === 200 && x.data.ok && x.data.cleared.patients >= 2 && x.data.reset_by === 'admin', show(x));
+  const sumR = (await adminR.get('/api/summary')).data;
+  check('reset: beds are free and nothing awaits placement', sumR.occupied_beds === 0 && sumR.awaiting_placement === 0, JSON.stringify(sumR));
+  check('reset: patients and admissions are gone', (await nurseR.get('/api/patients')).data.length === 0 && (await nurseR.get('/api/admissions')).data.length === 0);
+  check('reset: rooms, capacities, amenities and maintenance flags are kept', JSON.stringify((await adminR.get('/api/rooms')).data.map((y) => [y.id, y.room_number, y.bed_capacity, y.amenities, y.status === 'Under Maintenance', y.beds.length])) === roomsBefore);
+  check('reset: users and sessions are kept', (await adminR.get('/api/auth/me')).status === 200 && (await nurseR.get('/api/summary')).status === 200 && (await login('supervisor')) !== null);
+  const st = JSON.parse(local.getItem(store.STATE_KEY));
+  check('reset: one audit row names the admin with an Asia/Manila time', st.audit_log.length === 1 && st.audit_log[0].username === 'admin'
+    && st.audit_log[0].action === 'reset_demo_data' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(st.audit_log[0].created_at), JSON.stringify(st.audit_log));
+  check('reset: registering works afterwards', (await admR.post('/api/patients', person())).status === 201);
+  x = await adminR.post(RESET);
+  check('reset: a second reset keeps both audit rows', x.status === 200 && JSON.parse(local.getItem(store.STATE_KEY)).audit_log.length === 2);
+  globalThis.OCCUAID_CONFIG = config;
+}
+
 // ---------------------------------------------------------------- storage write failures
 {
   const adm3 = await login('admitting');

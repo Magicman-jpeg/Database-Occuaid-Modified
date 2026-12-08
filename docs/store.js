@@ -97,7 +97,7 @@
     const s = {
       version: DATA_VERSION,
       seq: { user: 0, room_type: 0, room: 0, bed: 0, patient: 0, admission: 0, placement: 0 },
-      users: [], room_types: [], rooms: [], beds: [], patients: [], admissions: [], placements: [], login_attempts: [],
+      users: [], room_types: [], rooms: [], beds: [], patients: [], admissions: [], placements: [], login_attempts: [], audit_log: [],
     };
     const accounts = [
       ['admitting', 'admitting@occuaid.local', 'Admitting Staff', ROLE_ADMITTING, 'Admitting2025!'],
@@ -864,6 +864,29 @@
     return { user: publicUser(user) };
   }
 
+  // ------------------------------------------------------------------ demo reset
+
+  /** True when this deployment declares itself a demo (docs/config.js: env: 'demo'). Mirrors OCCUAID_ENV=demo in PHP. */
+  const isDemoEnv = () => String((root.OCCUAID_CONFIG && root.OCCUAID_CONFIG.env) || '').trim().toLowerCase() === 'demo';
+
+  /** Clear patients, admissions and placements. Rooms, types, amenities, maintenance flags, users and the audit log stay. */
+  function demoReset(s, user) {
+    if (!isDemoEnv()) {
+      throw new HttpError(403, 'Reset is disabled: this site is not a demo environment (config env is not "demo").');
+    }
+    const cleared = { placements: s.placements.length, admissions: s.admissions.length, patients: s.patients.length };
+    const at = nowManila(clock());
+    s.placements = [];
+    s.admissions = [];
+    s.patients = [];
+    s.audit_log = s.audit_log || [];
+    s.audit_log.push({
+      id: s.audit_log.length + 1, action: 'reset_demo_data', user_id: user.id, username: user.username, created_at: at,
+      detail: `Cleared ${cleared.patients} patients, ${cleared.admissions} admissions, ${cleared.placements} placements.`,
+    });
+    return { ok: true, cleared, reset_at: at, reset_by: user.username };
+  }
+
   // ------------------------------------------------------------------ routes
 
   const CLINICAL = [ROLE_ADMITTING, ROLE_NURSE];
@@ -897,6 +920,8 @@
     ['PATCH', /^\/api\/rooms\/([^/]+)\/amenities$/, ADMIN, (s, m, body) => roomsSetAmenities(s, routeId(m), body)],
     ['PATCH', /^\/api\/rooms\/([^/]+)\/status$/, ADMIN, (s, m, body) => roomsSetStatus(s, routeId(m), body)],
     ['DELETE', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m) => roomsRemove(s, routeId(m))],
+
+    ['POST', /^\/api\/admin\/reset-demo$/, ADMIN, (s, m, body, user) => demoReset(s, user)],
 
     ['GET', /^\/api\/patients$/, CLINICAL, (s, m, body, user, q) => patientsList(s, q)],
     ['POST', /^\/api\/patients$/, [ROLE_ADMITTING], (s, m, body, user) => [201, patientsRegister(s, user, body)]],

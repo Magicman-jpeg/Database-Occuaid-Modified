@@ -139,3 +139,15 @@ CREATE TABLE IF NOT EXISTS placements (
     (status = 'AWAITING_PLACEMENT' AND bed_id IS NULL AND room_id IS NULL)
     OR (status <> 'AWAITING_PLACEMENT' AND bed_id IS NOT NULL AND room_id IS NOT NULL))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id         INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  action     VARCHAR(60)  NOT NULL,
+  user_id    INT UNSIGNED NULL,
+  username   VARCHAR(60)  NOT NULL,
+  detail     VARCHAR(255) NULL,
+  created_at DATETIME     NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_audit_log_created (created_at),
+  CONSTRAINT fk_audit_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

@@ -101,6 +101,7 @@ const matrix = [
   ['PATCH', '/api/rooms/999999/amenities', [H], {}],
   ['PATCH', '/api/rooms/999999/status', [H], {}],
   ['DELETE', '/api/rooms/999999', [H]],
+  ['POST', '/api/admin/reset-demo', [H], {}],
   ['GET', '/api/patients', [A, N]],
   ['POST', '/api/patients', [A], {}],
   ['GET', '/api/admissions', [A, N]],

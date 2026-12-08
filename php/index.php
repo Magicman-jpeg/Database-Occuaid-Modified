@@ -9,6 +9,7 @@ require_once __DIR__ . '/validation.php';
 require_once __DIR__ . '/allocation.php';
 require_once __DIR__ . '/rooms.php';
 require_once __DIR__ . '/patients.php';
+require_once __DIR__ . '/demo.php';
 
 function route_id(array $m, int $i = 1): int
 {
@@ -52,6 +53,8 @@ function api_routes(): array
         ['PATCH', '#^/api/rooms/([^/]+)/amenities$#', $admin, fn(PDO $db, $m, $body) => rooms_set_amenities($db, route_id($m), $body)],
         ['PATCH', '#^/api/rooms/([^/]+)/status$#', $admin, fn(PDO $db, $m, $body) => rooms_set_status($db, route_id($m), $body)],
         ['DELETE', '#^/api/rooms/([^/]+)$#', $admin, fn(PDO $db, $m) => rooms_remove($db, route_id($m))],
+
+        ['POST', '#^/api/admin/reset-demo$#', $admin, fn(PDO $db, $m, $body, $user) => demo_reset($db, $user)],
 
         ['GET', '#^/api/patients$#', $clinical, fn(PDO $db) => patients_list($db, $_GET)],
         ['POST', '#^/api/patients$#', [ROLE_ADMITTING], fn(PDO $db, $m, $body, $user) => [201, patients_register($db, $user, $body)]],

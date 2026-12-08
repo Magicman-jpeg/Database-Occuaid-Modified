@@ -47,6 +47,8 @@ function toast(message, kind = 'ok') {
 }
 
 const USE_API = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.mode === 'api');
+// Reset Demo Data is offered only where the site declares a demo environment. The server checks again.
+const IS_DEMO = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.env === 'demo');
 
 async function api(method, path, body) {
   let res;
@@ -966,7 +968,10 @@ VIEWS.rooms = (main, token) => {
     <header class="page-header">
       <div><p class="eyebrow">Administration</p><h1 class="page-title">Room Management</h1>
         <p class="page-intro">Add rooms, edit amenities and set maintenance. Patient details are not shown here.</p></div>
-      <div class="page-actions"><button type="button" class="button button--primary" id="add-room">Add Room</button></div>
+      <div class="page-actions">
+        ${IS_DEMO ? '<button type="button" class="button button--danger-quiet" id="reset-demo">Reset Demo Data</button>' : ''}
+        <button type="button" class="button button--primary" id="add-room">Add Room</button>
+      </div>
     </header>
     <div class="table-wrap" role="region" aria-label="Rooms table" tabindex="0" style="margin-top:1.5rem">
       <table class="data-table"><thead><tr>
@@ -996,6 +1001,8 @@ VIEWS.rooms = (main, token) => {
     },
   };
   $('#add-room', main).addEventListener('click', () => addRoomDialog(() => view.refresh(true)));
+  const resetBtn = $('#reset-demo', main);
+  if (resetBtn) resetBtn.addEventListener('click', () => resetDemoDialog(() => view.refresh(true)));
   $('#rm-body', main).addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-act]');
     if (!btn || btn.disabled) return;
@@ -1124,6 +1131,55 @@ function removeRoomDialog(room, onDone) {
     if (r.handled) { dlg.close(false); return; }
     if (r.status === 200) { dlg.close(); toast(`Room ${room.room_number} ${r.data.result === 'deleted' ? 'deleted' : 'deactivated; history kept'}.`); onDone(); return; }
     setPending(btn, false, 'Remove Room');
+    setAlert(dlg.panel, 'err', esc(errMsg(r)));
+  });
+  $('[data-cancel]', dlg.panel).focus();
+}
+
+/** Two steps: read what is cleared and kept, then confirm. Admin only; the server enforces role and environment too. */
+function resetDemoDialog(onDone) {
+  const dlg = openDialog({
+    title: 'Reset Demo Data',
+    alert: true,
+    html: `
+      <div data-step="1">
+        <p class="modal-help"><strong>Cleared:</strong> all patients, admissions and bed placements, including placement history. Every bed becomes free.</p>
+        <p class="modal-help"><strong>Kept:</strong> rooms, room types, bed capacities, amenities, maintenance flags, user accounts and the audit log.</p>
+        <div class="form-actions">
+          <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+          <button type="button" class="button button--primary" id="reset-next">Continue</button>
+        </div>
+      </div>
+      <div data-step="2" hidden>
+        <p class="modal-help"><strong>This cannot be undone.</strong> All patient records will be deleted. The reset is recorded in the audit log under your name.</p>
+        <div data-alert></div>
+        <div class="form-actions">
+          <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+          <button type="button" class="button button--primary" id="reset-submit">Yes, reset demo data</button>
+        </div>
+      </div>`,
+  });
+  const step1 = $('[data-step="1"]', dlg.panel);
+  const step2 = $('[data-step="2"]', dlg.panel);
+  $$('[data-cancel]', dlg.panel).forEach((b) => b.addEventListener('click', () => dlg.close()));
+  $('#reset-next', dlg.panel).addEventListener('click', () => {
+    step1.hidden = true;
+    step2.hidden = false;
+    $('#reset-submit', dlg.panel).focus();
+  });
+  const btn = $('#reset-submit', dlg.panel);
+  btn.addEventListener('click', async () => {
+    setPending(btn, true, 'Resetting...');
+    const r = await api('POST', '/api/admin/reset-demo', {});
+    if (r.handled) { dlg.close(false); return; }
+    if (r.status === 200) {
+      const c = r.data.cleared;
+      dlg.close();
+      toast(`Demo data reset: ${c.patients} patients, ${c.admissions} admissions and ${c.placements} placements cleared.`);
+      onDone();
+      return;
+    }
+    setPending(btn, false, 'Yes, reset demo data');
     setAlert(dlg.panel, 'err', esc(errMsg(r)));
   });
   $('[data-cancel]', dlg.panel).focus();

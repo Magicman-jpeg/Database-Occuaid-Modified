@@ -111,3 +111,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_placements_one_open ON placements (admissio
 CREATE INDEX IF NOT EXISTS ix_placements_admission ON placements (admission_id);
 
 CREATE INDEX IF NOT EXISTS ix_placements_room ON placements (room_id);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  action     TEXT NOT NULL,
+  user_id    INTEGER NULL REFERENCES users (id) ON DELETE SET NULL,
+  username   TEXT NOT NULL,
+  detail     TEXT NULL,
+  created_at TEXT NOT NULL
+);
