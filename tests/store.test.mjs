@@ -389,5 +389,38 @@ check('reset clears session', r.status === 401);
 r = await anon.post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
 check('store re-seeds after reset', r.status === 200 && (await anon.get('/api/summary')).data.total_rooms === 32);
 
+// ---------------------------------------------------------------- login does not clobber concurrent writes
+{
+  const adm2 = await login('admitting');
+  const before = (await adm2.get('/api/patients')).data.length;
+  const subtle = globalThis.crypto.subtle;
+  const realDigest = subtle.digest.bind(subtle);
+  let injected = false;
+  subtle.digest = async (...args) => {
+    if (!injected) {
+      injected = true;
+      await register(adm2); // another tab writes while the login is hashing
+    }
+    return realDigest(...args);
+  };
+  const bad = await client().post('/api/auth/login', { username: 'admin', password: 'wrong-password' });
+  injected = false;
+  const good = await client().post('/api/auth/login', { username: 'supervisor', password: 'Supervisor2025!' });
+  subtle.digest = realDigest;
+  check('failed login still answers 401', bad.status === 401, show(bad));
+  check('successful login in a race still answers 200', good.status === 200, show(good));
+  check('concurrent write survives failed and successful logins', (await adm2.get('/api/patients')).data.length === before + 2);
+}
+
+// ---------------------------------------------------------------- storage write failures
+{
+  const adm3 = await login('admitting');
+  const realSet = local.setItem;
+  local.setItem = () => { throw new Error('QuotaExceededError'); };
+  const r2 = await adm3.post('/api/patients', person());
+  local.setItem = realSet;
+  check('storage write failure is 507 with a clear message', r2.status === 507 && /storage is full or unavailable/.test(r2.data.error), show(r2));
+}
+
 console.log(`\n${passed} passed, ${failed} failed (in-browser store)`);
 process.exit(failed ? 1 : 0);

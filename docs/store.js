@@ -138,7 +138,12 @@
     }
   }
   function writeState(s) {
-    storage('localStorage').setItem(STATE_KEY, JSON.stringify(s));
+    try {
+      storage('localStorage').setItem(STATE_KEY, JSON.stringify(s));
+    } catch (e) {
+      // Quota exceeded, storage disabled or private mode: say so instead of a generic server error.
+      throw new HttpError(507, 'Changes could not be saved: browser storage is full or unavailable. Free up space or leave private browsing, then try again.');
+    }
   }
 
   /** Create the seed on first use, or replace data written by an older version. */
@@ -734,12 +739,18 @@
     const digest = await hashPassword(user ? user.salt : 'occuaid-timing-pad', password);
     const valid = user !== null && digest === user.password_hash;
     if (!user || !valid || user.is_active !== 1) {
-      s.login_attempts = s.login_attempts.filter((a) => a.at > since);
-      s.login_attempts.push({ key, at: nowMs });
-      writeState(s); // failed attempts must persist even though the request fails
+      // Hashing yielded to other tabs, so apply the attempt to freshly read state, not the stale snapshot.
+      const fresh = readState();
+      if (!fresh) throw new Error('Stored data could not be read.');
+      fresh.login_attempts = fresh.login_attempts.filter((a) => a.at > since);
+      fresh.login_attempts.push({ key, at: nowMs });
+      writeState(fresh); // failed attempts must persist even though the request fails
       throw generic;
     }
-    s.login_attempts = s.login_attempts.filter((a) => a.key !== key && a.at > since);
+    const fresh = readState();
+    if (!fresh) throw new Error('Stored data could not be read.');
+    fresh.login_attempts = fresh.login_attempts.filter((a) => a.key !== key && a.at > since);
+    writeState(fresh);
     storage('sessionStorage').setItem(SESSION_KEY, JSON.stringify({ user_id: user.id, expires: nowMs + SESSION_SECONDS * 1000 }));
     return { user: publicUser(user) };
   }
@@ -809,7 +820,8 @@
       }
       const result = await handler(s, m, body, user, query);
       // Handlers run synchronously on the loaded state, so the write below is the whole transaction.
-      if (method !== 'GET' || path === '/api/auth/login') writeState(s);
+      // Login persists its own change to freshly read state (it awaits, so s may be stale by then).
+      if (method !== 'GET' && path !== '/api/auth/login') writeState(s);
       if (Array.isArray(result) && result.length === 2 && Number.isInteger(result[0])) return { status: result[0], data: result[1] };
       return { status: 200, data: result };
     }
