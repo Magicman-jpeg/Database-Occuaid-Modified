@@ -20,6 +20,7 @@
   const SESSION_SECONDS = 8 * 3600;
   const LOGIN_MAX_FAILURES = 5;
   const LOGIN_LOCK_SECONDS = 30;
+  const LOGIN_WINDOW_SECONDS = 900;
   const KID_AGE_CUTOFF = 13;
   // Whether Private rooms are open to contagious or critical patients. One switch for the policy.
   const PRIVATE_PERMITTED_FOR_FLAGGED = true;
@@ -813,9 +814,9 @@
     return { user, key: user ? `u${user.id}` : `n${(await sha256(ident)).slice(0, 40)}` };
   }
 
-  /** Seconds left on the lock, 0 when not locked: 5 consecutive failures lock for LOGIN_LOCK_SECONDS from the latest one. */
+  /** Seconds left on the lock, 0 when not locked. Read-only. Only failures from the last LOGIN_WINDOW_SECONDS count; 5 of them lock for LOGIN_LOCK_SECONDS from the latest. */
   function lockRemaining(s, key, nowMs) {
-    const mine = s.login_attempts.filter((a) => a.key === key);
+    const mine = s.login_attempts.filter((a) => a.key === key && a.at >= nowMs - LOGIN_WINDOW_SECONDS * 1000);
     if (mine.length < LOGIN_MAX_FAILURES) return 0;
     const lastAt = Math.max(...mine.map((a) => a.at));
     const remaining = Math.ceil((lastAt + LOGIN_LOCK_SECONDS * 1000 - nowMs) / 1000);
@@ -847,7 +848,8 @@
       // Hashing yielded to other tabs, so apply the attempt to freshly read state, not the stale snapshot.
       const fresh = readState();
       if (!fresh) throw new Error('Stored data could not be read.');
-      // A lock that has run out starts a new count.
+      // Purge rows past the window for every key; a lock that has run out starts a new count.
+      fresh.login_attempts = fresh.login_attempts.filter((a) => a.at >= nowMs - LOGIN_WINDOW_SECONDS * 1000);
       if (fresh.login_attempts.filter((a) => a.key === key).length >= LOGIN_MAX_FAILURES && !lockRemaining(fresh, key, nowMs)) {
         fresh.login_attempts = fresh.login_attempts.filter((a) => a.key !== key);
       }

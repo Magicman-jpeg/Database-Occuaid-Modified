@@ -11,6 +11,7 @@ const SESSION_COOKIE = 'occuaid_session';
 const SESSION_SECONDS = 8 * 3600;
 const LOGIN_MAX_FAILURES = 5;
 const LOGIN_LOCK_SECONDS = 30;
+const LOGIN_WINDOW_SECONDS = 900;
 
 function auth_session_user(PDO $db): ?array
 {
@@ -83,20 +84,30 @@ function auth_ident(mixed $raw): string
 }
 
 /**
- * Seconds left on the lock for this key, 0 when not locked. The lock is 5 consecutive failures,
- * then LOGIN_LOCK_SECONDS from the latest failure. Once it has run out the count starts again.
+ * Seconds left on the lock for this key, 0 when not locked. Read-only. Only failures from the last
+ * LOGIN_WINDOW_SECONDS count, so old isolated failures age out. 5 of them lock for LOGIN_LOCK_SECONDS
+ * from the latest one; once that has run out the count starts again (see auth_record_failure).
  */
 function auth_lock_remaining(PDO $db, string $key, DateTimeImmutable $now): int
 {
-    $row = q($db, 'SELECT COUNT(*) AS n, MAX(attempted_at) AS last_at FROM login_attempts WHERE username = ?', [$key])->fetch();
+    $cutoff = $now->modify('-' . LOGIN_WINDOW_SECONDS . ' seconds')->format('Y-m-d H:i:s');
+    $row = q($db, 'SELECT COUNT(*) AS n, MAX(attempted_at) AS last_at FROM login_attempts WHERE username = ? AND attempted_at >= ?', [$key, $cutoff])->fetch();
     if ((int)$row['n'] < LOGIN_MAX_FAILURES) return 0;
     $lastAt = new DateTimeImmutable((string)$row['last_at'], new DateTimeZone('Asia/Manila'));
     $remaining = $lastAt->getTimestamp() + LOGIN_LOCK_SECONDS - $now->getTimestamp();
-    if ($remaining <= 0) {
+    return $remaining > 0 ? min($remaining, LOGIN_LOCK_SECONDS) : 0;
+}
+
+/** Writes one failure. Purges rows past the window for every key, and this key's rows when its lock has run out. */
+function auth_record_failure(PDO $db, string $key, DateTimeImmutable $now): void
+{
+    $cutoff = $now->modify('-' . LOGIN_WINDOW_SECONDS . ' seconds')->format('Y-m-d H:i:s');
+    q($db, 'DELETE FROM login_attempts WHERE attempted_at < ?', [$cutoff]);
+    $n = (int)q($db, 'SELECT COUNT(*) FROM login_attempts WHERE username = ?', [$key])->fetchColumn();
+    if ($n >= LOGIN_MAX_FAILURES && auth_lock_remaining($db, $key, $now) === 0) {
         q($db, 'DELETE FROM login_attempts WHERE username = ?', [$key]);
-        return 0;
     }
-    return min($remaining, LOGIN_LOCK_SECONDS);
+    q($db, 'INSERT INTO login_attempts (username, attempted_at) VALUES (?, ?)', [$key, $now->format('Y-m-d H:i:s')]);
 }
 
 function auth_locked_error(int $seconds): HttpError
@@ -135,7 +146,7 @@ function auth_login(PDO $db, array $body): array
     $valid = password_verify($password, $user ? $user['password_hash'] : $dummy);
 
     if (!$user || !$valid || (int)$user['is_active'] !== 1) {
-        q($db, 'INSERT INTO login_attempts (username, attempted_at) VALUES (?, ?)', [$throttleKey, $now->format('Y-m-d H:i:s')]);
+        auth_record_failure($db, $throttleKey, $now);
         $remaining = auth_lock_remaining($db, $throttleKey, $now);
         throw $remaining > 0 ? auth_locked_error($remaining) : $generic;
     }

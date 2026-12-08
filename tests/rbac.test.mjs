@@ -80,6 +80,26 @@ check('lockout status for an unknown name looks like any other', r.status === 20
 r = await anon.get('/api/auth/lockout');
 check('lockout status without a name is not locked', r.status === 200 && r.data.locked === false, show(r));
 
+// stale failures age out: 4 failures, then a long idle gap, then more failures
+{
+  const u = ACCOUNTS.admitting.username;
+  let x;
+  for (let i = 0; i < 4; i++) x = await client().post('/api/auth/login', { username: u, password: 'stale' + i });
+  check('stale: 4 failures are still 401', x.status === 401, show(x));
+  later(1000);
+  x = await client().post('/api/auth/login', { username: u, password: 'stale-fifth' });
+  check('stale: a failure after a long idle gap is 401, not a lock', x.status === 401, show(x));
+  x = await client().get(`/api/auth/lockout?username=${u}`);
+  check('stale: status is not locked after the idle gap', x.status === 200 && x.data.locked === false, show(x));
+  for (let i = 0; i < 3; i++) x = await client().post('/api/auth/login', { username: u, password: 'fresh' + i });
+  check('stale: 4 failures inside the window are still 401', x.status === 401, show(x));
+  x = await client().post('/api/auth/login', { username: u, password: 'fresh-last' });
+  check('stale: 5 failures inside the window still lock (429)', x.status === 429 && x.data.retry_after_seconds <= 30, show(x));
+  later(40);
+  x = await client().post('/api/auth/login', { username: u, password: ACCOUNTS.admitting.password });
+  check('stale: signs in once the lock has run out', x.status === 200, show(x));
+}
+
 // ---- CSRF guard
 const nurse = await login('supervisor');
 r = await nurse.call('POST', '/api/auth/logout', {}, { 'X-Requested-With': '' });

@@ -182,6 +182,26 @@ for (const role of Object.keys(ACCOUNTS)) {
 r = await anon.get('/api/auth/lockout?username=nobody');
 check('lockout status is public and clear for an unknown name', r.status === 200 && r.data.locked === false, show(r));
 
+// stale failures age out: 4 failures, then a long idle gap, then more failures
+{
+  const u = ACCOUNTS.admitting[0];
+  let x;
+  for (let i = 0; i < 4; i++) x = await client().post('/api/auth/login', { username: u, password: 'stale' + i });
+  check('stale: 4 failures are still 401', x.status === 401, show(x));
+  offset += 1000000;
+  x = await client().post('/api/auth/login', { username: u, password: 'stale-fifth' });
+  check('stale: a failure after a long idle gap is 401, not a lock', x.status === 401, show(x));
+  x = await client().get(`/api/auth/lockout?username=${u}`);
+  check('stale: status is not locked after the idle gap', x.status === 200 && x.data.locked === false, show(x));
+  for (let i = 0; i < 3; i++) x = await client().post('/api/auth/login', { username: u, password: 'fresh' + i });
+  check('stale: 4 failures inside the window are still 401', x.status === 401, show(x));
+  x = await client().post('/api/auth/login', { username: u, password: 'fresh-last' });
+  check('stale: 5 failures inside the window still lock (429)', x.status === 429 && x.data.retry_after_seconds <= 30, show(x));
+  offset += 40000;
+  x = await client().post('/api/auth/login', { username: u, password: ACCOUNTS.admitting[1] });
+  check('stale: signs in once the lock has run out', x.status === 200, show(x));
+}
+
 // ---------------------------------------------------------------- seed
 let rooms = (await nurse.get('/api/rooms')).data;
 check('seed: 32 rooms and 68 beds', rooms.length === 32 && rooms.reduce((n, x) => n + x.beds.length, 0) === 68);

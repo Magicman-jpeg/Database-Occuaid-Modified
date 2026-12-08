@@ -55,7 +55,9 @@ CREATE TABLE IF NOT EXISTS rooms (
   id             INT UNSIGNED NOT NULL AUTO_INCREMENT,
   room_number    VARCHAR(20)  NOT NULL,
   -- Normalised key (trimmed, lower-case). Unique across active and removed rooms, so a used number is never reused.
-  -- Existing database: ALTER TABLE rooms ADD COLUMN room_number_key VARCHAR(20) GENERATED ALWAYS AS (LOWER(TRIM(room_number))) STORED, ADD UNIQUE KEY uq_rooms_number_key (room_number_key), DROP INDEX uq_rooms_number;
+  -- Existing database: first run this pre-check, it must return no rows (each row is a clash to rename by hand):
+  --   SELECT LOWER(TRIM(room_number)) AS k, COUNT(*) FROM rooms GROUP BY k HAVING COUNT(*) > 1;
+  -- Then: ALTER TABLE rooms ADD COLUMN room_number_key VARCHAR(20) GENERATED ALWAYS AS (LOWER(TRIM(room_number))) STORED, ADD UNIQUE KEY uq_rooms_number_key (room_number_key), DROP INDEX uq_rooms_number;
   room_number_key VARCHAR(20) GENERATED ALWAYS AS (LOWER(TRIM(room_number))) STORED,
   room_type_id   INT UNSIGNED NOT NULL,
   bed_capacity   TINYINT UNSIGNED NOT NULL,
