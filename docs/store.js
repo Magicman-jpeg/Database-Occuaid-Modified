@@ -11,7 +11,8 @@
 (function (root) {
   const STATE_KEY = 'occuaid.state';
   const SESSION_KEY = 'occuaid.session';
-  const DATA_VERSION = 1;
+  // Version 2 introduced the populated demo dataset. Older data (empty) is replaced on first load.
+  const DATA_VERSION = 2;
 
   const ROLE_ADMITTING = 'admitting_staff';
   const ROLE_NURSE = 'supervisor_nurse';
@@ -38,17 +39,20 @@
   // Replaceable clock (milliseconds) so tests can move past the sign-in lock without waiting.
   let clock = () => Date.now();
 
+  // Set only while the demo dataset is built, so the real rule functions stamp seeded rows in the past.
+  let seedClock = null;
+
   const manilaFmt = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
   });
   /** 'YYYY-MM-DD HH:MM:SS' in Asia/Manila. */
-  function nowManila(ms = Date.now()) {
+  function nowManila(ms = (seedClock || Date.now)()) {
     const p = {};
     for (const part of manilaFmt.formatToParts(new Date(ms))) p[part.type] = part.value;
     return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
   }
-  const todayManila = () => nowManila().slice(0, 10);
+  const todayManila = () => nowManila(Date.now()).slice(0, 10);
 
   function ageOf(birthDate) {
     const [by, bm, bd] = birthDate.split('-').map(Number);
@@ -77,23 +81,24 @@
 
   // ------------------------------------------------------------------ seed and persistence
 
+  const AMEN_ICU = 'Medical equipment and essential facilities';
+  const AMEN_PRIV = 'Television, couch, private comfort room';
+  const AMEN_WARD = 'Chairs, common comfort room';
+  const AMEN_SEMI = 'Couch, common comfort room';
+  // name, category, ward_kind, beds, amenities, isolation, prefix, first number, count
+  const ROOM_TYPE_SEED = [
+    ['ICU Single', 'ICU', null, 1, AMEN_ICU, 0, 'ICU-S', 1, 3],
+    ['ICU Three-Bed', 'ICU', null, 3, AMEN_ICU, 0, 'ICU-T', 1, 3],
+    ['Isolation', 'ISOLATION', null, 1, AMEN_PRIV, 1, 'ISO-', 1, 2],
+    ['Private', 'PRIVATE', null, 1, AMEN_PRIV, 0, 'PVT-', 101, 10],
+    ['Male Ward', 'WARD', 'MALE', 4, AMEN_WARD, 0, 'MW-', 1, 2],
+    ['Female Ward', 'WARD', 'FEMALE', 4, AMEN_WARD, 0, 'FW-', 1, 2],
+    ['Girl Kid Ward', 'WARD', 'GIRL_KID', 4, AMEN_WARD, 0, 'GW-', 1, 2],
+    ['Boy Kid Ward', 'WARD', 'BOY_KID', 4, AMEN_WARD, 0, 'BW-', 1, 2],
+    ['Semi-Private', 'SEMI_PRIVATE', null, 2, AMEN_SEMI, 0, 'SP-', 1, 6],
+  ];
+
   async function seedState() {
-    const icu = 'Medical equipment and essential facilities';
-    const priv = 'Television, couch, private comfort room';
-    const ward = 'Chairs, common comfort room';
-    const semi = 'Couch, common comfort room';
-    // name, category, ward_kind, beds, amenities, isolation, prefix, first number, count
-    const types = [
-      ['ICU Single', 'ICU', null, 1, icu, 0, 'ICU-S', 1, 3],
-      ['ICU Three-Bed', 'ICU', null, 3, icu, 0, 'ICU-T', 1, 3],
-      ['Isolation', 'ISOLATION', null, 1, priv, 1, 'ISO-', 1, 2],
-      ['Private', 'PRIVATE', null, 1, priv, 0, 'PVT-', 101, 10],
-      ['Male Ward', 'WARD', 'MALE', 4, ward, 0, 'MW-', 1, 2],
-      ['Female Ward', 'WARD', 'FEMALE', 4, ward, 0, 'FW-', 1, 2],
-      ['Girl Kid Ward', 'WARD', 'GIRL_KID', 4, ward, 0, 'GW-', 1, 2],
-      ['Boy Kid Ward', 'WARD', 'BOY_KID', 4, ward, 0, 'BW-', 1, 2],
-      ['Semi-Private', 'SEMI_PRIVATE', null, 2, semi, 0, 'SP-', 1, 6],
-    ];
     const now = nowManila();
     const s = {
       version: DATA_VERSION,
@@ -112,11 +117,12 @@
         password_hash: await hashPassword(salt, password), is_active: 1, created_at: now,
       });
     }
-    for (const [name, category, ward_kind, beds, amen, iso, prefix, first, count] of types) {
+    for (const [name, category, ward_kind, beds, amen, iso, prefix, first, count] of ROOM_TYPE_SEED) {
       const t = { id: ++s.seq.room_type, name, category, ward_kind, default_beds: beds, default_amenities: amen, is_isolation_unit: iso };
       s.room_types.push(t);
-      for (let i = 0; i < count; i++) addRoom(s, prefix + (first + i), t.id, beds, amen, now);
+      for (let i = 0; i < count; i++) addRoom(s, prefix + (first + i), t.id, beds, amen, now).seed_key = prefix + (first + i);
     }
+    seedDemoData(s);
     return s;
   }
 
@@ -128,6 +134,105 @@
     s.rooms.push(room);
     for (let b = 1; b <= beds; b++) s.beds.push({ id: ++s.seq.bed, room_id: room.id, bed_number: b });
     return room;
+  }
+
+
+  // ------------------------------------------------------------------ demo dataset
+
+  // Rooms kept empty and flagged Under Maintenance in the demo dataset.
+  const DEMO_MAINTENANCE = ['PVT-109', 'SP-6'];
+
+  /**
+   * name, sex, age in years, contact, flags, then the story as [days ago, hours, action, room, bed?] steps.
+   * Actions: register, assign, move, discharge. register with 'again' is a readmission.
+   * Every step goes through the real rule functions, so a seeded placement can never break a rule.
+   */
+  const DEMO_PATIENTS = [
+    // Active (10)
+    ['Ramon', 'Dela Cruz', 'M', 66, 40, '09171230001', { critical: 1 }, [[4, 3, 'register'], [4, 2, 'assign', 'ICU-S1', 1]]],
+    ['Lourdes', 'Santos', 'F', 75, 200, '09171230002', { critical: 1 }, [[5, 5, 'register'], [5, 4, 'assign', 'ICU-T1', 1]]],
+    ['Eduardo', 'Bautista', 'M', 53, 120, '09171230003', { critical: 1 }, [[2, 6, 'register'], [2, 5, 'assign', 'ICU-T1', 2]]],
+    ['Marites', 'Villanueva', 'F', 34, 75, '09171230004', { contagious: 1 }, [[3, 8, 'register'], [3, 7, 'assign', 'ISO-1', 1]]],
+    ['Jose', 'Mendoza', 'M', 40, 15, '09171230005', {}, [[3, 9, 'register'], [3, 8, 'assign', 'PVT-101', 1], [1, 6, 'move', 'MW-1', 1]]],
+    ['Carlo', 'Aquino', 'M', 28, 160, '09171230006', {}, [[2, 4, 'register'], [2, 3, 'assign', 'MW-1', 2]]],
+    ['Angelica', 'Reyes', 'F', 45, 90, '09171230007', {}, [[1, 9, 'register'], [1, 8, 'assign', 'FW-1', 1]]],
+    ['Mika', 'Dizon', 'F', 8, 30, '09171230008', {}, [[2, 10, 'register'], [2, 9, 'assign', 'GW-1', 1]]],
+    ['Paolo', 'Garcia', 'M', 59, 250, '09171230009', {}, [[6, 2, 'register'], [6, 1, 'assign', 'PVT-102', 1]]],
+    ['Teresita', 'Cruz', 'F', 87, 20, '09171230010', {}, [[4, 6, 'register'], [4, 5, 'assign', 'SP-1', 1]]],
+    // Awaiting placement (4); Nestor is a readmission, his first stay is below
+    ['Nestor', 'Pascual', 'M', 50, 60, '09171230011', {}, [
+      [6, 2, 'register'], [6, 1, 'assign', 'PVT-103', 1], [5, 4, 'move', 'SP-3', 1], [3, 5, 'discharge'],
+      [0, 5, 'register', 'again'],
+    ]],
+    ['Rosario', 'Navarro', 'F', 24, 140, '09171230012', {}, [[0, 3, 'register']]],
+    ['Joshua', 'Lim', 'M', 10, 100, '09171230013', {}, [[1, 2, 'register']]],
+    ['Gloria', 'Ramos', 'F', 63, 10, '09171230014', { critical: 1 }, [[0, 1, 'register']]],
+    // Discharged history (5)
+    ['Felicidad', 'Ocampo', 'F', 71, 180, '09171230015', {}, [[6, 6, 'register'], [6, 5, 'assign', 'FW-2', 1], [2, 4, 'discharge']]],
+    ['Antonio', 'Salazar', 'M', 37, 50, '09171230016', { contagious: 1 }, [[5, 9, 'register'], [5, 8, 'assign', 'ISO-2', 1], [1, 11, 'discharge']]],
+    ['Rhea', 'Castillo', 'F', 58, 220, '09171230017', { critical: 1 }, [[6, 10, 'register'], [6, 9, 'assign', 'ICU-S2', 1], [4, 6, 'discharge']]],
+    ['Miguel', 'Fernandez', 'M', 31, 110, '09171230018', {}, [[5, 3, 'register'], [5, 2, 'assign', 'PVT-104', 1], [4, 3, 'move', 'MW-2', 1], [3, 2, 'discharge']]],
+    ['Liza', 'Soriano', 'F', 6, 45, '09171230019', {}, [[4, 8, 'register'], [4, 7, 'assign', 'GW-2', 1], [2, 9, 'discharge']]],
+  ];
+
+  /** Birth date that gives exactly `years` of age today, `extraDays` after the last birthday (stays stable as years pass). */
+  function demoBirth(years, extraDays) {
+    const [y, m, d] = todayManila().split('-').map(Number);
+    const dt = new Date(Date.UTC(y - years, m - 1, d - extraDays));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  /** The seeded room, re-created or reactivated if an administrator removed it since the last reset. */
+  function demoRoom(s, key) {
+    let room = s.rooms.find((r) => r.seed_key === key);
+    if (!room) {
+      const [name, , , beds, amen] = ROOM_TYPE_SEED.find((t) => key.startsWith(t[6]));
+      const type = s.room_types.find((t) => t.name === name);
+      room = addRoom(s, key, type.id, beds, amen, nowManila(Date.now()));
+      room.seed_key = key;
+    }
+    room.is_active = 1;
+    return room;
+  }
+
+  /**
+   * Clear patients, admissions and placements, then rebuild the sample population through the real
+   * rule functions with the clock set in the past. Rooms, users and the audit log are not touched here.
+   * Maintenance flags return to the seeded ones.
+   */
+  function seedDemoData(s) {
+    const admitting = s.users.find((u) => u.role === ROLE_ADMITTING);
+    const nurse = s.users.find((u) => u.role === ROLE_NURSE);
+    s.patients = [];
+    s.admissions = [];
+    s.placements = [];
+    s.seq.patient = s.seq.admission = s.seq.placement = 0;
+    for (const r of s.rooms) r.is_maintenance = 0; // maintenance would block seeded placements; flags are applied last
+    const base = Date.now();
+    try {
+      for (const [first, last, sex, age, extraDays, contact, flags, steps] of DEMO_PATIENTS) {
+        const body = {
+          first_name: first, last_name: last, sex, birth_date: demoBirth(age, extraDays), contact_number: contact,
+          is_contagious: !!flags.contagious, is_critical: !!flags.critical,
+        };
+        let admissionId = null;
+        for (const [days, hours, action, roomKey, bed] of steps) {
+          seedClock = () => base - ((days * 24 + hours) * 3600 - 17 * 60) * 1000;
+          if (action === 'register') {
+            admissionId = patientsRegister(s, admitting, roomKey === 'again' ? { ...body, confirm_duplicate: true } : body).admission_id;
+          } else if (action === 'discharge') {
+            admissionsDischarge(s, admissionId);
+          } else {
+            const room = demoRoom(s, roomKey);
+            const target = { room_id: room.id, bed_id: s.beds.find((b) => b.room_id === room.id && b.bed_number === bed).id };
+            (action === 'assign' ? admissionsAssign : admissionsMove)(s, nurse, admissionId, target);
+          }
+        }
+      }
+    } finally {
+      seedClock = null;
+    }
+    for (const key of DEMO_MAINTENANCE) demoRoom(s, key).is_maintenance = 1;
   }
 
   const storage = (name) => root[name];
@@ -871,22 +976,21 @@
   /** True when this deployment declares itself a demo (docs/config.js: env: 'demo'). Mirrors OCCUAID_ENV=demo in PHP. */
   const isDemoEnv = () => String((root.OCCUAID_CONFIG && root.OCCUAID_CONFIG.env) || '').trim().toLowerCase() === 'demo';
 
-  /** Clear patients, admissions and placements. Rooms, types, amenities, maintenance flags, users and the audit log stay. */
+  /** Restore the sample dataset: patients, admissions, placements and maintenance flags. Rooms, types, amenities, users and the audit log stay. */
   function demoReset(s, user) {
     if (!isDemoEnv()) {
       throw new HttpError(403, 'Reset is disabled: this site is not a demo environment (config env is not "demo").');
     }
     const cleared = { placements: s.placements.length, admissions: s.admissions.length, patients: s.patients.length };
     const at = nowManila(clock());
-    s.placements = [];
-    s.admissions = [];
-    s.patients = [];
+    seedDemoData(s);
+    const restored = { placements: s.placements.length, admissions: s.admissions.length, patients: s.patients.length };
     s.audit_log = s.audit_log || [];
     s.audit_log.push({
       id: s.audit_log.length + 1, action: 'reset_demo_data', user_id: user.id, username: user.username, created_at: at,
-      detail: `Cleared ${cleared.patients} patients, ${cleared.admissions} admissions, ${cleared.placements} placements.`,
+      detail: `Cleared ${cleared.patients} patients, ${cleared.admissions} admissions, ${cleared.placements} placements. Restored the sample dataset: ${restored.patients} patients, ${restored.admissions} admissions, ${restored.placements} placements.`,
     });
-    return { ok: true, cleared, reset_at: at, reset_by: user.username };
+    return { ok: true, cleared, restored, reset_at: at, reset_by: user.username };
   }
 
   // ------------------------------------------------------------------ routes

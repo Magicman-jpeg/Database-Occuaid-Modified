@@ -1143,15 +1143,15 @@ function resetDemoDialog(onDone) {
     alert: true,
     html: `
       <div data-step="1">
-        <p class="modal-help"><strong>Cleared:</strong> all patients, admissions and bed placements, including placement history. Every bed becomes free.</p>
-        <p class="modal-help"><strong>Kept:</strong> rooms, room types, bed capacities, amenities, maintenance flags, user accounts and the audit log.</p>
+        <p class="modal-help"><strong>Restored:</strong> the sample dataset. Current patients, admissions and bed placements, including placement history, are replaced, and maintenance flags return to their sample values.</p>
+        <p class="modal-help"><strong>Kept:</strong> rooms, room types, bed capacities, amenities, user accounts and the audit log.</p>
         <div class="form-actions">
           <button type="button" class="button button--secondary" data-cancel>Cancel</button>
           <button type="button" class="button button--primary" id="reset-next">Continue</button>
         </div>
       </div>
       <div data-step="2" hidden>
-        <p class="modal-help"><strong>This cannot be undone.</strong> All patient records will be deleted. The reset is recorded in the audit log under your name.</p>
+        <p class="modal-help"><strong>This cannot be undone.</strong> Current patient records and maintenance changes will be replaced by the sample dataset. The reset is recorded in the audit log under your name.</p>
         <div data-alert></div>
         <div class="form-actions">
           <button type="button" class="button button--secondary" data-cancel>Cancel</button>
@@ -1174,8 +1174,11 @@ function resetDemoDialog(onDone) {
     if (r.handled) { dlg.close(false); return; }
     if (r.status === 200) {
       const c = r.data.cleared;
+      const n = r.data.restored;
       dlg.close();
-      toast(`Demo data reset: ${c.patients} patients, ${c.admissions} admissions and ${c.placements} placements cleared.`);
+      toast(n
+        ? `Demo data reset: sample dataset restored (${n.patients} patients, ${n.admissions} admissions).`
+        : `Demo data reset: ${c.patients} patients, ${c.admissions} admissions and ${c.placements} placements cleared.`);
       onDone();
       return;
     }

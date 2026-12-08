@@ -108,6 +108,108 @@ const adm = await login('admitting');
 const nurse = await login('supervisor');
 const admin = await login('admin');
 
+// ---------------------------------------------------------------- demo dataset (fresh store)
+const manilaNow = () => {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date())) p[x.type] = x.value;
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+};
+const manilaMs = (s) => Date.parse(s.replace(' ', 'T') + '+08:00');
+const DAY = 86400000;
+/** What the seeded state must look like, checked from the stored document and the public API. */
+async function demoDatasetChecks(label, nurseC) {
+  const st = JSON.parse(local.getItem(store.STATE_KEY));
+  const adms = (await nurseC.get('/api/admissions')).data;
+  const by = (s) => adms.filter((a) => a.status === s);
+  check(`${label}: 8 to 12 active patients`, by('ADMITTED').length >= 8 && by('ADMITTED').length <= 12, String(by('ADMITTED').length));
+  check(`${label}: 3 to 5 awaiting placement`, by('AWAITING_PLACEMENT').length >= 3 && by('AWAITING_PLACEMENT').length <= 5, String(by('AWAITING_PLACEMENT').length));
+  const patients = (await nurseC.get('/api/patients')).data;
+  const history = patients.filter((p) => p.status === 'DISCHARGED');
+  check(`${label}: 4 to 6 discharged history patients`, history.length >= 4 && history.length <= 6, String(history.length));
+  const readmitted = patients.filter((p) => p.admissions_count === 2);
+  check(`${label}: a readmitted patient has two admissions`, readmitted.length >= 1);
+  const h = (await nurseC.get(`/api/patients/${readmitted[0].id}/history`)).data;
+  const firstPl = (await nurseC.get(`/api/admissions/${h[0].admission_id}/placements`)).data.map((x) => x.status);
+  check(`${label}: readmission history is Moved then Discharged, then a new open episode`,
+    h.length === 2 && h[0].status === 'DISCHARGED' && h[1].status !== 'DISCHARGED' && firstPl.join() === 'MOVED,DISCHARGED', JSON.stringify([h.map((x) => x.status), firstPl]));
+  check(`${label}: an active admission has been moved`, by('ADMITTED').some((a) => a.moved_count >= 1));
+  const nurseRooms = (await nurseC.get('/api/rooms')).data;
+  const kidInKidWard = by('ADMITTED').some((a) => a.patient.age < 13 && /Kid Ward/.test(a.room_type));
+  check(`${label}: a child under 13 is in a kid ward`, kidInKidWard);
+  const statuses = new Set(nurseRooms.map((x) => x.status));
+  check(`${label}: Capacity shows Available, Near Full, Full and Under Maintenance`, ['Available', 'Near Full', 'Full', 'Under Maintenance'].every((x) => statuses.has(x)), [...statuses].join());
+  const maint = nurseRooms.filter((x) => x.status === 'Under Maintenance');
+  check(`${label}: 1 or 2 rooms under maintenance and they are empty`, maint.length >= 1 && maint.length <= 2 && maint.every((x) => x.occupied === 0));
+  const cats = new Set(by('ADMITTED').map((a) => nurseRooms.find((x) => x.room_number === a.room_number).category));
+  check(`${label}: active patients spread across ICU, Private, Isolation, Semi-Private and Wards`, ['ICU', 'PRIVATE', 'ISOLATION', 'SEMI_PRIVATE', 'WARD'].every((c) => cats.has(c)), [...cats].join());
+  check(`${label}: names are unique and contact numbers are valid mobile numbers`,
+    new Set(patients.map((p) => p.first_name + p.last_name)).size === patients.length && patients.every((p) => /^09\d{9}$/.test(p.contact_number)));
+
+  // Every placement obeys the placement policy (restated here, independent of the store code).
+  const typeOf = (roomId) => st.room_types.find((x) => x.id === st.rooms.find((r) => r.id === roomId).room_type_id);
+  let policyOk = true;
+  const bad = [];
+  for (const pl of st.placements.filter((x) => x.room_id !== null)) {
+    const a = st.admissions.find((x) => x.id === pl.admission_id);
+    const p = st.patients.find((x) => x.id === a.patient_id);
+    const ty = typeOf(pl.room_id);
+    const allowed = p.is_contagious && p.is_critical ? ['ISOLATION', 'ICU', 'PRIVATE']
+      : p.is_contagious ? ['ISOLATION', 'PRIVATE'] : p.is_critical ? ['ICU', 'PRIVATE'] : ['PRIVATE', 'SEMI_PRIVATE', 'WARD'];
+    let ok = allowed.includes(ty.category);
+    if (ty.category === 'WARD') ok = ok && (['FEMALE', 'GIRL_KID'].includes(ty.ward_kind) ? 'F' : 'M') === p.sex;
+    if (!ok) { policyOk = false; bad.push(`${p.last_name}@${ty.name}`); }
+  }
+  check(`${label}: every seeded placement satisfies the sex, contagious, critical and routine rules`, policyOk, bad.join());
+  const roomsMix = st.placements.filter((x) => x.status === 'ACTIVE').reduce((m, pl) => {
+    const p = st.patients.find((x) => x.id === st.admissions.find((a) => a.id === pl.admission_id).patient_id);
+    (m[pl.room_id] ||= new Set()).add(p.is_contagious);
+    return m;
+  }, {});
+  check(`${label}: no room mixes contagious and non-contagious patients`, Object.values(roomsMix).every((x) => x.size === 1));
+  check(`${label}: one open placement per bed and per admission`,
+    new Set(st.placements.filter((x) => x.status === 'ACTIVE').map((x) => x.bed_id)).size === st.placements.filter((x) => x.status === 'ACTIVE').length
+    && st.admissions.every((a) => st.placements.filter((x) => x.admission_id === a.id && ['ACTIVE', 'AWAITING_PLACEMENT'].includes(x.status)).length === (a.status === 'DISCHARGED' ? 0 : 1)));
+
+  // Timestamps: Asia/Manila, in the past, recent, and chronological per admission.
+  const now = manilaMs(manilaNow());
+  const fmt = (v) => v === null || /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(v);
+  let chrono = true;
+  for (const a of st.admissions) {
+    const pls = st.placements.filter((x) => x.admission_id === a.id).sort((x, y) => x.id - y.id);
+    const times = [a.admitted_at, ...pls.flatMap((x) => [x.status === 'AWAITING_PLACEMENT' ? null : x.placed_at, x.ended_at]), a.discharged_at].filter((v) => v);
+    chrono = chrono && times.every(fmt) && times.every((v, i) => i === 0 || manilaMs(v) >= manilaMs(times[i - 1])) && times.every((v) => manilaMs(v) <= now);
+  }
+  check(`${label}: timestamps are Manila format, not in the future and chronological per admission`, chrono);
+  const ageDays = (v) => (now - manilaMs(v)) / DAY;
+  check(`${label}: current admissions are 0 to 6 days old, discharges 1 to 5 days ago`,
+    st.admissions.filter((a) => a.status !== 'DISCHARGED').every((a) => ageDays(a.admitted_at) >= 0 && ageDays(a.admitted_at) <= 6.5)
+    && st.admissions.filter((a) => a.status === 'DISCHARGED').every((a) => ageDays(a.discharged_at) >= 1 && ageDays(a.discharged_at) <= 5.5));
+  const mv = st.placements.filter((x) => x.status === 'MOVED' && ageDays(x.ended_at) < 2);
+  check(`${label}: a recent move happened about a day ago`, mv.length >= 1);
+  return JSON.stringify([st.patients.map((p) => [p.first_name, p.last_name, p.birth_date, p.sex, p.contact_number, p.is_contagious, p.is_critical]),
+    st.admissions.map((a) => [a.patient_id, a.status]), st.placements.map((x) => [x.admission_id, x.room_id, x.bed_id, x.status]),
+    st.rooms.filter((x) => x.is_maintenance).map((x) => x.seed_key)]);
+}
+let freshFingerprint = '';
+{
+  const n = await login('supervisor');
+  const fp = JSON.parse(local.getItem(store.STATE_KEY));
+  check('fresh store: state version is 2', fp.version === 2);
+  freshFingerprint = (await demoDatasetChecks('fresh store', n)).replace(/"(\d{4}-\d\d-\d\d)"/g, '"d"');
+  const adminD = await login('admin');
+  const sumD = (await adminD.get('/api/summary')).data;
+  check('fresh store: summary counts match the dataset', sumD.awaiting_placement === 4 && sumD.occupied_beds === 10 && sumD.maintenance_beds >= 1, JSON.stringify(sumD));
+}
+/** Test setup: the pre-dataset empty start (no patients, no maintenance) that the older tests were written against. */
+function clearDemoData() {
+  const st = JSON.parse(local.getItem(store.STATE_KEY));
+  Object.assign(st, { patients: [], admissions: [], placements: [] });
+  st.seq.patient = st.seq.admission = st.seq.placement = 0;
+  for (const x of st.rooms) x.is_maintenance = 0;
+  local.setItem(store.STATE_KEY, JSON.stringify(st));
+}
+clearDemoData();
+
 const matrix = [
   ['GET', '/api/summary', ['admitting', 'supervisor', 'admin']],
   ['GET', '/api/rooms', ['admitting', 'supervisor', 'admin']],
@@ -538,12 +640,14 @@ const second = await login('supervisor');
 const seen = await roomByNumber(second, 'PVT-101');
 check('a second session sees placements made by the first', seen.occupied === 1 && seen.beds[0].occupant.name.length > 0);
 const snapshot = local.getItem(store.STATE_KEY);
-check('state persists as one localStorage document with a version', JSON.parse(snapshot).version === 1);
+check('state persists as one localStorage document with a version', JSON.parse(snapshot).version === 2);
 store.reset();
 r = await anon.get('/api/auth/me');
 check('reset clears session', r.status === 401);
 r = await anon.post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
 check('store re-seeds after reset', r.status === 200 && (await anon.get('/api/summary')).data.total_rooms === 32);
+check('store re-seeds the populated dataset after reset', (await anon.get('/api/summary')).data.awaiting_placement === 4);
+clearDemoData();
 
 // ---------------------------------------------------------------- login does not clobber concurrent writes
 {
@@ -641,7 +745,8 @@ check('store re-seeds after reset', r.status === 200 && (await anon.get('/api/su
   const iso = await roomByNumber(adminR, 'ISO-1');
   await adminR.patch(`/api/rooms/${iso.id}/amenities`, { amenities: 'Kept amenities' });
   await adminR.patch(`/api/rooms/${iso.id}/status`, { status: 'maintenance' });
-  const roomsBefore = JSON.stringify((await adminR.get('/api/rooms')).data.map((x) => [x.id, x.room_number, x.bed_capacity, x.amenities, x.status === 'Under Maintenance', x.beds.length]));
+  const roomShape = async () => JSON.stringify((await adminR.get('/api/rooms')).data.map((x) => [x.id, x.room_number, x.bed_capacity, x.amenities, x.beds.length]));
+  const roomsBefore = await roomShape();
   const awaiting = (await nurseR.get('/api/summary')).data.awaiting_placement;
   const config = globalThis.OCCUAID_CONFIG;
 
@@ -661,19 +766,44 @@ check('store re-seeds after reset', r.status === 200 && (await anon.get('/api/su
 
   globalThis.OCCUAID_CONFIG = { mode: 'store', env: 'demo' };
   let x = await adminR.post(RESET);
-  check('reset: admin in a demo environment is 200', x.status === 200 && x.data.ok && x.data.cleared.patients >= 2 && x.data.reset_by === 'admin', show(x));
+  check('reset: admin in a demo environment is 200', x.status === 200 && x.data.ok && x.data.cleared.patients >= 2 && x.data.restored.patients === 19 && x.data.reset_by === 'admin', show(x));
   const sumR = (await adminR.get('/api/summary')).data;
-  check('reset: beds are free and nothing awaits placement', sumR.occupied_beds === 0 && sumR.awaiting_placement === 0, JSON.stringify(sumR));
-  check('reset: patients and admissions are gone', (await nurseR.get('/api/patients')).data.length === 0 && (await nurseR.get('/api/admissions')).data.length === 0);
-  check('reset: rooms, capacities, amenities and maintenance flags are kept', JSON.stringify((await adminR.get('/api/rooms')).data.map((y) => [y.id, y.room_number, y.bed_capacity, y.amenities, y.status === 'Under Maintenance', y.beds.length])) === roomsBefore);
+  check('reset: the sample dataset is back (10 beds occupied, 4 awaiting placement)', sumR.occupied_beds === 10 && sumR.awaiting_placement === 4, JSON.stringify(sumR));
+  check('reset: the test patients are gone and the sample patients are back', (await nurseR.get('/api/patients')).data.length === 19 && (await nurseR.get('/api/admissions')).data.length === 20);
+  check('reset: rooms, capacities and amenities are kept', (await roomShape()) === roomsBefore);
+  check('reset: maintenance flags return to the seeded ones (admin change on ISO-1 is reverted)', JSON.stringify((await adminR.get('/api/rooms')).data.filter((y) => y.status === 'Under Maintenance').map((y) => y.room_number).sort()) === '["PVT-109","SP-6"]');
+  check('reset: restored dataset has the same shape as a fresh store', (await demoDatasetChecks('after reset', nurseR)).replace(/"(\d{4}-\d\d-\d\d)"/g, '"d"') === freshFingerprint);
   check('reset: users and sessions are kept', (await adminR.get('/api/auth/me')).status === 200 && (await nurseR.get('/api/summary')).status === 200 && (await login('supervisor')) !== null);
   const st = JSON.parse(local.getItem(store.STATE_KEY));
   check('reset: one audit row names the admin with an Asia/Manila time', st.audit_log.length === 1 && st.audit_log[0].username === 'admin'
     && st.audit_log[0].action === 'reset_demo_data' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(st.audit_log[0].created_at), JSON.stringify(st.audit_log));
   check('reset: registering works afterwards', (await admR.post('/api/patients', person())).status === 201);
+  const iso2 = await roomByNumber(adminR, 'ISO-2');
+  await adminR.patch(`/api/rooms/${iso2.id}/status`, { status: 'maintenance' });
+  const gone = (await adminR.get('/api/rooms')).data.find((y) => y.room_number === 'PVT-109');
+  await adminR.patch(`/api/rooms/${gone.id}`, { room_number: 'PVT-109-renamed' });
   x = await adminR.post(RESET);
   check('reset: a second reset keeps both audit rows', x.status === 200 && JSON.parse(local.getItem(store.STATE_KEY)).audit_log.length === 2);
+  check('reset: the renamed seeded room keeps its new name and is still the maintenance room',
+    (await adminR.get('/api/rooms')).data.filter((y) => y.status === 'Under Maintenance').map((y) => y.room_number).sort().join() === 'PVT-109-renamed,SP-6');
+  {
+    const stR = JSON.parse(local.getItem(store.STATE_KEY));
+    stR.rooms = stR.rooms.filter((y) => y.room_number !== 'SP-6');
+    local.setItem(store.STATE_KEY, JSON.stringify(stR));
+    x = await adminR.post(RESET);
+    check('reset: a seeded room that was removed is recreated', x.status === 200 && (await adminR.get('/api/rooms')).data.some((y) => y.room_number === 'SP-6' && y.status === 'Under Maintenance'), show(x));
+  }
   globalThis.OCCUAID_CONFIG = config;
+}
+
+// ---------------------------------------------------------------- old empty data is replaced
+{
+  const old = JSON.parse(local.getItem(store.STATE_KEY));
+  Object.assign(old, { version: 1, patients: [], admissions: [], placements: [] });
+  local.setItem(store.STATE_KEY, JSON.stringify(old));
+  const n = await login('supervisor');
+  const s2 = (await n.get('/api/summary')).data;
+  check('version bump: an older empty state is replaced by the populated dataset', s2.awaiting_placement === 4 && s2.occupied_beds === 10 && JSON.parse(local.getItem(store.STATE_KEY)).version === 2, JSON.stringify(s2));
 }
 
 // ---------------------------------------------------------------- storage write failures
