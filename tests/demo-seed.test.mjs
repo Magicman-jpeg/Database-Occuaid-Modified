@@ -1,11 +1,13 @@
-// Demo dataset on the PHP backend (OCCUAID_ENV=demo and OCCUAID_SEED_DEMO=1): contents, history, policy validity,
-// timestamps, Reset Demo Data restoring it, and no seeding without both opt-in variables.
-// BASE is the seeded server. BASE_NOSEED (demo env, no opt-in), BASE_PRODSEED (production env, opt-in set) and
-// BASE_SEEDONLY (opt-in set, no environment) each run on their own fresh database.
+// Blank default and Load Simulated Data on the PHP backend: a fresh database is empty, POST /api/demo/load-sample
+// (any role, OCCUAID_ENV=demo only, 409 when a patient exists) builds the sample population through the real rules,
+// Reset Demo Data returns to blank, and maintenance flags are never touched by either action.
+// BASE is a demo server on a fresh database. BASE_NOENV (OCCUAID_ENV unset) and BASE_PROD (production) refuse.
+// BASE_LEGACY is a demo server with the retired OCCUAID_SEED_DEMO=1 set: it must still start blank.
 import { execFileSync } from 'node:child_process';
 import { check, finish, client, login, ACCOUNTS, show } from './helpers.mjs';
 
 const RESET = '/api/admin/reset-demo';
+const LOAD = '/api/demo/load-sample';
 const php = (code, db = process.env.OCCUAID_DB, env = {}) => execFileSync(process.env.PHP_BIN || 'php', ['-r', code],
   { env: { ...process.env, OCCUAID_DB: db, ...env }, encoding: 'utf8' });
 const audit = () => JSON.parse(php('require "php/db.php"; echo json_encode(occuaid_db()->query("SELECT action, username, detail FROM audit_log ORDER BY id")->fetchAll());'));
@@ -41,9 +43,8 @@ async function datasetChecks(label, c) {
 
   const rooms = (await c.get('/api/rooms')).data;
   const statuses = new Set(rooms.map((x) => x.status));
-  check(`${label}: Capacity shows Available, Near Full, Full and Under Maintenance`, ['Available', 'Near Full', 'Full', 'Under Maintenance'].every((x) => statuses.has(x)), [...statuses].join());
-  const maint = rooms.filter((x) => x.status === 'Under Maintenance');
-  check(`${label}: 1 or 2 rooms under maintenance and they are empty`, maint.length >= 1 && maint.length <= 2 && maint.every((x) => x.occupied === 0));
+  check(`${label}: Capacity shows Available, Near Full and Full`, ['Available', 'Near Full', 'Full'].every((x) => statuses.has(x)), [...statuses].join());
+  check(`${label}: no room is under maintenance`, !statuses.has('Under Maintenance'));
   const cats = new Set(by('ADMITTED').map((a) => rooms.find((x) => x.room_number === a.room_number).category));
   check(`${label}: active patients spread across ICU, Private, Isolation, Semi-Private and Wards`, ['ICU', 'PRIVATE', 'ISOLATION', 'SEMI_PRIVATE', 'WARD'].every((x) => cats.has(x)), [...cats].join());
 
@@ -87,70 +88,98 @@ async function datasetChecks(label, c) {
     rooms.map((r) => [r.room_number, r.status, r.amenities])]);
 }
 
-// ---- seeded on first boot
-check('database starts with the dataset on first boot', (await nurse.get('/api/patients')).data.length === 19);
-const fingerprint = await datasetChecks('first boot', nurse);
-check('the admitting role sees the same 19 patients', (await admit.get('/api/patients')).data.length === 19);
-check('no audit rows are written by seeding', audit().length === 0);
-// Booting again over a populated database must not add anything.
-php('require "php/db.php"; occuaid_db();');
-check('booting again does not seed twice', (await nurse.get('/api/patients')).data.length === 19);
+// ---- blank by default, also with the retired seed variable
+const blank = async (label, c) => {
+  const sum = (await c.get('/api/summary')).data;
+  check(`${label}: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance`,
+    (await c.get('/api/patients')).data.length === 0 && (await c.get('/api/admissions')).data.length === 0
+    && sum.total_beds === 68 && sum.available_beds === 68 && sum.occupied_beds === 0 && sum.awaiting_placement === 0 && sum.maintenance_beds === 0, JSON.stringify(sum));
+  check(`${label}: no room is under maintenance`, (await c.get('/api/rooms')).data.every((r) => !r.is_maintenance));
+};
+await blank('fresh database', nurse);
+check('booting again over a blank database seeds nothing', (php('require "php/db.php"; occuaid_db(); echo 1;') === '1') && (await nurse.get('/api/patients')).data.length === 0);
+check('no audit rows on a fresh database', audit().length === 0);
 
-// ---- the seeded data works with the normal workflow
-const awaiting = (await nurse.get('/api/admissions?status=AWAITING_PLACEMENT')).data.find((a) => a.patient.first_name === 'Rosario');
-const fw = (await nurse.get('/api/rooms')).data.find((r) => r.room_number === 'FW-2');
-const assign = await nurse.post(`/api/admissions/${awaiting.id}/assign`, { room_id: fw.id, bed_id: fw.beds.find((b) => !b.occupied).id });
-check('a seeded awaiting patient can be assigned to a ward bed', assign.status === 200, show(assign));
-const maintRoom = (await admin.get('/api/rooms')).data.find((r) => r.room_number === 'PVT-109');
-const blocked = await nurse.post(`/api/admissions/${(await nurse.get('/api/admissions?status=AWAITING_PLACEMENT')).data[0].id}/assign`, { room_id: maintRoom.id, bed_id: maintRoom.beds[0].id });
-check('a seeded maintenance room still refuses placements', blocked.status === 409 || blocked.status === 422, show(blocked));
-
-// ---- Reset Demo Data restores the dataset
-const emptyRoom = (await admin.get('/api/rooms')).data.find((r) => r.room_number === 'PVT-110');
-await admin.patch(`/api/rooms/${emptyRoom.id}/status`, { status: 'maintenance' });
-await admin.patch(`/api/rooms/${maintRoom.id}/status`, { status: 'available' });
-const removed = await admin.del(`/api/rooms/${(await admin.get('/api/rooms')).data.find((r) => r.room_number === 'SP-6').id}`);
-check('setup: an admin removes a seeded maintenance room', removed.status === 200, show(removed));
-check('setup: the dataset has drifted', (await nurse.get('/api/patients')).data.length === 19 && (await admin.get('/api/rooms')).data.filter((r) => r.status === 'Under Maintenance').length === 1);
-
-for (const [name, c] of [['admitting staff', admit], ['supervisor nurse', nurse]]) {
-  check(`${name} reset is 403 and changes nothing`, (await c.post(RESET, {})).status === 403 && audit().length === 0);
-}
-const r = await admin.post(RESET, {});
-check('admin reset is 200 and reports cleared and restored counts',
-  r.status === 200 && r.data.cleared.patients === 19 && r.data.restored.patients === 19 && r.data.restored.admissions === 20 && r.data.restored.placements === 23, show(r));
-const fingerprintAfter = await datasetChecks('after reset', nurse);
-check('reset restores the same dataset, maintenance flags and removed room included', fingerprintAfter === fingerprint);
-const rows = audit();
-check('one audit row for the reset, naming the admin and the restored counts',
-  rows.length === 1 && rows[0].action === 'reset_demo_data' && rows[0].username === 'admin' && /Restored the sample dataset: 19 patients, 20 admissions, 23 placements/.test(rows[0].detail), JSON.stringify(rows));
-check('users and the admin session survive the reset', (await admin.get('/api/auth/me')).status === 200 && (await login('supervisor')) !== null);
-await admin.post(RESET, {});
-check('a second reset works and the audit log keeps both entries', audit().length === 2 && (await nurse.get('/api/patients')).data.length === 19);
-
-// ---- no seeding without both opt-in variables
 async function otherServer(base, role = 'admin') {
   const res = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'X-Requested-With': 'occuaid', 'Content-Type': 'application/json' }, body: JSON.stringify({ username: ACCOUNTS[role].username, password: ACCOUNTS[role].password }) });
   const cookie = (res.headers.getSetCookie?.() ?? [])[0]?.split(';')[0] ?? '';
-  const get = async (path) => (await fetch(base + path, { headers: { 'X-Requested-With': 'occuaid', Cookie: cookie } })).json();
-  const post = async (path) => {
-    const x = await fetch(base + path, { method: 'POST', headers: { 'X-Requested-With': 'occuaid', 'Content-Type': 'application/json', Cookie: cookie }, body: '{}' });
+  const call = async (method, path) => {
+    const x = await fetch(base + path, { method, headers: { 'X-Requested-With': 'occuaid', 'Content-Type': 'application/json', Cookie: cookie }, body: method === 'GET' ? undefined : '{}' });
     return { status: x.status, data: await x.json().catch(() => ({})) };
   };
-  return { status: res.status, get, post };
+  return { status: res.status, get: (p) => call('GET', p), post: (p) => call('POST', p) };
 }
-for (const [label, base] of [['OCCUAID_ENV=demo without OCCUAID_SEED_DEMO', process.env.BASE_NOSEED],
-  ['OCCUAID_ENV=production with OCCUAID_SEED_DEMO=1', process.env.BASE_PRODSEED],
-  ['OCCUAID_SEED_DEMO=1 without OCCUAID_ENV', process.env.BASE_SEEDONLY]]) {
+const legacy = await otherServer(process.env.BASE_LEGACY, 'admitting');
+check('OCCUAID_SEED_DEMO=1 is ignored: the server starts blank', legacy.status === 200 && (await legacy.get('/api/patients')).data.length === 0 && (await legacy.get('/api/summary')).data.occupied_beds === 0);
+
+// ---- environment gate and role access
+for (const [label, base] of [['OCCUAID_ENV unset', process.env.BASE_NOENV], ['OCCUAID_ENV=production', process.env.BASE_PROD]]) {
   const s = await otherServer(base, 'admitting');
-  const summary = await s.get('/api/summary');
-  check(`${label}: signs in and starts empty`, s.status === 200 && summary.occupied_beds === 0 && summary.awaiting_placement === 0, JSON.stringify(summary));
-  check(`${label}: no patients and no maintenance flags`, (await s.get('/api/patients')).length === 0 && summary.maintenance_beds === 0, JSON.stringify(summary));
+  const out = await s.post(LOAD);
+  check(`${label}: load is refused with 403 and a clear message`, out.status === 403 && /demo/i.test(out.data.error || ''), JSON.stringify(out.data));
 }
-const noSeed = await otherServer(process.env.BASE_NOSEED);
-const cleared = await noSeed.post(RESET);
-check('demo env without opt-in: reset still just clears (no restored counts)', cleared.status === 200 && cleared.data.cleared.patients === 0 && cleared.data.restored === undefined, JSON.stringify(cleared.data));
-const prod = await otherServer(process.env.BASE_PRODSEED);
-check('production env with opt-in: reset is refused', (await prod.post(RESET)).status === 403);
+check('refused environments loaded nothing and wrote no audit row', (await nurse.get('/api/patients')).data.length === 0 && audit().length === 0);
+check('anonymous load is 401', (await client().post(LOAD, {})).status === 401);
+
+// ---- load as admitting staff
+let r = await admit.post(LOAD, {});
+check('admitting staff can load the sample data', r.status === 200 && r.data.ok === true && r.data.loaded.patients === 19 && r.data.loaded.admissions === 20 && r.data.loaded.placements === 23 && r.data.skipped === 0, show(r));
+const fingerprint = await datasetChecks('after load', nurse);
+check('the supervisor nurse sees the same 19 patients', (await nurse.get('/api/patients')).data.length === 19);
+let rows = audit();
+check('one audit row for the load, naming the user and the counts',
+  rows.length === 1 && rows[0].action === 'load_sample_data' && rows[0].username === 'admitting' && /Loaded 19 patients, 20 admissions, 23 placements/.test(rows[0].detail), JSON.stringify(rows));
+
+// ---- 409 when any patient exists, for every role
+for (const [name, c] of [['admitting staff', admit], ['supervisor nurse', nurse], ['hospital admin', admin]]) {
+  r = await c.post(LOAD, {});
+  check(`${name}: a second load is 409 and tells the user to reset first`, r.status === 409 && /reset/i.test(r.data.error || ''), show(r));
+}
+check('the refused loads changed nothing', (await nurse.get('/api/patients')).data.length === 19 && audit().length === 1);
+
+// ---- the loaded data works with the normal workflow
+const awaiting = (await nurse.get('/api/admissions?status=AWAITING_PLACEMENT')).data.find((a) => a.patient.first_name === 'Rosario');
+const fw = (await nurse.get('/api/rooms')).data.find((r) => r.room_number === 'FW-2');
+const assign = await nurse.post(`/api/admissions/${awaiting.id}/assign`, { room_id: fw.id, bed_id: fw.beds.find((b) => !b.occupied).id });
+check('a loaded awaiting patient can be assigned to a ward bed', assign.status === 200, show(assign));
+
+// ---- reset returns to blank; a later load by the nurse rebuilds the same dataset
+for (const [name, c] of [['admitting staff', admit], ['supervisor nurse', nurse]]) {
+  check(`${name} reset is 403 and changes nothing`, (await c.post(RESET, {})).status === 403 && (await nurse.get('/api/patients')).data.length === 19);
+}
+r = await admin.post(RESET, {});
+check('admin reset is 200 and reports what it cleared', r.status === 200 && r.data.cleared.patients === 19 && r.data.restored === undefined, show(r));
+await blank('after reset', nurse);
+check('a reset database loads again; the supervisor nurse can load', (await nurse.post(LOAD, {})).status === 200);
+check('the second load builds the same dataset', await datasetChecks('after second load', nurse) === fingerprint);
+check('the admin can reset again, then load as hospital admin', (await admin.post(RESET, {})).status === 200 && (await admin.post(LOAD, {})).status === 200 && (await nurse.get('/api/patients')).data.length === 19);
+rows = audit();
+check('audit log keeps every load and reset in order',
+  rows.map((x) => x.action).join() === 'load_sample_data,reset_demo_data,load_sample_data,reset_demo_data,load_sample_data', rows.map((x) => x.action).join());
+check('users and sessions survive the reset', (await admin.get('/api/auth/me')).status === 200 && (await nurse.get('/api/auth/me')).status === 200);
+await admin.post(RESET, {});
+
+// ---- maintenance flags are never touched by load or reset, and seeded stories skip unavailable rooms
+const roomsNow = async () => (await admin.get('/api/rooms')).data;
+const pvt101 = (await roomsNow()).find((x) => x.room_number === 'PVT-101');
+const pvt110 = (await roomsNow()).find((x) => x.room_number === 'PVT-110');
+await admin.patch(`/api/rooms/${pvt101.id}/status`, { status: 'maintenance' });
+await admin.patch(`/api/rooms/${pvt110.id}/status`, { status: 'maintenance' });
+const icuS1 = (await roomsNow()).find((x) => x.room_number === 'ICU-S1');
+r = await admin.del(`/api/rooms/${icuS1.id}`);
+check('setup: an admin removes ICU-S1 and puts PVT-101 and PVT-110 under maintenance', r.status === 200, show(r));
+r = await admit.post(LOAD, {});
+check('load skips the two stories that need PVT-101 or the removed ICU-S1', r.status === 200 && r.data.skipped === 2 && r.data.loaded.patients === 17, show(r));
+const pts = (await nurse.get('/api/patients')).data;
+check('the skipped patients (Jose, Ramon) are absent and the rest are present', !pts.some((p) => ['Mendoza', 'Dela Cruz'].includes(p.last_name)) && pts.length === 17);
+let rooms = await roomsNow();
+check('maintenance rooms stay under maintenance and empty, the removed room stays removed',
+  ['PVT-101', 'PVT-110'].every((n) => rooms.find((x) => x.room_number === n).status === 'Under Maintenance' && rooms.find((x) => x.room_number === n).occupied === 0)
+  && !rooms.some((x) => x.room_number === 'ICU-S1'), JSON.stringify(rooms.filter((x) => x.status === 'Under Maintenance').map((x) => x.room_number)));
+check('the skip is recorded in the audit detail', /skipped 2/.test(audit().pop().detail), audit().pop().detail);
+await admin.post(RESET, {});
+rooms = await roomsNow();
+check('reset keeps both maintenance flags and the removed room as they were',
+  ['PVT-101', 'PVT-110'].every((n) => rooms.find((x) => x.room_number === n).status === 'Under Maintenance') && !rooms.some((x) => x.room_number === 'ICU-S1'));
 
 finish();

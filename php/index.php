@@ -55,6 +55,7 @@ function api_routes(): array
         ['DELETE', '#^/api/rooms/([^/]+)$#', $admin, fn(PDO $db, $m) => rooms_remove($db, route_id($m))],
 
         ['POST', '#^/api/admin/reset-demo$#', $admin, fn(PDO $db, $m, $body, $user) => demo_reset($db, $user)],
+        ['POST', '#^/api/demo/load-sample$#', $any, fn(PDO $db, $m, $body, $user) => demo_load_sample($db, $user)],
 
         ['GET', '#^/api/patients$#', $clinical, fn(PDO $db) => patients_list($db, $_GET)],
         ['POST', '#^/api/patients$#', [ROLE_ADMITTING], fn(PDO $db, $m, $body, $user) => [201, patients_register($db, $user, $body)]],

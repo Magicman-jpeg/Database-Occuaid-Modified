@@ -1,34 +1,18 @@
 <?php
 // Demo environment support.
-// Reset Demo Data (admin only) is allowed only when OCCUAID_ENV=demo, so a production database can
-// never be wiped from the UI or the API. It clears patients, admissions and placements, keeps rooms,
-// room types, capacities, amenities, users, sessions and the audit log, and writes the audit entry in
-// the same transaction.
-// Demo dataset: when OCCUAID_ENV=demo AND OCCUAID_SEED_DEMO=1 (both required), an empty database is
-// populated on first boot with the sample population, and Reset Demo Data restores it (maintenance
-// flags included) instead of leaving the hospital empty. The dataset mirrors docs/store.js
-// (DEMO_PATIENTS) and is built through the real rule functions with an injected clock, so every
-// seeded placement obeys the allocation policy. Without both variables nothing is ever seeded.
+// Both actions are allowed only when OCCUAID_ENV=demo, so a production database can never be wiped or
+// filled from the UI or the API.
+// Reset Demo Data (admin only) clears patients, admissions and placements, keeps rooms, room types,
+// capacities, amenities, maintenance flags, users, sessions and the audit log, and writes the audit
+// entry in the same transaction.
+// Load Simulated Data (any role) adds the sample population to an empty hospital. It mirrors
+// docs/store.js (DEMO_PATIENTS) and is built through the real rule functions with an injected clock,
+// so every seeded placement obeys the allocation policy. Nothing is ever seeded at boot.
 
 function demo_env_is_demo(): bool
 {
     return strtolower(trim((string)occuaid_env('OCCUAID_ENV'))) === 'demo';
 }
-
-/** True only when both OCCUAID_ENV=demo and OCCUAID_SEED_DEMO=1 are set. */
-function demo_seed_enabled(): bool
-{
-    return demo_env_is_demo() && trim((string)occuaid_env('OCCUAID_SEED_DEMO')) === '1';
-}
-
-// Rooms kept empty and flagged Under Maintenance in the demo dataset.
-const DEMO_MAINTENANCE = ['PVT-109', 'SP-6'];
-
-// Room number prefix to room type name, used to re-create a seeded room an administrator removed.
-const DEMO_ROOM_TYPES = [
-    'ICU-S' => 'ICU Single', 'ICU-T' => 'ICU Three-Bed', 'ISO-' => 'Isolation', 'PVT-' => 'Private',
-    'MW-' => 'Male Ward', 'FW-' => 'Female Ward', 'GW-' => 'Girl Kid Ward', 'BW-' => 'Boy Kid Ward', 'SP-' => 'Semi-Private',
-];
 
 /**
  * first, last, sex, age in years, extra days past the birthday, contact, flags, then the story as
@@ -73,25 +57,28 @@ function demo_birth(int $years, int $extraDays): string
     return $today->modify("-$years years")->modify("-$extraDays days")->format('Y-m-d');
 }
 
-/** The seeded room, re-created or reactivated if an administrator removed it since the last reset. */
-function demo_room(PDO $db, string $key): array
+/** The seeded room when it can take the seeded stay: present, active and not under maintenance. Otherwise null. */
+function demo_room(PDO $db, string $key): ?int
 {
-    $room = q($db, 'SELECT id, room_number FROM rooms WHERE room_number = ?', [$key])->fetch();
-    if (!$room) {
-        foreach (DEMO_ROOM_TYPES as $prefix => $typeName) {
-            if (strpos($key, $prefix) !== 0) continue;
-            $type = q($db, 'SELECT id, default_beds, default_amenities FROM room_types WHERE name = ?', [$typeName])->fetch();
-            q($db, 'INSERT INTO rooms (room_number, room_type_id, bed_capacity, amenities, is_maintenance, is_active, created_at) VALUES (?, ?, ?, ?, 0, 1, ?)',
-                [$key, $type['id'], $type['default_beds'], $type['default_amenities'], occuaid_now()]);
-            $roomId = (int)$db->lastInsertId();
-            for ($b = 1; $b <= (int)$type['default_beds']; $b++) q($db, 'INSERT INTO beds (room_id, bed_number) VALUES (?, ?)', [$roomId, $b]);
-            $room = ['id' => $roomId, 'room_number' => $key];
-            break;
-        }
-        if (!$room) throw new RuntimeException("Unknown demo room $key.");
+    $room = q($db, 'SELECT id FROM rooms WHERE room_number = ? AND is_active = 1 AND is_maintenance = 0', [$key])->fetch();
+    return $room ? (int)$room['id'] : null;
+}
+
+function demo_bed(PDO $db, int $roomId, int $bedNumber): ?int
+{
+    $bed = q($db, 'SELECT id FROM beds WHERE room_id = ? AND bed_number = ?', [$roomId, $bedNumber])->fetchColumn();
+    return $bed === false ? null : (int)$bed;
+}
+
+/** True when every room and bed a sample story uses can take a placement right now. */
+function demo_story_possible(PDO $db, array $steps): bool
+{
+    foreach ($steps as $step) {
+        if (!in_array($step[2], ['assign', 'move'], true)) continue;
+        $roomId = demo_room($db, $step[3]);
+        if ($roomId === null || demo_bed($db, $roomId, $step[4]) === null) return false;
     }
-    q($db, 'UPDATE rooms SET is_active = 1 WHERE id = ?', [$room['id']]);
-    return ['id' => (int)$room['id']];
+    return true;
 }
 
 function demo_user_by_role(PDO $db, string $role, array $fallback): array
@@ -101,19 +88,24 @@ function demo_user_by_role(PDO $db, string $role, array $fallback): array
 }
 
 /**
- * Rebuild the sample population through the real rule functions, clock set in the past. Patients,
- * admissions and placements must already be empty. Maintenance flags return to the seeded ones.
- * Runs inside the caller's transaction (occuaid_tx joins an outer transaction). $fallbackUser
- * stands in when the admitting or nurse account does not exist.
+ * Add the sample population to an empty hospital through the real rule functions, clock set in the
+ * past. Rooms, maintenance flags, users and the audit log are not touched. A story that needs a room
+ * an administrator removed, renamed or put under maintenance is skipped whole, so no placement can
+ * break a rule. Runs inside the caller's transaction (occuaid_tx joins an outer transaction).
+ * $fallbackUser stands in when the admitting or nurse account does not exist. Returns the skipped count.
  */
-function demo_seed_data(PDO $db, array $fallbackUser): void
+function demo_seed_data(PDO $db, array $fallbackUser): int
 {
     $admitting = demo_user_by_role($db, ROLE_ADMITTING, $fallbackUser);
     $nurse = demo_user_by_role($db, ROLE_NURSE, $fallbackUser);
-    q($db, 'UPDATE rooms SET is_maintenance = 0'); // maintenance would block seeded placements; flags are applied last
     $base = new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
+    $skipped = 0;
     try {
         foreach (demo_patients() as [$first, $last, $sex, $age, $extraDays, $contact, $flags, $steps]) {
+            if (!demo_story_possible($db, $steps)) {
+                $skipped++;
+                continue;
+            }
             $body = [
                 'first_name' => $first, 'last_name' => $last, 'sex' => $sex, 'birth_date' => demo_birth($age, $extraDays),
                 'contact_number' => $contact, 'is_contagious' => !empty($flags['contagious']), 'is_critical' => !empty($flags['critical']),
@@ -129,9 +121,8 @@ function demo_seed_data(PDO $db, array $fallbackUser): void
                 } elseif ($action === 'discharge') {
                     admissions_discharge($db, $admissionId);
                 } else {
-                    $roomId = demo_room($db, $room)['id'];
-                    $bedId = (int)q($db, 'SELECT id FROM beds WHERE room_id = ? AND bed_number = ?', [$roomId, $step[4]])->fetchColumn();
-                    $target = ['room_id' => $roomId, 'bed_id' => $bedId];
+                    $roomId = demo_room($db, $room);
+                    $target = ['room_id' => $roomId, 'bed_id' => demo_bed($db, $roomId, $step[4])];
                     if ($action === 'assign') admissions_assign($db, $nurse, $admissionId, $target);
                     else admissions_move($db, $nurse, $admissionId, $target);
                 }
@@ -140,9 +131,7 @@ function demo_seed_data(PDO $db, array $fallbackUser): void
     } finally {
         occuaid_clock_override(true, null);
     }
-    foreach (DEMO_MAINTENANCE as $key) {
-        q($db, 'UPDATE rooms SET is_maintenance = 1 WHERE id = ?', [demo_room($db, $key)['id']]);
-    }
+    return $skipped;
 }
 
 function demo_counts(PDO $db): array
@@ -150,19 +139,6 @@ function demo_counts(PDO $db): array
     $o = [];
     foreach (['placements', 'admissions', 'patients'] as $table) $o[$table] = (int)q($db, "SELECT COUNT(*) FROM $table")->fetchColumn();
     return $o;
-}
-
-/** First-boot seed: only with both opt-in variables, an empty patients table and the three accounts present. */
-function demo_seed_if_empty(PDO $db): void
-{
-    if (!demo_seed_enabled()) return;
-    $users = q($db, 'SELECT COUNT(*) FROM users WHERE role IN (?, ?)', [ROLE_ADMITTING, ROLE_NURSE])->fetchColumn();
-    if ((int)$users < 2) return;
-    $fallback = demo_user_by_role($db, ROLE_ADMIN, ['id' => 0, 'username' => 'system']);
-    occuaid_tx($db, function () use ($db, $fallback) {
-        if ((int)q($db, 'SELECT COUNT(*) FROM patients')->fetchColumn() > 0) return;
-        demo_seed_data($db, $fallback);
-    });
 }
 
 function demo_audit_table_exists(PDO $db, string $driver): bool
@@ -173,33 +149,56 @@ function demo_audit_table_exists(PDO $db, string $driver): bool
     return (int)q($db, $sql, ['audit_log'])->fetchColumn() > 0;
 }
 
-function demo_reset(PDO $db, array $user): array
+function demo_ensure_audit_table(PDO $db): void
 {
-    if (!demo_env_is_demo()) {
-        throw new HttpError(403, 'Reset is disabled: this server is not a demo environment (OCCUAID_ENV is not "demo").');
-    }
     // Older databases may predate audit_log. DDL cannot be part of the transaction on MySQL.
     // Skipped when the table exists, so a restricted DB user without CREATE still works.
     $driver = occuaid_driver();
     if (!demo_audit_table_exists($db, $driver)) $db->exec($driver === 'mysql'
         ? 'CREATE TABLE IF NOT EXISTS audit_log (id INT UNSIGNED NOT NULL AUTO_INCREMENT, action VARCHAR(60) NOT NULL, user_id INT UNSIGNED NULL, username VARCHAR(60) NOT NULL, detail VARCHAR(255) NULL, created_at DATETIME NOT NULL, PRIMARY KEY (id), KEY ix_audit_log_created (created_at), CONSTRAINT fk_audit_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
         : 'CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, user_id INTEGER NULL REFERENCES users (id) ON DELETE SET NULL, username TEXT NOT NULL, detail TEXT NULL, created_at TEXT NOT NULL)');
+}
 
+function demo_audit(PDO $db, array $user, string $action, string $detail, string $at): void
+{
+    q($db, 'INSERT INTO audit_log (action, user_id, username, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+        [$action, $user['id'], $user['username'], $detail, $at]);
+}
+
+function demo_reset(PDO $db, array $user): array
+{
+    if (!demo_env_is_demo()) {
+        throw new HttpError(403, 'Reset is disabled: this server is not a demo environment (OCCUAID_ENV is not "demo").');
+    }
+    demo_ensure_audit_table($db);
+    // Children first so foreign keys hold on MySQL: placements, admissions, patients.
     return occuaid_tx($db, function () use ($db, $user) {
         $counts = demo_counts($db);
         foreach (['placements', 'admissions', 'patients'] as $table) q($db, "DELETE FROM $table");
-        $restored = null;
-        $detail = sprintf('Cleared %d patients, %d admissions, %d placements.', $counts['patients'], $counts['admissions'], $counts['placements']);
-        if (demo_seed_enabled()) {
-            demo_seed_data($db, $user);
-            $restored = demo_counts($db);
-            $detail .= sprintf(' Restored the sample dataset: %d patients, %d admissions, %d placements.', $restored['patients'], $restored['admissions'], $restored['placements']);
-        }
         $at = occuaid_now();
-        q($db, 'INSERT INTO audit_log (action, user_id, username, detail, created_at) VALUES (?, ?, ?, ?, ?)',
-            ['reset_demo_data', $user['id'], $user['username'], $detail, $at]);
-        $out = ['ok' => true, 'cleared' => $counts, 'reset_at' => $at, 'reset_by' => $user['username']];
-        if ($restored !== null) $out['restored'] = $restored;
-        return $out;
+        demo_audit($db, $user, 'reset_demo_data',
+            sprintf('Cleared %d patients, %d admissions, %d placements.', $counts['patients'], $counts['admissions'], $counts['placements']), $at);
+        return ['ok' => true, 'cleared' => $counts, 'reset_at' => $at, 'reset_by' => $user['username']];
+    });
+}
+
+/** Fill an empty hospital with the sample population. Any role. 409 when any patient exists. */
+function demo_load_sample(PDO $db, array $user): array
+{
+    if (!demo_env_is_demo()) {
+        throw new HttpError(403, 'Loading simulated data is disabled: this server is not a demo environment (OCCUAID_ENV is not "demo").');
+    }
+    demo_ensure_audit_table($db);
+    return occuaid_tx($db, function () use ($db, $user) {
+        if ((int)q($db, 'SELECT COUNT(*) FROM patients')->fetchColumn() > 0) {
+            throw new HttpError(409, 'Simulated data can only be loaded into an empty system. Reset the data first.');
+        }
+        $skipped = demo_seed_data($db, $user);
+        $loaded = demo_counts($db);
+        $at = occuaid_now();
+        demo_audit($db, $user, 'load_sample_data',
+            sprintf('Loaded %d patients, %d admissions, %d placements%s.', $loaded['patients'], $loaded['admissions'], $loaded['placements'],
+                $skipped ? "; skipped $skipped whose rooms are unavailable" : ''), $at);
+        return ['ok' => true, 'loaded' => $loaded, 'skipped' => $skipped, 'loaded_at' => $at, 'loaded_by' => $user['username']];
     });
 }

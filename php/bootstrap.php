@@ -28,12 +28,6 @@ function occuaid_bootstrap(PDO $db, string $driver): void
             if (!occuaid_is_duplicate($e)) throw $e;
         }
     }
-    // Sample population: only with OCCUAID_ENV=demo and OCCUAID_SEED_DEMO=1 (see php/demo.php).
-    require_once __DIR__ . '/demo.php';
-    if (demo_seed_enabled()) {
-        foreach (['auth', 'validation', 'allocation', 'rooms', 'patients'] as $f) require_once __DIR__ . "/$f.php";
-        demo_seed_if_empty($db);
-    }
 }
 
 /**

@@ -22,29 +22,21 @@ SUITES="rbac validation workflow rooms-admin reset demo-seed"
 i=0
 for s in $SUITES; do
   OCCUAID_DB="$SCRATCH/$s.db" "$PHP_BIN" tests/prepare-db.php || exit 1
-  SEED=""
-  [ "$s" = demo-seed ] && SEED=1
-  OCCUAID_SEED_DEMO=$SEED OCCUAID_ENV=demo OCCUAID_CLOCK_OFFSET_FILE="$SCRATCH/$s.clock" OCCUAID_DB="$SCRATCH/$s.db" PHP_CLI_SERVER_WORKERS=4 "$PHP_BIN" -S "localhost:$((PORT + i))" php/router.php >"$SCRATCH/$s.log" 2>&1 &
+  OCCUAID_ENV=demo OCCUAID_CLOCK_OFFSET_FILE="$SCRATCH/$s.clock" OCCUAID_DB="$SCRATCH/$s.db" PHP_CLI_SERVER_WORKERS=4 "$PHP_BIN" -S "localhost:$((PORT + i))" php/router.php >"$SCRATCH/$s.log" 2>&1 &
   PIDS="$PIDS $!"
   i=$((i + 1))
 done
 # Two more servers on the reset suite's database, one with OCCUAID_ENV unset and one set to production,
-# to prove the backend refuses Reset Demo Data outside a demo environment.
+# to prove the backend refuses Reset Demo Data and Load Simulated Data outside a demo environment.
 NOENV_PORT=$((PORT + i))
 env -u OCCUAID_ENV OCCUAID_DB="$SCRATCH/reset.db" "$PHP_BIN" -S "localhost:$NOENV_PORT" php/router.php >"$SCRATCH/reset-noenv.log" 2>&1 &
 PIDS="$PIDS $!"
 PROD_PORT=$((PORT + i + 1))
 OCCUAID_ENV=production OCCUAID_DB="$SCRATCH/reset.db" "$PHP_BIN" -S "localhost:$PROD_PORT" php/router.php >"$SCRATCH/reset-prod.log" 2>&1 &
 PIDS="$PIDS $!"
-# The demo-seed suite also checks that three servers on fresh databases do not seed without both opt-in variables.
-NOSEED_PORT=$((PORT + i + 2))
-OCCUAID_ENV=demo OCCUAID_DB="$SCRATCH/noseed.db" "$PHP_BIN" -S "localhost:$NOSEED_PORT" php/router.php >"$SCRATCH/noseed.log" 2>&1 &
-PIDS="$PIDS $!"
-PRODSEED_PORT=$((PORT + i + 3))
-OCCUAID_ENV=production OCCUAID_SEED_DEMO=1 OCCUAID_DB="$SCRATCH/prodseed.db" "$PHP_BIN" -S "localhost:$PRODSEED_PORT" php/router.php >"$SCRATCH/prodseed.log" 2>&1 &
-PIDS="$PIDS $!"
-SEEDONLY_PORT=$((PORT + i + 4))
-env -u OCCUAID_ENV OCCUAID_SEED_DEMO=1 OCCUAID_DB="$SCRATCH/seedonly.db" "$PHP_BIN" -S "localhost:$SEEDONLY_PORT" php/router.php >"$SCRATCH/seedonly.log" 2>&1 &
+# The demo-seed suite also checks that the retired OCCUAID_SEED_DEMO=1 no longer seeds anything.
+LEGACY_PORT=$((PORT + i + 2))
+OCCUAID_ENV=demo OCCUAID_SEED_DEMO=1 OCCUAID_DB="$SCRATCH/legacy.db" "$PHP_BIN" -S "localhost:$LEGACY_PORT" php/router.php >"$SCRATCH/legacy.log" 2>&1 &
 PIDS="$PIDS $!"
 sleep 1
 
@@ -52,7 +44,7 @@ STATUS=0
 i=0
 for s in $SUITES; do
   echo "--- tests/$s.test.mjs"
-  PHP_BIN="$PHP_BIN" OCCUAID_DB="$SCRATCH/$s.db" BASE_NOENV="http://localhost:$NOENV_PORT" BASE_PROD="http://localhost:$PROD_PORT" BASE_NOSEED="http://localhost:$NOSEED_PORT" BASE_PRODSEED="http://localhost:$PRODSEED_PORT" BASE_SEEDONLY="http://localhost:$SEEDONLY_PORT" OCCUAID_CLOCK_OFFSET_FILE="$SCRATCH/$s.clock" BASE="http://localhost:$((PORT + i))" node "tests/$s.test.mjs" || STATUS=1
+  PHP_BIN="$PHP_BIN" OCCUAID_DB="$SCRATCH/$s.db" BASE_NOENV="http://localhost:$NOENV_PORT" BASE_PROD="http://localhost:$PROD_PORT" BASE_LEGACY="http://localhost:$LEGACY_PORT" OCCUAID_CLOCK_OFFSET_FILE="$SCRATCH/$s.clock" BASE="http://localhost:$((PORT + i))" node "tests/$s.test.mjs" || STATUS=1
   i=$((i + 1))
 done
 [ $STATUS -eq 0 ] && echo "ALL SUITES PASSED (SQLite)" || echo "SOME CHECKS FAILED"

@@ -6,7 +6,7 @@ $file = tempnam(sys_get_temp_dir(), 'occuaid-reset-');
 putenv('OCCUAID_DB=' . $file);
 putenv('OCCUAID_ENV=demo');
 require __DIR__ . '/../php/db.php';
-require __DIR__ . '/../php/demo.php';
+foreach (['auth', 'validation', 'allocation', 'rooms', 'patients', 'demo'] as $f) require __DIR__ . "/../php/$f.php";
 
 $failed = 0;
 function ok(string $name, bool $cond): void
@@ -67,6 +67,45 @@ $after = counts($db);
 ok('demo reset clears patients, admissions and placements', $after['patients'] === 0 && $after['admissions'] === 0 && $after['placements'] === 0);
 ok('and keeps rooms, beds and users', $after['rooms'] === $before['rooms'] && $after['beds'] === $before['beds'] && $after['users'] === $before['users']);
 ok('and writes one audit row', $after['audit_log'] === 1 && $out['cleared']['patients'] === 1);
+
+// Load Simulated Data: refused outside a demo environment, 409 when a patient exists, all or nothing.
+$out = demo_reset($db, $admin);
+foreach (['', 'production'] as $env) {
+    putenv('OCCUAID_ENV=' . $env);
+    unset($_SERVER['OCCUAID_ENV'], $_ENV['OCCUAID_ENV']);
+    $status = null;
+    try {
+        demo_load_sample($db, $admin);
+    } catch (HttpError $e) {
+        $status = $e->status ?? null;
+    }
+    ok('load with OCCUAID_ENV=' . ($env === '' ? '(unset)' : $env) . ' is refused with 403', $status === 403);
+}
+putenv('OCCUAID_ENV=demo');
+unset($_SERVER['OCCUAID_ENV'], $_ENV['OCCUAID_ENV']);
+$blank = counts($db);
+$db->exec("CREATE TRIGGER fail_audit BEFORE INSERT ON audit_log WHEN NEW.action = 'load_sample_data' BEGIN SELECT RAISE(ABORT, 'audit failed'); END");
+$threw = false;
+try {
+    demo_load_sample($db, $admin);
+} catch (Throwable $e) {
+    $threw = true;
+}
+ok('a failing audit write makes the load throw and rolls every seeded row back', $threw && counts($db) === $blank);
+$db->exec('DROP TRIGGER fail_audit');
+$loaded = demo_load_sample($db, $admin);
+$c = counts($db);
+ok('load adds 19 patients, 20 admissions, 23 placements and one audit row', $c['patients'] === 19 && $c['admissions'] === 20 && $c['placements'] === 23 && $c['audit_log'] === $blank['audit_log'] + 1 && $loaded['skipped'] === 0);
+$status = null;
+try {
+    demo_load_sample($db, $admin);
+} catch (HttpError $e) {
+    $status = $e->status ?? null;
+}
+ok('a second load is refused with 409', $status === 409 && counts($db)['patients'] === 19);
+demo_reset($db, $admin);
+$c = counts($db);
+ok('reset after load returns to blank and keeps rooms and users', $c['patients'] === 0 && $c['admissions'] === 0 && $c['placements'] === 0 && $c['rooms'] === $before['rooms'] && $c['users'] === $before['users']);
 
 unlink($file);
 foreach (['-wal', '-shm'] as $x) if (file_exists($file . $x)) unlink($file . $x);

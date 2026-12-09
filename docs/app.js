@@ -47,7 +47,7 @@ function toast(message, kind = 'ok') {
 }
 
 const USE_API = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.mode === 'api');
-// Reset Demo Data is offered only where the site declares a demo environment. The server checks again.
+// Reset Demo Data and Load Simulated Data are offered only where the site declares a demo environment. The server checks again.
 const IS_DEMO = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.env === 'demo');
 
 async function api(method, path, body) {
@@ -759,7 +759,10 @@ VIEWS.home = (main, token) => {
         <h1 class="page-title">Welcome, ${esc(WELCOME[state.user.role] || ROLES[state.user.role] || 'User')}!</h1>
         <p class="page-intro">Live room and bed capacity, patient placement and admission records. Figures update every 15 seconds and whenever you change page.</p>
       </div>
-      <div class="page-actions"><a class="button button--primary" href="#capacity">View Current Capacity</a></div>
+      <div class="page-actions">
+        ${IS_DEMO ? '<button type="button" class="button button--secondary" id="load-sample">Load Simulated Data</button>' : ''}
+        <a class="button button--primary" href="#capacity">View Current Capacity</a>
+      </div>
     </header>
     <section aria-label="Hospital totals"><div class="metric-grid" id="metrics"></div></section>
     <section aria-labelledby="flow-title">
@@ -774,7 +777,7 @@ VIEWS.home = (main, token) => {
     ['Total Rooms', 'total_rooms', 'blue'], ['Total Beds', 'total_beds', 'blue'], ['Occupied', 'occupied_beds', 'red'],
     ['Available', 'available_beds', 'green'], ['Under Maintenance', 'maintenance_beds', ''], ['Awaiting Placement', 'awaiting_placement', 'amber'],
   ];
-  return {
+  const view = {
     async refresh() {
       const r = await api('GET', '/api/summary');
       if (stale(token) || r.handled) return;
@@ -787,6 +790,9 @@ VIEWS.home = (main, token) => {
         </div>`).join('');
     },
   };
+  const loadBtn = $('#load-sample', main);
+  if (loadBtn) loadBtn.addEventListener('click', () => loadSampleDialog(() => view.refresh(true)));
+  return view;
 };
 
 VIEWS.capacity = (main, token) => {
@@ -1136,6 +1142,39 @@ function removeRoomDialog(room, onDone) {
   $('[data-cancel]', dlg.panel).focus();
 }
 
+/** Confirm, then fill an empty system with the sample patients. Any role; the server refuses when a patient exists or outside a demo environment. */
+function loadSampleDialog(onDone) {
+  const dlg = openDialog({
+    title: 'Load Simulated Data',
+    alert: true,
+    html: `
+      <p class="modal-help">This adds a set of sample patients with admissions, bed placements and placement history. It works only while the system has no patients. Rooms, maintenance settings and user accounts are not changed.</p>
+      <p class="modal-help">The load is recorded in the audit log under your name.</p>
+      <div data-alert></div>
+      <div class="form-actions">
+        <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+        <button type="button" class="button button--primary" id="load-submit">Load Simulated Data</button>
+      </div>`,
+  });
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+  const btn = $('#load-submit', dlg.panel);
+  btn.addEventListener('click', async () => {
+    setPending(btn, true, 'Loading...');
+    const r = await api('POST', '/api/demo/load-sample', {});
+    if (r.handled) { dlg.close(false); return; }
+    if (r.status === 200) {
+      const n = r.data.loaded;
+      dlg.close();
+      toast(`Simulated data loaded: ${n.patients} patients, ${n.admissions} admissions and ${n.placements} placements.`);
+      onDone();
+      return;
+    }
+    setPending(btn, false, 'Load Simulated Data');
+    setAlert(dlg.panel, 'err', esc(errMsg(r)));
+  });
+  $('[data-cancel]', dlg.panel).focus();
+}
+
 /** Two steps: read what is cleared and kept, then confirm. Admin only; the server enforces role and environment too. */
 function resetDemoDialog(onDone) {
   const dlg = openDialog({
@@ -1143,15 +1182,15 @@ function resetDemoDialog(onDone) {
     alert: true,
     html: `
       <div data-step="1">
-        <p class="modal-help"><strong>Restored:</strong> the sample dataset. Current patients, admissions and bed placements, including placement history, are replaced, and maintenance flags return to their sample values.</p>
-        <p class="modal-help"><strong>Kept:</strong> rooms, room types, bed capacities, amenities, user accounts and the audit log.</p>
+        <p class="modal-help"><strong>Cleared:</strong> all patients, admissions and bed placements, including placement history. Every bed becomes free.</p>
+        <p class="modal-help"><strong>Kept:</strong> rooms, room types, bed capacities, amenities, maintenance settings, user accounts and the audit log.</p>
         <div class="form-actions">
           <button type="button" class="button button--secondary" data-cancel>Cancel</button>
           <button type="button" class="button button--primary" id="reset-next">Continue</button>
         </div>
       </div>
       <div data-step="2" hidden>
-        <p class="modal-help"><strong>This cannot be undone.</strong> Current patient records and maintenance changes will be replaced by the sample dataset. The reset is recorded in the audit log under your name.</p>
+        <p class="modal-help"><strong>This cannot be undone.</strong> All patient records will be removed. The reset is recorded in the audit log under your name.</p>
         <div data-alert></div>
         <div class="form-actions">
           <button type="button" class="button button--secondary" data-cancel>Cancel</button>
@@ -1174,11 +1213,8 @@ function resetDemoDialog(onDone) {
     if (r.handled) { dlg.close(false); return; }
     if (r.status === 200) {
       const c = r.data.cleared;
-      const n = r.data.restored;
       dlg.close();
-      toast(n
-        ? `Demo data reset: sample dataset restored (${n.patients} patients, ${n.admissions} admissions).`
-        : `Demo data reset: ${c.patients} patients, ${c.admissions} admissions and ${c.placements} placements cleared.`);
+      toast(`Demo data reset: ${c.patients} patients, ${c.admissions} admissions and ${c.placements} placements cleared.`);
       onDone();
       return;
     }

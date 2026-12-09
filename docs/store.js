@@ -11,8 +11,8 @@
 (function (root) {
   const STATE_KEY = 'occuaid.state';
   const SESSION_KEY = 'occuaid.session';
-  // Version 2 introduced the populated demo dataset. Older data (empty) is replaced on first load.
-  const DATA_VERSION = 2;
+  // Version 3 starts blank (no sample patients, no maintenance rooms). Older local data is discarded once on first load.
+  const DATA_VERSION = 3;
 
   const ROLE_ADMITTING = 'admitting_staff';
   const ROLE_NURSE = 'supervisor_nurse';
@@ -122,7 +122,6 @@
       s.room_types.push(t);
       for (let i = 0; i < count; i++) addRoom(s, prefix + (first + i), t.id, beds, amen, now).seed_key = prefix + (first + i);
     }
-    seedDemoData(s);
     return s;
   }
 
@@ -138,9 +137,6 @@
 
 
   // ------------------------------------------------------------------ demo dataset
-
-  // Rooms kept empty and flagged Under Maintenance in the demo dataset.
-  const DEMO_MAINTENANCE = ['PVT-109', 'SP-6'];
 
   /**
    * name, sex, age in years, contact, flags, then the story as [days ago, hours, action, room, bed?] steps.
@@ -182,35 +178,38 @@
     return dt.toISOString().slice(0, 10);
   }
 
-  /** The seeded room, re-created or reactivated if an administrator removed it since the last reset. */
+  /** The seeded room when it can take the seeded stay: present, active and not under maintenance. Otherwise null. */
   function demoRoom(s, key) {
-    let room = s.rooms.find((r) => r.seed_key === key);
-    if (!room) {
-      const [name, , , beds, amen] = ROOM_TYPE_SEED.find((t) => key.startsWith(t[6]));
-      const type = s.room_types.find((t) => t.name === name);
-      room = addRoom(s, key, type.id, beds, amen, nowManila(Date.now()));
-      room.seed_key = key;
-    }
-    room.is_active = 1;
-    return room;
+    const room = s.rooms.find((r) => r.seed_key === key);
+    return room && room.is_active === 1 && room.is_maintenance !== 1 ? room : null;
+  }
+
+  /** True when every room and bed a sample story uses can take a placement right now. */
+  function demoStoryPossible(s, steps) {
+    return steps.every(([, , action, roomKey, bed]) => {
+      if (action !== 'assign' && action !== 'move') return true;
+      const room = demoRoom(s, roomKey);
+      return !!room && s.beds.some((b) => b.room_id === room.id && b.bed_number === bed);
+    });
   }
 
   /**
-   * Clear patients, admissions and placements, then rebuild the sample population through the real
-   * rule functions with the clock set in the past. Rooms, users and the audit log are not touched here.
-   * Maintenance flags return to the seeded ones.
+   * Add the sample population to an empty hospital through the real rule functions with the clock set
+   * in the past. Rooms, maintenance flags, users and the audit log are not touched. A story that needs
+   * a room an administrator removed or put under maintenance is skipped whole, so no placement can
+   * break a rule. Returns the number of skipped stories.
    */
   function seedDemoData(s) {
     const admitting = s.users.find((u) => u.role === ROLE_ADMITTING);
     const nurse = s.users.find((u) => u.role === ROLE_NURSE);
-    s.patients = [];
-    s.admissions = [];
-    s.placements = [];
-    s.seq.patient = s.seq.admission = s.seq.placement = 0;
-    for (const r of s.rooms) r.is_maintenance = 0; // maintenance would block seeded placements; flags are applied last
     const base = Date.now();
+    let skipped = 0;
     try {
       for (const [first, last, sex, age, extraDays, contact, flags, steps] of DEMO_PATIENTS) {
+        if (!demoStoryPossible(s, steps)) {
+          skipped++;
+          continue;
+        }
         const body = {
           first_name: first, last_name: last, sex, birth_date: demoBirth(age, extraDays), contact_number: contact,
           is_contagious: !!flags.contagious, is_critical: !!flags.critical,
@@ -232,7 +231,7 @@
     } finally {
       seedClock = null;
     }
-    for (const key of DEMO_MAINTENANCE) demoRoom(s, key).is_maintenance = 1;
+    return skipped;
   }
 
   const storage = (name) => root[name];
@@ -976,21 +975,42 @@
   /** True when this deployment declares itself a demo (docs/config.js: env: 'demo'). Mirrors OCCUAID_ENV=demo in PHP. */
   const isDemoEnv = () => String((root.OCCUAID_CONFIG && root.OCCUAID_CONFIG.env) || '').trim().toLowerCase() === 'demo';
 
-  /** Restore the sample dataset: patients, admissions, placements and maintenance flags. Rooms, types, amenities, users and the audit log stay. */
+  const demoCounts = (s) => ({ placements: s.placements.length, admissions: s.admissions.length, patients: s.patients.length });
+
+  function demoAudit(s, user, action, detail, at) {
+    s.audit_log = s.audit_log || [];
+    s.audit_log.push({ id: s.audit_log.length + 1, action, user_id: user.id, username: user.username, created_at: at, detail });
+  }
+
+  /** Clear patients, admissions and placements. Rooms, types, capacities, amenities, maintenance flags, users, sessions and the audit log stay. */
   function demoReset(s, user) {
     if (!isDemoEnv()) {
       throw new HttpError(403, 'Reset is disabled: this site is not a demo environment (config env is not "demo").');
     }
-    const cleared = { placements: s.placements.length, admissions: s.admissions.length, patients: s.patients.length };
+    const cleared = demoCounts(s);
     const at = nowManila(clock());
-    seedDemoData(s);
-    const restored = { placements: s.placements.length, admissions: s.admissions.length, patients: s.patients.length };
-    s.audit_log = s.audit_log || [];
-    s.audit_log.push({
-      id: s.audit_log.length + 1, action: 'reset_demo_data', user_id: user.id, username: user.username, created_at: at,
-      detail: `Cleared ${cleared.patients} patients, ${cleared.admissions} admissions, ${cleared.placements} placements. Restored the sample dataset: ${restored.patients} patients, ${restored.admissions} admissions, ${restored.placements} placements.`,
-    });
-    return { ok: true, cleared, restored, reset_at: at, reset_by: user.username };
+    s.placements = [];
+    s.admissions = [];
+    s.patients = [];
+    s.seq.patient = s.seq.admission = s.seq.placement = 0;
+    demoAudit(s, user, 'reset_demo_data', `Cleared ${cleared.patients} patients, ${cleared.admissions} admissions, ${cleared.placements} placements.`, at);
+    return { ok: true, cleared, reset_at: at, reset_by: user.username };
+  }
+
+  /** Fill an empty hospital with the sample population. Any role. Refused when any patient exists. */
+  function demoLoadSample(s, user) {
+    if (!isDemoEnv()) {
+      throw new HttpError(403, 'Loading simulated data is disabled: this site is not a demo environment (config env is not "demo").');
+    }
+    if (s.patients.length > 0) {
+      throw new HttpError(409, 'Simulated data can only be loaded into an empty system. Reset the data first.');
+    }
+    const at = nowManila(clock());
+    const skipped = seedDemoData(s);
+    const loaded = demoCounts(s);
+    demoAudit(s, user, 'load_sample_data',
+      `Loaded ${loaded.patients} patients, ${loaded.admissions} admissions, ${loaded.placements} placements${skipped ? `; skipped ${skipped} whose rooms are unavailable` : ''}.`, at);
+    return { ok: true, loaded, skipped, loaded_at: at, loaded_by: user.username };
   }
 
   // ------------------------------------------------------------------ routes
@@ -1028,6 +1048,7 @@
     ['DELETE', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m) => roomsRemove(s, routeId(m))],
 
     ['POST', /^\/api\/admin\/reset-demo$/, ADMIN, (s, m, body, user) => demoReset(s, user)],
+    ['POST', /^\/api\/demo\/load-sample$/, ALL_ROLES, (s, m, body, user) => demoLoadSample(s, user)],
 
     ['GET', /^\/api\/patients$/, CLINICAL, (s, m, body, user, q) => patientsList(s, q)],
     ['POST', /^\/api\/patients$/, [ROLE_ADMITTING], (s, m, body, user) => [201, patientsRegister(s, user, body)]],
