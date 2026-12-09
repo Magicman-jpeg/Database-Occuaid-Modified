@@ -235,8 +235,9 @@ function admissions_assign(PDO $db, array $user, int $id, array $body): array
         alloc_require_confirmation(alloc_warnings($patient, $room, $occupants), $body);
         $now = occuaid_now();
         try {
-            $n = q($db, "UPDATE placements SET bed_id = ?, room_id = ?, status = 'ACTIVE', placed_at = ?, created_by = ?
-                          WHERE admission_id = ? AND status = 'AWAITING_PLACEMENT'", [$bedId, $roomId, $now, $user['id'], $id])->rowCount();
+            $n = q($db, "UPDATE placements SET bed_id = ?, room_id = ?, status = 'ACTIVE', placed_at = ?, created_by = ?, is_contagious = ?, is_critical = ?
+                          WHERE admission_id = ? AND status = 'AWAITING_PLACEMENT'",
+                [$bedId, $roomId, $now, $user['id'], (int)$patient['is_contagious'], (int)$patient['is_critical'], $id])->rowCount();
             if ($n !== 1) throw new HttpError(409, 'Admission is no longer awaiting placement.');
             q($db, "UPDATE admissions SET status = 'ADMITTED' WHERE id = ?", [$id]);
         } catch (PDOException $e) {
@@ -250,7 +251,11 @@ function admissions_assign(PDO $db, array $user, int $id, array $body): array
 function admissions_move(PDO $db, array $user, int $id, array $body): array
 {
     [$roomId, $bedId] = parse_target($body);
-    occuaid_tx($db, function () use ($db, $user, $id, $roomId, $bedId, $body) {
+    // Reassessment: the move carries the patient's condition, validated like registration.
+    $errors = [];
+    [$contagious, $critical] = v_condition($body, $errors);
+    if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
+    occuaid_tx($db, function () use ($db, $user, $id, $roomId, $bedId, $body, $contagious, $critical) {
         $adm = admission_lock($db, $id);
         if ($adm['status'] !== 'ADMITTED') {
             throw new HttpError(409, 'Only admitted patients can be moved.');
@@ -259,14 +264,18 @@ function admissions_move(PDO $db, array $user, int $id, array $body): array
         if (!$cur) throw new HttpError(409, 'Admission has no active placement.');
         if ((int)$cur['bed_id'] === $bedId) throw new HttpError(409, 'The patient is already in that bed.');
         $patient = q($db, 'SELECT * FROM patients WHERE id = ?', [$adm['patient_id']])->fetch();
+        // Validate against the candidate condition, then save it. A rejected move changes nothing.
+        $patient['is_contagious'] = $contagious;
+        $patient['is_critical'] = $critical;
         [$room, $bed, $occupants] = alloc_lock_target($db, $roomId, $bedId, $id);
         alloc_require_permitted($patient, $room);
         alloc_require_confirmation(alloc_warnings($patient, $room, $occupants), $body);
         $now = occuaid_now();
         try {
+            q($db, 'UPDATE patients SET is_contagious = ?, is_critical = ? WHERE id = ?', [$contagious, $critical, $adm['patient_id']]);
             q($db, "UPDATE placements SET status = 'MOVED', ended_at = ? WHERE id = ?", [$now, $cur['id']]);
-            q($db, "INSERT INTO placements (admission_id, bed_id, room_id, status, placed_at, ended_at, created_by)
-                    VALUES (?, ?, ?, 'ACTIVE', ?, NULL, ?)", [$id, $bedId, $roomId, $now, $user['id']]);
+            q($db, "INSERT INTO placements (admission_id, bed_id, room_id, status, placed_at, ended_at, created_by, is_contagious, is_critical)
+                    VALUES (?, ?, ?, 'ACTIVE', ?, NULL, ?, ?, ?)", [$id, $bedId, $roomId, $now, $user['id'], $contagious, $critical]);
         } catch (PDOException $e) {
             if (occuaid_is_duplicate($e)) throw race_lost($e);
             throw $e;
@@ -295,7 +304,7 @@ function admissions_discharge(PDO $db, int $id): array
 function admission_placements(PDO $db, int $id): array
 {
     if (!q($db, 'SELECT id FROM admissions WHERE id = ?', [$id])->fetch()) throw new HttpError(404, 'Admission not found.');
-    $rows = q($db, 'SELECT pl.id, pl.admission_id, pl.status, pl.placed_at, pl.ended_at, pl.room_id, pl.bed_id, r.room_number, b.bed_number, rt.name AS room_type
+    $rows = q($db, 'SELECT pl.id, pl.admission_id, pl.status, pl.placed_at, pl.ended_at, pl.room_id, pl.bed_id, pl.is_contagious, pl.is_critical, r.room_number, b.bed_number, rt.name AS room_type
                        FROM placements pl
                        LEFT JOIN rooms r ON r.id = pl.room_id
                        LEFT JOIN beds b ON b.id = pl.bed_id
@@ -306,6 +315,9 @@ function admission_placements(PDO $db, int $id): array
         'placed_at' => $r['placed_at'], 'ended_at' => $r['ended_at'],
         'room_id' => $r['room_id'] === null ? null : (int)$r['room_id'], 'room_number' => $r['room_number'], 'room_type' => $r['room_type'],
         'bed_id' => $r['bed_id'] === null ? null : (int)$r['bed_id'], 'bed_number' => $r['bed_number'] === null ? null : (int)$r['bed_number'],
+        'is_contagious' => $r['is_contagious'] === null ? null : (int)$r['is_contagious'] === 1,
+        'is_critical' => $r['is_critical'] === null ? null : (int)$r['is_critical'] === 1,
+        'condition' => v_condition_label($r['is_contagious'], $r['is_critical']),
     ], $rows);
 }
 
@@ -325,7 +337,9 @@ function patient_history(PDO $db, int $patientId): array
             'patient_name' => $p['first_name'] . ' ' . $p['last_name'],
             'admitted_at' => $a['admitted_at'], 'status' => $a['status'], 'discharged_at' => $a['discharged_at'],
             'room_type' => $cur['room_type'] ?? null, 'room_number' => $cur['room_number'] ?? null, 'bed_number' => $cur['bed_number'] ?? null,
-            'placed_at' => $cur['placed_at'] ?? null, 'previous_placements' => array_slice($placed, 0, -1),
+            'placed_at' => $cur['placed_at'] ?? null,
+            'is_contagious' => $cur['is_contagious'] ?? null, 'is_critical' => $cur['is_critical'] ?? null, 'condition' => $cur['condition'] ?? null,
+            'previous_placements' => array_slice($placed, 0, -1),
             'move_count' => count(array_filter($placed, fn($pl) => $pl['status'] === 'MOVED')),
         ];
     }

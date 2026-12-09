@@ -125,6 +125,8 @@ CREATE TABLE IF NOT EXISTS placements (
   placed_at    DATETIME     NOT NULL,
   ended_at     DATETIME     NULL,
   created_by   INT UNSIGNED NOT NULL,
+  is_contagious TINYINT(1) NULL,
+  is_critical   TINYINT(1) NULL,
   active_bed_id INT UNSIGNED GENERATED ALWAYS AS (IF(status = 'ACTIVE', bed_id, NULL)) STORED,
   open_admission_id INT UNSIGNED GENERATED ALWAYS AS (IF(status IN ('AWAITING_PLACEMENT', 'ACTIVE'), admission_id, NULL)) STORED,
   PRIMARY KEY (id),

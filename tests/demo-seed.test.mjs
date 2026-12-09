@@ -40,6 +40,10 @@ async function datasetChecks(label, c) {
     h.length === 2 && h[0].status === 'DISCHARGED' && h[1].status !== 'DISCHARGED' && firstPl.join() === 'MOVED,DISCHARGED', JSON.stringify([h.map((x) => x.status), firstPl]));
   check(`${label}: an active admission has been moved`, by('ADMITTED').some((a) => a.moved_count >= 1));
   check(`${label}: a child under 13 is in a kid ward`, by('ADMITTED').some((a) => a.patient.age < 13 && /Kid Ward/.test(a.room_type)));
+  const special = adms.filter((a) => a.patient.age === 17 || (a.patient.is_contagious && a.patient.is_critical));
+  const firstRooms = await Promise.all(special.map(async (a) => (await c.get(`/api/admissions/${a.id}/placements`)).data[0].room_type));
+  check(`${label}: the stable 17-year-old stayed in a Girl Kid Ward and the both-flag patient in an ICU Single room`,
+    special.length === 2 && firstRooms.sort().join() === 'Girl Kid Ward,ICU Single', firstRooms.join());
 
   const rooms = (await c.get('/api/rooms')).data;
   const statuses = new Set(rooms.map((x) => x.status));
@@ -59,12 +63,14 @@ async function datasetChecks(label, c) {
     const p = a.patient;
     for (const pl of pls.filter((x) => x.room_id !== null)) {
       const ty = roomOf(pl.room_number);
-      const allowed = p.is_contagious && p.is_critical ? ['ISOLATION', 'ICU', 'PRIVATE']
-        : p.is_contagious ? ['ISOLATION', 'PRIVATE'] : p.is_critical ? ['ICU', 'PRIVATE'] : ['PRIVATE', 'SEMI_PRIVATE', 'WARD'];
-      let ok = allowed.includes(ty.category);
+      const icu = ty.type_name === 'ICU Single' ? 'ICU1' : ty.type_name === 'ICU Three-Bed' ? 'ICU3' : ty.category;
+      const allowed = p.is_contagious && p.is_critical ? ['ICU1', 'PRIVATE']
+        : p.is_contagious ? ['ISOLATION', 'PRIVATE'] : p.is_critical ? ['ICU3', 'PRIVATE'] : ['PRIVATE', 'SEMI_PRIVATE', 'WARD'];
+      let ok = allowed.includes(icu);
+      if (pl.is_contagious !== p.is_contagious || pl.is_critical !== p.is_critical || pl.condition === null) bad.push(`${p.last_name}@${pl.room_number} lacks its condition flags`);
       if (ty.category === 'WARD') {
         ok = ok && (['FEMALE', 'GIRL_KID'].includes(ty.ward_kind) ? 'Female' : 'Male') === p.sex;
-        if (p.age < 13 && ['MALE', 'FEMALE'].includes(ty.ward_kind)) ok = false; // child in an adult ward
+        if (p.age > 18 && ['GIRL_KID', 'BOY_KID'].includes(ty.ward_kind)) ok = false; // adult in a kid ward
       }
       if (!ok) bad.push(`${p.last_name}@${pl.room_number}`);
     }
@@ -93,7 +99,7 @@ const blank = async (label, c) => {
   const sum = (await c.get('/api/summary')).data;
   check(`${label}: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance`,
     (await c.get('/api/patients')).data.length === 0 && (await c.get('/api/admissions')).data.length === 0
-    && sum.total_beds === 68 && sum.available_beds === 68 && sum.occupied_beds === 0 && sum.awaiting_placement === 0 && sum.maintenance_beds === 0, JSON.stringify(sum));
+    && sum.total_beds === 68 && sum.available_beds === 68 && sum.occupied_beds === 0 && sum.awaiting_placement === 0 && sum.maintenance_rooms === 0, JSON.stringify(sum));
   check(`${label}: no room is under maintenance`, (await c.get('/api/rooms')).data.every((r) => !r.is_maintenance));
 };
 await blank('fresh database', nurse);
@@ -165,21 +171,21 @@ const pvt101 = (await roomsNow()).find((x) => x.room_number === 'PVT-101');
 const pvt110 = (await roomsNow()).find((x) => x.room_number === 'PVT-110');
 await admin.patch(`/api/rooms/${pvt101.id}/status`, { status: 'maintenance' });
 await admin.patch(`/api/rooms/${pvt110.id}/status`, { status: 'maintenance' });
-const icuS1 = (await roomsNow()).find((x) => x.room_number === 'ICU-S1');
-r = await admin.del(`/api/rooms/${icuS1.id}`);
-check('setup: an admin removes ICU-S1 and puts PVT-101 and PVT-110 under maintenance', r.status === 200, show(r));
+const icuT2 = (await roomsNow()).find((x) => x.room_number === 'ICU-T2');
+r = await admin.del(`/api/rooms/${icuT2.id}`);
+check('setup: an admin removes ICU-T2 and puts PVT-101 and PVT-110 under maintenance', r.status === 200, show(r));
 r = await admit.post(LOAD, {});
-check('load skips the two stories that need PVT-101 or the removed ICU-S1', r.status === 200 && r.data.skipped === 2 && r.data.loaded.patients === 17, show(r));
+check('load skips the two stories that need PVT-101 or the removed ICU-T2', r.status === 200 && r.data.skipped === 2 && r.data.loaded.patients === 17, show(r));
 const pts = (await nurse.get('/api/patients')).data;
 check('the skipped patients (Jose, Ramon) are absent and the rest are present', !pts.some((p) => ['Mendoza', 'Dela Cruz'].includes(p.last_name)) && pts.length === 17);
 let rooms = await roomsNow();
 check('maintenance rooms stay under maintenance and empty, the removed room stays removed',
   ['PVT-101', 'PVT-110'].every((n) => rooms.find((x) => x.room_number === n).status === 'Under Maintenance' && rooms.find((x) => x.room_number === n).occupied === 0)
-  && !rooms.some((x) => x.room_number === 'ICU-S1'), JSON.stringify(rooms.filter((x) => x.status === 'Under Maintenance').map((x) => x.room_number)));
+  && !rooms.some((x) => x.room_number === 'ICU-T2'), JSON.stringify(rooms.filter((x) => x.status === 'Under Maintenance').map((x) => x.room_number)));
 check('the skip is recorded in the audit detail', /skipped 2/.test(audit().pop().detail), audit().pop().detail);
 await admin.post(RESET, {});
 rooms = await roomsNow();
 check('reset keeps both maintenance flags and the removed room as they were',
-  ['PVT-101', 'PVT-110'].every((n) => rooms.find((x) => x.room_number === n).status === 'Under Maintenance') && !rooms.some((x) => x.room_number === 'ICU-S1'));
+  ['PVT-101', 'PVT-110'].every((n) => rooms.find((x) => x.room_number === n).status === 'Under Maintenance') && !rooms.some((x) => x.room_number === 'ICU-T2'));
 
 finish();

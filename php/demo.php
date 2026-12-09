@@ -23,7 +23,7 @@ function demo_patients(): array
 {
     return [
         // Active (10)
-        ['Ramon', 'Dela Cruz', 'M', 66, 40, '09171230001', ['critical' => 1], [[4, 3, 'register'], [4, 2, 'assign', 'ICU-S1', 1]]],
+        ['Ramon', 'Dela Cruz', 'M', 66, 40, '09171230001', ['critical' => 1], [[4, 3, 'register'], [4, 2, 'assign', 'ICU-T2', 1]]],
         ['Lourdes', 'Santos', 'F', 75, 200, '09171230002', ['critical' => 1], [[5, 5, 'register'], [5, 4, 'assign', 'ICU-T1', 1]]],
         ['Eduardo', 'Bautista', 'M', 53, 120, '09171230003', ['critical' => 1], [[2, 6, 'register'], [2, 5, 'assign', 'ICU-T1', 2]]],
         ['Marites', 'Villanueva', 'F', 34, 75, '09171230004', ['contagious' => 1], [[3, 8, 'register'], [3, 7, 'assign', 'ISO-1', 1]]],
@@ -43,10 +43,10 @@ function demo_patients(): array
         ['Gloria', 'Ramos', 'F', 63, 10, '09171230014', ['critical' => 1], [[0, 1, 'register']]],
         // Discharged history (5)
         ['Felicidad', 'Ocampo', 'F', 71, 180, '09171230015', [], [[6, 6, 'register'], [6, 5, 'assign', 'FW-2', 1], [2, 4, 'discharge']]],
-        ['Antonio', 'Salazar', 'M', 37, 50, '09171230016', ['contagious' => 1], [[5, 9, 'register'], [5, 8, 'assign', 'ISO-2', 1], [1, 11, 'discharge']]],
-        ['Rhea', 'Castillo', 'F', 58, 220, '09171230017', ['critical' => 1], [[6, 10, 'register'], [6, 9, 'assign', 'ICU-S2', 1], [4, 6, 'discharge']]],
+        ['Antonio', 'Salazar', 'M', 37, 50, '09171230016', ['contagious' => 1, 'critical' => 1], [[5, 9, 'register'], [5, 8, 'assign', 'ICU-S2', 1], [1, 11, 'discharge']]],
+        ['Rhea', 'Castillo', 'F', 58, 220, '09171230017', ['critical' => 1], [[6, 10, 'register'], [6, 9, 'assign', 'ICU-T3', 1], [4, 6, 'discharge']]],
         ['Miguel', 'Fernandez', 'M', 31, 110, '09171230018', [], [[5, 3, 'register'], [5, 2, 'assign', 'PVT-104', 1], [4, 3, 'move', 'MW-2', 1], [3, 2, 'discharge']]],
-        ['Liza', 'Soriano', 'F', 6, 45, '09171230019', [], [[4, 8, 'register'], [4, 7, 'assign', 'GW-2', 1], [2, 9, 'discharge']]],
+        ['Liza', 'Soriano', 'F', 17, 45, '09171230019', [], [[4, 8, 'register'], [4, 7, 'assign', 'GW-2', 1], [2, 9, 'discharge']]],
     ];
 }
 
@@ -108,7 +108,8 @@ function demo_seed_data(PDO $db, array $fallbackUser): int
             }
             $body = [
                 'first_name' => $first, 'last_name' => $last, 'sex' => $sex, 'birth_date' => demo_birth($age, $extraDays),
-                'contact_number' => $contact, 'is_contagious' => !empty($flags['contagious']), 'is_critical' => !empty($flags['critical']),
+                'contact_number' => $contact, 'is_stable' => empty($flags['contagious']) && empty($flags['critical']),
+                'is_contagious' => !empty($flags['contagious']), 'is_critical' => !empty($flags['critical']),
             ];
             $admissionId = null;
             foreach ($steps as $step) {
@@ -122,7 +123,8 @@ function demo_seed_data(PDO $db, array $fallbackUser): int
                     admissions_discharge($db, $admissionId);
                 } else {
                     $roomId = demo_room($db, $room);
-                    $target = ['room_id' => $roomId, 'bed_id' => demo_bed($db, $roomId, $step[4])];
+                    $target = ['room_id' => $roomId, 'bed_id' => demo_bed($db, $roomId, $step[4]),
+                        'is_stable' => $body['is_stable'], 'is_contagious' => $body['is_contagious'], 'is_critical' => $body['is_critical']];
                     if ($action === 'assign') admissions_assign($db, $nurse, $admissionId, $target);
                     else admissions_move($db, $nurse, $admissionId, $target);
                 }

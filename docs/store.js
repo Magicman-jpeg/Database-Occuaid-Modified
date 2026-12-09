@@ -22,9 +22,8 @@
   const LOGIN_MAX_FAILURES = 5;
   const LOGIN_LOCK_SECONDS = 30;
   const LOGIN_WINDOW_SECONDS = 900;
-  const KID_AGE_CUTOFF = 13;
-  // Whether Private rooms are open to contagious or critical patients. One switch for the policy.
-  const PRIVATE_PERMITTED_FOR_FLAGGED = true;
+  // A patient aged 18 or younger may use the sex-matched Kid Ward; 19 and older may not.
+  const KID_MAX_AGE = 18;
 
   class HttpError extends Error {
     constructor(status, message, payload = {}) {
@@ -108,7 +107,7 @@
     const accounts = [
       ['admitting', 'admitting@occuaid.local', 'Admitting Staff', ROLE_ADMITTING, 'Admitting2025!'],
       ['supervisor', 'supervisor@occuaid.local', 'Supervisor Nurse', ROLE_NURSE, 'Supervisor2025!'],
-      ['admin', 'admin@occuaid.local', 'Hospital Administrator', ROLE_ADMIN, 'Admin2025!'],
+      ['admin', 'admin@occuaid.local', 'Administrative Officer', ROLE_ADMIN, 'Admin2025!'],
     ];
     for (const [username, email, full_name, role, password] of accounts) {
       const salt = randomSalt();
@@ -145,7 +144,7 @@
    */
   const DEMO_PATIENTS = [
     // Active (10)
-    ['Ramon', 'Dela Cruz', 'M', 66, 40, '09171230001', { critical: 1 }, [[4, 3, 'register'], [4, 2, 'assign', 'ICU-S1', 1]]],
+    ['Ramon', 'Dela Cruz', 'M', 66, 40, '09171230001', { critical: 1 }, [[4, 3, 'register'], [4, 2, 'assign', 'ICU-T2', 1]]],
     ['Lourdes', 'Santos', 'F', 75, 200, '09171230002', { critical: 1 }, [[5, 5, 'register'], [5, 4, 'assign', 'ICU-T1', 1]]],
     ['Eduardo', 'Bautista', 'M', 53, 120, '09171230003', { critical: 1 }, [[2, 6, 'register'], [2, 5, 'assign', 'ICU-T1', 2]]],
     ['Marites', 'Villanueva', 'F', 34, 75, '09171230004', { contagious: 1 }, [[3, 8, 'register'], [3, 7, 'assign', 'ISO-1', 1]]],
@@ -165,10 +164,10 @@
     ['Gloria', 'Ramos', 'F', 63, 10, '09171230014', { critical: 1 }, [[0, 1, 'register']]],
     // Discharged history (5)
     ['Felicidad', 'Ocampo', 'F', 71, 180, '09171230015', {}, [[6, 6, 'register'], [6, 5, 'assign', 'FW-2', 1], [2, 4, 'discharge']]],
-    ['Antonio', 'Salazar', 'M', 37, 50, '09171230016', { contagious: 1 }, [[5, 9, 'register'], [5, 8, 'assign', 'ISO-2', 1], [1, 11, 'discharge']]],
-    ['Rhea', 'Castillo', 'F', 58, 220, '09171230017', { critical: 1 }, [[6, 10, 'register'], [6, 9, 'assign', 'ICU-S2', 1], [4, 6, 'discharge']]],
+    ['Antonio', 'Salazar', 'M', 37, 50, '09171230016', { contagious: 1, critical: 1 }, [[5, 9, 'register'], [5, 8, 'assign', 'ICU-S2', 1], [1, 11, 'discharge']]],
+    ['Rhea', 'Castillo', 'F', 58, 220, '09171230017', { critical: 1 }, [[6, 10, 'register'], [6, 9, 'assign', 'ICU-T3', 1], [4, 6, 'discharge']]],
     ['Miguel', 'Fernandez', 'M', 31, 110, '09171230018', {}, [[5, 3, 'register'], [5, 2, 'assign', 'PVT-104', 1], [4, 3, 'move', 'MW-2', 1], [3, 2, 'discharge']]],
-    ['Liza', 'Soriano', 'F', 6, 45, '09171230019', {}, [[4, 8, 'register'], [4, 7, 'assign', 'GW-2', 1], [2, 9, 'discharge']]],
+    ['Liza', 'Soriano', 'F', 17, 45, '09171230019', {}, [[4, 8, 'register'], [4, 7, 'assign', 'GW-2', 1], [2, 9, 'discharge']]],
   ];
 
   /** Birth date that gives exactly `years` of age today, `extraDays` after the last birthday (stays stable as years pass). */
@@ -212,7 +211,7 @@
         }
         const body = {
           first_name: first, last_name: last, sex, birth_date: demoBirth(age, extraDays), contact_number: contact,
-          is_contagious: !!flags.contagious, is_critical: !!flags.critical,
+          is_stable: !flags.contagious && !flags.critical, is_contagious: !!flags.contagious, is_critical: !!flags.critical,
         };
         let admissionId = null;
         for (const [days, hours, action, roomKey, bed] of steps) {
@@ -223,7 +222,10 @@
             admissionsDischarge(s, admissionId);
           } else {
             const room = demoRoom(s, roomKey);
-            const target = { room_id: room.id, bed_id: s.beds.find((b) => b.room_id === room.id && b.bed_number === bed).id };
+            const target = {
+              room_id: room.id, bed_id: s.beds.find((b) => b.room_id === room.id && b.bed_number === bed).id,
+              is_stable: body.is_stable, is_contagious: body.is_contagious, is_critical: body.is_critical,
+            };
             (action === 'assign' ? admissionsAssign : admissionsMove)(s, nurse, admissionId, target);
           }
         }
@@ -257,8 +259,25 @@
   }
 
   /** Create the seed on first use, or replace data written by an older version. */
+  /** In-place migration of stored data from an earlier build. No DATA_VERSION bump, nothing is removed. */
+  function migrateState() {
+    const s = readState();
+    if (!s) return;
+    let changed = false;
+    for (const u of s.users) {
+      if (u.role === ROLE_ADMIN && u.full_name === 'Hospital Administrator') {
+        u.full_name = 'Administrative Officer';
+        changed = true;
+      }
+    }
+    if (changed) writeState(s);
+  }
+
   function ensureSeeded() {
-    if (readState()) return Promise.resolve();
+    if (readState()) {
+      migrateState();
+      return Promise.resolve();
+    }
     if (!initPromise) {
       initPromise = seedState().then((s) => {
         if (!readState()) writeState(s);
@@ -338,9 +357,32 @@
       clean.contact_number = contact || '';
       if (contact === null) errors.contact_number = 'Enter a valid mobile number, for example 09171234567. Digits only.';
     }
-    clean.is_contagious = vFlag(body, 'is_contagious', errors);
-    clean.is_critical = vFlag(body, 'is_critical', errors);
+    [clean.is_contagious, clean.is_critical] = vCondition(body, errors);
     return [clean, errors];
+  }
+
+  /**
+   * Validate the three-state condition: Stable, Contagious/Infectious, Critical. Stable excludes the other two,
+   * both flags may be combined, and at least one must be chosen. Mirrors v_condition in php/validation.php.
+   * Returns [contagious, critical]; records a 'condition' error otherwise.
+   */
+  function vCondition(body, errors) {
+    const stable = vFlag(body, 'is_stable', errors);
+    const contagious = vFlag(body, 'is_contagious', errors);
+    const critical = vFlag(body, 'is_critical', errors);
+    if (errors.is_stable || errors.is_contagious || errors.is_critical) return [contagious, critical];
+    if (stable && (contagious || critical)) errors.condition = 'Stable cannot be combined with Contagious/Infectious or Critical.';
+    else if (!stable && !contagious && !critical) errors.condition = "Select the patient's condition: Stable, Contagious/Infectious or Critical.";
+    return [contagious, critical];
+  }
+
+  /** Label of a condition for history. Null when unknown (rows from before conditions were recorded). */
+  function conditionLabel(contagious, critical) {
+    if (contagious === null || contagious === undefined || critical === null || critical === undefined) return null;
+    if (contagious === 1 && critical === 1) return 'Contagious/Infectious and Critical';
+    if (contagious === 1) return 'Contagious/Infectious';
+    if (critical === 1) return 'Critical';
+    return 'Stable';
   }
 
   function vPositiveInt(value) {
@@ -412,7 +454,7 @@
       const occupied = beds.filter((b) => b.occupied).length;
       out.push({
         id: r.id, room_number: r.room_number, room_type_id: r.room_type_id, type_name: rt.name, category: rt.category,
-        ward_kind: rt.ward_kind, is_isolation_unit: rt.is_isolation_unit === 1, bed_capacity: beds.length,
+        ward_kind: rt.ward_kind, is_isolation_unit: rt.is_isolation_unit === 1, type_default_beds: rt.default_beds, bed_capacity: beds.length,
         amenities: r.amenities, is_maintenance: maintenance, occupied,
         free: maintenance ? 0 : beds.length - occupied, status: roomsStatus(beds.length, occupied, maintenance),
         beds, _occupants: occ.map((x) => x.patient),
@@ -437,11 +479,12 @@
 
   function roomsSummary(s) {
     const rooms = roomsLoad(s, false);
-    const out = { total_rooms: rooms.length, total_beds: 0, occupied_beds: 0, available_beds: 0, maintenance_beds: 0 };
+    const out = { total_rooms: rooms.length, total_beds: 0, occupied_beds: 0, available_beds: 0, maintenance_rooms: 0 };
     for (const r of rooms) {
       out.total_beds += r.bed_capacity;
       out.occupied_beds += r.occupied;
-      if (r.is_maintenance) out.maintenance_beds += r.bed_capacity - r.occupied;
+      // Under Maintenance counts rooms, not beds. Toggling never changes bed capacity or bed rows.
+      if (r.is_maintenance) out.maintenance_rooms++;
       else out.available_beds += r.free;
     }
     out.awaiting_placement = s.admissions.filter((a) => a.status === 'AWAITING_PLACEMENT').length;
@@ -457,19 +500,22 @@
 
   // ------------------------------------------------------------------ placement rules
 
-  function expectedWard(p) {
-    const kid = ageOf(p.birth_date) < KID_AGE_CUTOFF;
-    if (p.sex === 'F') return kid ? 'GIRL_KID' : 'FEMALE';
-    return kid ? 'BOY_KID' : 'MALE';
-  }
-
   const WARD_NAMES = { MALE: 'Male Ward', FEMALE: 'Female Ward', GIRL_KID: 'Girl Kid Ward', BOY_KID: 'Boy Kid Ward' };
 
   /**
-   * Hard blocks: reasons this patient may never be placed in room. Empty means permitted.
-   * Neither flag: Private, Semi-Private and sex-matched wards. Contagious only: Isolation (and Private).
-   * Critical only: ICU (and Private). Both: Isolation, ICU and Private. Wards and Semi-Private are
-   * closed to flagged patients. Wards must match the patient's sex.
+   * ICU kind from the room type configuration, never from the room's own bed count: category ICU with
+   * default_beds 1 is the single-bed ICU, 3 the three-bed ICU. Null for anything else.
+   */
+  function icuKind(room) {
+    if (room.category !== 'ICU') return null;
+    return room.type_default_beds === 1 ? 'SINGLE' : (room.type_default_beds === 3 ? 'THREE' : null);
+  }
+
+  /**
+   * Hard blocks: reasons this patient may never be placed in room. Empty means permitted. Mirrors alloc_blocks.
+   *   Stable (neither flag): Private, Semi-Private, the sex-matched ward, and the sex-matched Kid Ward only up to age 18.
+   *   Critical only: ICU three-bed and Private. Contagious only: Isolation and Private. Both: ICU single-bed and Private.
+   * Wards must always match the patient's sex.
    */
   function allocBlocks(patient, room) {
     const cat = room.category;
@@ -477,19 +523,33 @@
     const critical = patient.is_critical === 1;
     const label = `${room.room_number} (${room.type_name})`;
     const b = [];
-    if (!contagious && !critical) {
-      if (cat === 'ICU' || cat === 'ISOLATION') b.push(`${label} is reserved for critical or contagious patients, and this patient is neither.`);
+    let ok;
+    let need;
+    let what;
+    if (contagious && critical) {
+      ok = cat === 'PRIVATE' || icuKind(room) === 'SINGLE';
+      need = 'ICU single-bed or Private rooms only';
+      what = 'contagious and critical';
+    } else if (critical) {
+      ok = cat === 'PRIVATE' || icuKind(room) === 'THREE';
+      need = 'ICU three-bed or Private rooms only';
+      what = 'critical';
+    } else if (contagious) {
+      ok = cat === 'PRIVATE' || cat === 'ISOLATION';
+      need = 'Isolation or Private rooms only';
+      what = 'contagious';
     } else {
-      const allowed = { ISOLATION: contagious, ICU: critical, PRIVATE: PRIVATE_PERMITTED_FOR_FLAGGED };
-      if (!allowed[cat]) {
-        const what = contagious && critical ? 'contagious and critical' : (contagious ? 'contagious' : 'critical');
-        b.push(`This patient is ${what}, so ${label} is not permitted.`);
-      }
+      ok = ['PRIVATE', 'SEMI_PRIVATE', 'WARD'].includes(cat);
+      need = 'Private, Semi-Private or ward rooms only';
+      what = 'stable';
     }
+    if (!ok) b.push(`This patient is ${what} (${need}), so ${label} is not permitted.`);
     if (cat === 'WARD' && room.ward_kind !== null) {
       const wardSex = ['FEMALE', 'GIRL_KID'].includes(room.ward_kind) ? 'F' : 'M';
       if (wardSex !== patient.sex) {
         b.push(`${label} is a ${WARD_NAMES[room.ward_kind].toLowerCase()} and this patient is ${patient.sex === 'F' ? 'female' : 'male'}. Wards must match the patient's sex.`);
+      } else if (['GIRL_KID', 'BOY_KID'].includes(room.ward_kind) && ageOf(patient.birth_date) > KID_MAX_AGE) {
+        b.push(`${label} is a kid ward for patients aged ${KID_MAX_AGE} and under, and this patient is ${ageOf(patient.birth_date)}.`);
       }
     }
     return b;
@@ -498,23 +558,12 @@
   /** Warnings (judgment calls) for a room that is not blocked, sorted by code. */
   function allocWarnings(patient, room, occupants) {
     const w = {};
-    const cat = room.category;
-    const contagious = patient.is_contagious === 1;
-    const critical = patient.is_critical === 1;
-    if (contagious && critical) {
-      if (cat === 'ICU') w.CONTAGIOUS_IN_ICU = 'Patient is contagious and ICU rooms are not isolation rooms. Confirm that other patients in the ICU are protected.';
-      if (cat === 'ISOLATION') w.CRITICAL_IN_ISOLATION = 'Patient is critical and Isolation rooms are not ICU rooms. Confirm that critical care is available.';
-    }
-    if (contagious) {
+    if (patient.is_contagious === 1) {
       if (occupants.some((o) => o.is_contagious !== 1)) {
         w.CONTAGIOUS_WITH_NON_CONTAGIOUS = `Room ${room.room_number} already has a non-contagious patient.`;
       }
     } else if (occupants.some((o) => o.is_contagious === 1)) {
       w.NON_CONTAGIOUS_WITH_CONTAGIOUS = `Room ${room.room_number} holds a contagious patient.`;
-    }
-    // Age rule: sex is a hard block, age is a warning (under 13 is a kid).
-    if (cat === 'WARD' && room.ward_kind !== null && room.ward_kind !== expectedWard(patient)) {
-      w.WARD_AGE_MISMATCH = `Patient is age ${ageOf(patient.birth_date)} and the usual ward is the ${WARD_NAMES[expectedWard(patient)]}. ${room.room_number} is a ${WARD_NAMES[room.ward_kind]}.`;
     }
     return Object.keys(w).sort().map((code) => ({ code, message: w[code] }));
   }
@@ -551,7 +600,7 @@
       throw new HttpError(409, `Room ${raw.room_number} is under maintenance and cannot accept patients. Choose another room.`);
     }
     const type = byId(s.room_types, raw.room_type_id);
-    const room = { ...raw, type_name: type.name, category: type.category, ward_kind: type.ward_kind };
+    const room = { ...raw, type_name: type.name, category: type.category, ward_kind: type.ward_kind, type_default_beds: type.default_beds };
     const bed = byId(s.beds, bedId);
     if (!bed) throw new HttpError(404, 'Bed not found.');
     if (bed.room_id !== roomId) throw new HttpError(409, `That bed is not in room ${room.room_number}. Select a bed from the selected room.`);
@@ -578,6 +627,15 @@
       throw new HttpError(422, 'Validation failed.', { errors: { patient_id: 'patient_id or admission_id is required.' } });
     }
     if (!patient) throw new HttpError(404, 'Patient has no open admission.');
+    // A move reassessment sends the candidate condition. Validated like registration; it replaces the saved flags for this request only.
+    if (query.has('is_stable') || query.has('is_contagious') || query.has('is_critical')) {
+      const errors = {};
+      const cand = {};
+      for (const k of ['is_stable', 'is_contagious', 'is_critical']) if (query.has(k)) cand[k] = query.get(k);
+      const [c, k] = vCondition(cand, errors);
+      if (Object.keys(errors).length) throw invalid(errors);
+      patient = { ...patient, is_contagious: c, is_critical: k };
+    }
     const out = [];
     for (const room of roomsLoad(s, false)) {
       if (room.is_maintenance || room.free < 1) continue;
@@ -717,28 +775,39 @@
     requireConfirmation(allocWarnings(patient, room, occupants), body);
     const pl = s.placements.find((x) => x.admission_id === id && x.status === 'AWAITING_PLACEMENT');
     if (!pl) throw new HttpError(409, 'Admission is no longer awaiting placement.');
-    Object.assign(pl, { bed_id: bedId, room_id: roomId, status: 'ACTIVE', placed_at: nowManila(), created_by: user.id });
+    Object.assign(pl, {
+      bed_id: bedId, room_id: roomId, status: 'ACTIVE', placed_at: nowManila(), created_by: user.id,
+      is_contagious: patient.is_contagious, is_critical: patient.is_critical,
+    });
     adm.status = 'ADMITTED';
     return admissionRow(s, adm);
   }
 
   function admissionsMove(s, user, id, body) {
     const [roomId, bedId] = parseTarget(body);
+    // Reassessment: the move carries the patient's condition, validated like registration.
+    const condErrors = {};
+    const [contagious, critical] = vCondition(body, condErrors);
+    if (Object.keys(condErrors).length) throw invalid(condErrors);
     const adm = admissionLock(s, id);
     if (adm.status !== 'ADMITTED') throw new HttpError(409, 'Only admitted patients can be moved.');
     const cur = s.placements.find((x) => x.admission_id === id && x.status === 'ACTIVE');
     if (!cur) throw new HttpError(409, 'Admission has no active placement.');
     if (cur.bed_id === bedId) throw new HttpError(409, 'The patient is already in that bed.');
-    const patient = byId(s.patients, adm.patient_id);
+    const saved = byId(s.patients, adm.patient_id);
+    // Validate against the candidate condition, then save it. A rejected move changes nothing.
+    const patient = { ...saved, is_contagious: contagious, is_critical: critical };
     const [room, , occupants] = lockTarget(s, roomId, bedId, id);
     requirePermitted(patient, room);
     requireConfirmation(allocWarnings(patient, room, occupants), body);
     const now = nowManila();
+    saved.is_contagious = contagious;
+    saved.is_critical = critical;
     cur.status = 'MOVED';
     cur.ended_at = now;
     s.placements.push({
       id: ++s.seq.placement, admission_id: id, bed_id: bedId, room_id: roomId, status: 'ACTIVE',
-      placed_at: now, ended_at: null, created_by: user.id,
+      placed_at: now, ended_at: null, created_by: user.id, is_contagious: contagious, is_critical: critical,
     });
     return admissionRow(s, adm);
   }
@@ -766,6 +835,9 @@
         id: pl.id, admission_id: pl.admission_id, status: pl.status, placed_at: pl.placed_at, ended_at: pl.ended_at,
         room_id: pl.room_id, room_number: room ? room.room_number : null, room_type: type ? type.name : null,
         bed_id: pl.bed_id, bed_number: bed ? bed.bed_number : null,
+        is_contagious: pl.is_contagious === undefined || pl.is_contagious === null ? null : pl.is_contagious === 1,
+        is_critical: pl.is_critical === undefined || pl.is_critical === null ? null : pl.is_critical === 1,
+        condition: conditionLabel(pl.is_contagious, pl.is_critical),
       };
     });
   }
@@ -782,7 +854,9 @@
         episode_number: i + 1, admission_id: a.id, patient_id: p.id, patient_name: `${p.first_name} ${p.last_name}`,
         admitted_at: a.admitted_at, status: a.status, discharged_at: a.discharged_at,
         room_type: cur ? cur.room_type : null, room_number: cur ? cur.room_number : null, bed_number: cur ? cur.bed_number : null,
-        placed_at: cur ? cur.placed_at : null, previous_placements: placed.slice(0, -1),
+        placed_at: cur ? cur.placed_at : null,
+        is_contagious: cur ? cur.is_contagious : null, is_critical: cur ? cur.is_critical : null, condition: cur ? cur.condition : null,
+        previous_placements: placed.slice(0, -1),
         move_count: placed.filter((pl) => pl.status === 'MOVED').length,
       };
     });

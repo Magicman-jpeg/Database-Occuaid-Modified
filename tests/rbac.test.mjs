@@ -21,6 +21,9 @@ const jar = client();
 r = await jar.post('/api/auth/login', { username: 'ADMIN@occuaid.local', password: ACCOUNTS.admin.password });
 check('login with email (any case) works', r.status === 200 && r.data.user.role === 'hospital_admin', show(r));
 check('login response has no password hash', !JSON.stringify(r.data).includes('hash'));
+check('the hospital_admin role is labelled Administrative Officer, key and credentials unchanged', r.data.user.full_name === 'Administrative Officer' && r.data.user.role === 'hospital_admin' && r.data.user.username === 'admin', show(r));
+check('the other seeded labels are unchanged', (await (await login('admitting')).get('/api/auth/me')).data.user.full_name === 'Admitting Staff'
+  && (await (await login('supervisor')).get('/api/auth/me')).data.user.full_name === 'Supervisor Nurse');
 const sc = jar.lastSetCookie || '';
 check('session cookie is HttpOnly, SameSite=Lax, Path=/', /HttpOnly/i.test(sc) && /SameSite=Lax/i.test(sc) && /Path=\//i.test(sc), sc);
 r = await jar.get('/api/auth/me');

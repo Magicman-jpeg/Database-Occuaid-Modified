@@ -63,7 +63,7 @@ function rooms_duplicate_error(): HttpError
 function rooms_load(PDO $db, bool $withOccupants, ?int $onlyId = null): array
 {
     $rooms = q($db, 'SELECT r.id, r.room_number, r.room_type_id, r.bed_capacity, r.amenities, r.is_maintenance,
-                             rt.name AS type_name, rt.category, rt.ward_kind, rt.is_isolation_unit
+                             rt.name AS type_name, rt.category, rt.ward_kind, rt.is_isolation_unit, rt.default_beds AS type_default_beds
                         FROM rooms r JOIN room_types rt ON rt.id = r.room_type_id
                        WHERE r.is_active = 1' . ($onlyId ? ' AND r.id = ' . (int)$onlyId : '') . '
                        ORDER BY r.id')->fetchAll();
@@ -116,6 +116,7 @@ function rooms_load(PDO $db, bool $withOccupants, ?int $onlyId = null): array
             'category' => $r['category'],
             'ward_kind' => $r['ward_kind'],
             'is_isolation_unit' => (bool)(int)$r['is_isolation_unit'],
+            'type_default_beds' => (int)$r['type_default_beds'],
             'bed_capacity' => $capacity,
             'amenities' => $r['amenities'],
             'is_maintenance' => $maintenance,
@@ -151,12 +152,13 @@ function rooms_list(PDO $db, bool $withOccupants, array $query): array
 function rooms_summary(PDO $db): array
 {
     $rooms = rooms_load($db, false);
-    $s = ['total_rooms' => count($rooms), 'total_beds' => 0, 'occupied_beds' => 0, 'available_beds' => 0, 'maintenance_beds' => 0];
+    $s = ['total_rooms' => count($rooms), 'total_beds' => 0, 'occupied_beds' => 0, 'available_beds' => 0, 'maintenance_rooms' => 0];
     foreach ($rooms as $r) {
         $s['total_beds'] += $r['bed_capacity'];
         $s['occupied_beds'] += $r['occupied'];
+        // Under Maintenance counts rooms, not beds. Toggling never changes bed capacity or bed rows.
         if ($r['is_maintenance']) {
-            $s['maintenance_beds'] += $r['bed_capacity'] - $r['occupied'];
+            $s['maintenance_rooms']++;
         } else {
             $s['available_beds'] += $r['free'];
         }
@@ -179,6 +181,14 @@ function rooms_eligible(PDO $db, array $query): array
         throw new HttpError(422, 'Validation failed.', ['errors' => ['patient_id' => 'patient_id or admission_id is required.']]);
     }
     if (!$patient) throw new HttpError(404, 'Patient has no open admission.');
+
+    // A move reassessment sends the candidate condition. It is validated like registration and
+    // replaces the stored flags for this request only. Without it the saved condition applies.
+    if (array_key_exists('is_stable', $query) || array_key_exists('is_contagious', $query) || array_key_exists('is_critical', $query)) {
+        $errors = [];
+        [$patient['is_contagious'], $patient['is_critical']] = v_condition($query, $errors);
+        if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
+    }
 
     $out = [];
     foreach (rooms_load($db, false) as $room) {

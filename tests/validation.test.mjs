@@ -23,7 +23,31 @@ await bad('missing sex rejected', { sex: undefined }, 'sex');
 await bad('unknown sex rejected', { sex: 'Other' }, 'sex');
 await bad('non-boolean flag rejected', { is_critical: 'maybe' }, 'is_critical');
 
-let r = await admit.post('/api/patients', {});
+// condition: Stable / Contagious-Infectious / Critical
+const badCond = async (name, over) => {
+  const r = await admit.post('/api/patients', person(over));
+  check(name, r.status === 422 && r.data.errors && 'condition' in r.data.errors, show(r));
+};
+await badCond('nothing selected is rejected', { is_stable: false, is_contagious: false, is_critical: false });
+await badCond('Stable with Contagious is rejected', { is_stable: true, is_contagious: true });
+await badCond('Stable with Critical is rejected', { is_stable: true, is_critical: true });
+await badCond('Stable with both flags is rejected', { is_stable: true, is_contagious: true, is_critical: true });
+await bad('non-boolean is_stable rejected', { is_stable: 'maybe' }, 'is_stable');
+let r = await admit.post('/api/patients', person({ is_stable: undefined, is_contagious: undefined, is_critical: undefined }));
+check('a body with no condition at all is rejected', r.status === 422 && 'condition' in r.data.errors, show(r));
+for (const [label, over, c, k] of [
+  ['Stable', { is_stable: true }, false, false],
+  ['Contagious only', { is_stable: false, is_contagious: true }, true, false],
+  ['Critical only', { is_stable: false, is_critical: true }, false, true],
+  ['Contagious and Critical together', { is_stable: false, is_contagious: true, is_critical: true }, true, true],
+]) {
+  r = await admit.post('/api/patients', person(over));
+  check(`${label} is accepted and persisted`, r.status === 201 && r.data.patient.is_contagious === c && r.data.patient.is_critical === k, show(r));
+  const saved = (await nurse.get('/api/patients?q=' + encodeURIComponent(r.data.patient.first_name))).data[0];
+  check(`${label} is returned by the patient list`, saved && saved.is_contagious === c && saved.is_critical === k, JSON.stringify(saved));
+}
+
+r = await admit.post('/api/patients', {});
 check('empty body reports every required field', r.status === 422 && ['first_name', 'last_name', 'birth_date', 'sex', 'contact_number'].every((f) => f in r.data.errors), show(r));
 
 // accepted shapes
@@ -75,9 +99,9 @@ r = await admit.post('/api/patients', base);
 check('still blocked while admitted', r.status === 409 && r.data.error === 'duplicate_active', show(r));
 r = await nurse.post(`/api/admissions/${first.admission_id}/discharge`);
 check('discharge the first episode', r.status === 200 && r.data.status === 'DISCHARGED', show(r));
-r = await admit.post('/api/patients', { ...base, is_critical: true });
+r = await admit.post('/api/patients', { ...base, is_stable: false, is_critical: true });
 check('discharged match: 409 possible_duplicate warning', r.status === 409 && r.data.warning === 'possible_duplicate' && r.data.requires_confirmation === true && r.data.patient.id === first.patient_id, show(r));
-r = await admit.post('/api/patients', { ...base, is_critical: true, confirm_duplicate: true });
+r = await admit.post('/api/patients', { ...base, is_stable: false, is_critical: true, confirm_duplicate: true });
 check('confirmed: new admission under the same patient id', r.status === 201 && r.data.patient_id === first.patient_id && r.data.admission_id !== first.admission_id && r.data.existing_patient === true, show(r));
 check('admissions count for that patient is 2', r.data.admissions_count === 2, show(r));
 check('flags were updated on the patient', r.data.patient.is_critical === true, show(r));

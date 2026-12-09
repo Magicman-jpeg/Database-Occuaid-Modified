@@ -73,12 +73,17 @@ const mid = await countsOf();
 check('admin room actions did not change patient or admission counts', mid.patients === base.patients + 3 && mid.admissions === base.admissions + 3, JSON.stringify({ base, mid }));
 
 for (const p of placed) await nurse.post(`/api/admissions/${p.admission_id}/discharge`);
+const sumBefore = (await admit.get('/api/summary')).data;
 r = await admin.patch(`/api/rooms/${tst1.id}/status`, { status: 'maintenance' });
 check('maintenance allowed once the room is empty', r.status === 200 && r.data.status === 'Under Maintenance' && r.data.free === 0, show(r));
 sum = (await admit.get('/api/summary')).data;
-check('summary: maintenance beds counted', sum.maintenance_beds === 3 && sum.occupied_beds + sum.available_beds + sum.maintenance_beds === sum.total_beds, JSON.stringify(sum));
+check('summary: Under Maintenance counts rooms (a 3-bed room counts 1), not beds', sum.maintenance_rooms === 1 && !('maintenance_beds' in sum), JSON.stringify(sum));
+check('maintenance did not change bed capacity or bed rows', sum.total_beds === sumBefore.total_beds && sum.occupied_beds === 0
+  && (await roomByNumber(admin, 'TST-1')).beds.length === 3 && (await roomByNumber(admin, 'TST-1')).bed_capacity === 3, JSON.stringify({ sum, sumBefore }));
 r = await admin.patch(`/api/rooms/${tst1.id}/status`, { status: 'available' });
 check('room returns to Available', r.status === 200 && r.data.status === 'Available', show(r));
+sum = (await admit.get('/api/summary')).data;
+check('restoring the room returns the maintenance count to 0 and the bed totals to what they were', sum.maintenance_rooms === 0 && sum.total_beds === sumBefore.total_beds && sum.available_beds === sumBefore.available_beds, JSON.stringify(sum));
 
 r = await admin.del(`/api/rooms/${tst1.id}`);
 check('room with placement history is deactivated, not deleted', r.status === 200 && r.data.result === 'deactivated', show(r));
@@ -128,7 +133,7 @@ for (const [label, c] of [['nurse', nurse], ['admin', admin], ['admitting', admi
 const withIcu = (await nurse.get('/api/rooms')).data;
 const typeNames = [...new Set(withIcu.map((x) => x.type_name))];
 check('types are in alphabetical order', typeNames.every((n, i) => i === 0 || natural(typeNames[i - 1], n) < 0), typeNames.join(','));
-const eligPatient = await register(admit, { is_critical: true });
+const eligPatient = await register(admit, { is_contagious: true, is_critical: true });
 const elig = (await nurse.get(`/api/rooms/eligible?admission_id=${eligPatient.admission_id}`)).data;
 const eligNums = elig.map((x) => x.room_number);
 const firstOther = elig.findIndex((x) => !x.recommended);

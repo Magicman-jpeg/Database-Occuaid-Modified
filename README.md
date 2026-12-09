@@ -18,7 +18,7 @@ The deployed site is a static web app. It needs no server and no database: all d
 
 All URLs are relative, so the site works at the root of a host or under a sub-path such as `https://user.github.io/repo/`.
 
-Room status is worked out from beds: **Available** has no occupied beds, **Near Full** has some occupied beds and at least one open bed, **Full** has no open beds, **Under Maintenance** is set by an administrator.
+Room status is worked out from beds: **Available** has no occupied beds, **Near Full** has some occupied beds and at least one open bed, **Full** has no open beds, **Under Maintenance** is set by an administrator. The Under Maintenance count on Home counts rooms, not beds (`maintenance_rooms` in `GET /api/summary`); a 4-bed room counts 1, and toggling maintenance never changes bed capacity or bed records.
 
 On first load the browser creates 32 rooms with 68 beds, their amenities and the three test accounts. The system starts blank: no patients, no admissions, no placements and no room under maintenance. Data is stored under the `localStorage` key `occuaid.state` and the signed-in session under `sessionStorage`. Changes made in one tab show in other tabs of the same browser through the `storage` event, and views also refresh every 15 seconds.
 
@@ -34,21 +34,23 @@ Any other static host works too: publish the contents of `docs/`.
 
 Created automatically in each browser.
 
+The role formerly labelled Hospital Administrator is now Administrative Officer. Only the label changed; the role key, permissions, username and password are the same.
+
 | Role | Username | Password |
 |---|---|---|
 | Admitting Staff | `admitting` | `Admitting2025!` |
 | Supervisor Nurse | `supervisor` | `Supervisor2025!` |
-| Hospital Admin | `admin` | `Admin2025!` |
+| Administrative Officer (role key `hospital_admin`) | `admin` | `Admin2025!` |
 
 Passwords are stored as SHA-256 hashes in the static site (PHP uses `password_hash`).
 
 **Sign-in lockout.** Five consecutive failed sign-ins for one account lock it for 30 seconds. The fifth failure and every attempt during the lock (even with the correct password) answer `429` with `retry_after_seconds` and a `Retry-After` header. The login page shows a live countdown, keeps the sign-in button disabled until it ends, and resumes the countdown after a reload. The username and its email form share one count, a successful sign-in clears it, and `GET /api/auth/lockout?username=...` reports the seconds left. The PHP backend stores attempts in the database, so the lock holds across browsers and devices. The static site stores them in that browser only.
 
-**Welcome banner.** Home greets the signed-in role: Welcome, Admitting Staff, Welcome, Supervisor Nurse or Welcome, Hospital Administrator.
+**Welcome banner.** Home greets the signed-in role: Welcome, Admitting Staff, Welcome, Supervisor Nurse or Welcome, Administrative Officer.
 
 ## Role guide
 
-| Capability | Admitting Staff | Supervisor Nurse | Hospital Admin |
+| Capability | Admitting Staff | Supervisor Nurse | Administrative Officer |
 |---|---|---|---|
 | Home, Capacity | yes | yes | yes |
 | See patient names on beds | no | yes | no |
@@ -66,16 +68,20 @@ Every route checks the role: a missing session is rejected as 401 and a wrong ro
 
 The nurse picks a room, then a vacant bed. Rooms a patient may never use are blocked and cannot be overridden. Judgment calls are warnings that need a confirmation naming the exact warning codes.
 
-**Hard blocks by room type** (patient flags are set at registration):
+**Condition.** Registration and every move carry the patient's condition: Stable, Contagious/Infectious, Critical. Stable excludes the other two and the two flags may be combined. Sending nothing, or Stable together with a flag, is rejected with 422 (`errors.condition`). Stable is not stored; it is the absence of both flags. The condition at each placement is recorded in `placements.is_contagious` and `placements.is_critical` (NULL on rows created before this change) and returned as `is_contagious`, `is_critical` and `condition` by the placement and history endpoints.
 
-| Patient | ICU | Isolation | Private | Semi-Private | Ward |
-|---|---|---|---|---|---|
-| Neither contagious nor critical | blocked | blocked | allowed | allowed | allowed if sex matches |
-| Contagious only | blocked | allowed | allowed | blocked | blocked |
-| Critical only | allowed | blocked | allowed | blocked | blocked |
-| Contagious and critical | allowed (warning) | allowed (warning) | allowed | blocked | blocked |
+**Hard blocks by room type** (the saved condition applies to an assignment, the reassessed condition to a move):
 
-Private rooms are open to flagged patients through the constant `PRIVATE_PERMITTED_FOR_FLAGGED` (`php/allocation.php`, mirrored in `docs/store.js`). Set it to `false` to close Private rooms to contagious or critical patients. Wards must also match the patient's sex: a male cannot be placed in a female or girl kid ward and the reverse.
+| Condition | Rooms allowed |
+|---|---|
+| Stable | Private, Semi-Private, the sex-matched general ward, and the sex-matched Kid Ward only when aged 18 or younger |
+| Critical only | ICU Three-Bed and Private |
+| Contagious only | Isolation and Private |
+| Contagious and critical | ICU Single and Private |
+
+The ICU kind comes from the room type configuration (category ICU with `room_types.default_beds` 1 or 3), never from a room's own bed count. Wards must always match the patient's sex. Age is whole years in Asia/Manila calendar terms: a patient is 18 until the day before the 19th birthday, and on the 19th birthday every Kid Ward is closed. `GET /api/rooms/eligible` accepts optional `is_stable`, `is_contagious` and `is_critical` query parameters (validated like registration) so a move can list rooms for the reassessed condition without saving it.
+
+**Move.** `POST /api/admissions/{id}/move` requires the condition body (`is_stable`, `is_contagious`, `is_critical`) with `room_id` and `bed_id`. The target is validated against that condition in the same transaction. On success the patient's condition is saved, the old placement becomes Moved and a new Active placement is created under the same admission, so the admissions count does not change and nothing is deleted. A violation returns 409 `placement_blocked` and changes nothing.
 
 **Other blocks (no override):** room under maintenance or removed, bed already taken, bed not in the chosen room, and a patient who already has an open admission (`duplicate_active`).
 
@@ -84,13 +90,10 @@ Private rooms are open to flagged patients through the constant `PRIVATE_PERMITT
 | Situation | Code |
 |---|---|
 | Patient discharged earlier is admitted again | confirm to start a new admission |
-| Contagious and critical patient in ICU | `CONTAGIOUS_IN_ICU` |
-| Contagious and critical patient in Isolation | `CRITICAL_IN_ISOLATION` |
 | Contagious patient into a room holding a non-contagious patient | `CONTAGIOUS_WITH_NON_CONTAGIOUS` |
 | Non-contagious patient into a room holding a contagious patient | `NON_CONTAGIOUS_WITH_CONTAGIOUS` |
-| Age outside the usual ward (under 13 is a kid) | `WARD_AGE_MISMATCH` |
 
-Decision on the age rule: sex is a hard block but age is only a warning. A 12 year old boy can be placed in the Male Ward, and a 30 year old man in the Boy Kid Ward, after confirmation, because wards sometimes mix ages when beds run short. If your policy needs age to block, change the `WARD_AGE_MISMATCH` warning in `alloc_warnings` and `docs/store.js` into a block in `alloc_blocks`.
+Age is now a hard block (a Kid Ward is closed from the 19th birthday), so `WARD_AGE_MISMATCH`, `CONTAGIOUS_IN_ICU` and `CRITICAL_IN_ISOLATION` no longer exist. The constant `PRIVATE_PERMITTED_FOR_FLAGGED` was removed: Private is part of every flagged condition's list. The two contagion mixing warnings stay as a safeguard; the policy keeps flagged patients out of shared rooms, so they appear only if stored data was changed outside the app.
 
 ## Admission history, sorting and room numbers
 
@@ -120,7 +123,7 @@ The dataset lives in `DEMO_PATIENTS` in `docs/store.js` and `demo_patients()` in
 
 ## Reset Demo Data
 
-Hospital Admin only. Room Management shows a Reset Demo Data button when the site is a demo. It opens a two-step confirmation that names what is cleared and what is kept.
+Administrative Officer only. Room Management shows a Reset Demo Data button when the site is a demo. It opens a two-step confirmation that names what is cleared and what is kept.
 
 - **Cleared:** all patients, admissions and bed placements, including placement history. Every bed becomes free. The system is blank again.
 - **Kept:** rooms, room types, bed capacities, amenities, maintenance settings, user accounts, sessions and the audit log.
@@ -181,6 +184,16 @@ OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
 ```
 
 Open `http://localhost:8000`. The router serves `docs/` and its own `config.js` with `mode: 'api'`, so the same screens talk to the PHP API and the SQLite file. The schema and seed data are created on the first request. Add `OCCUAID_ENV=demo` to enable Load Simulated Data and Reset Demo Data. The server always starts blank. Sessions use an HttpOnly cookie, and changing requests need the header `X-Requested-With: occuaid` and a JSON body.
+
+**Upgrading an existing database.** The PHP bootstrap migrates SQLite and MySQL in place on the first request: it adds `placements.is_contagious` and `placements.is_critical` when they are missing and relabels `users.full_name` from Hospital Administrator to Administrative Officer for role `hospital_admin`. Nothing is dropped and older placements keep NULL conditions. The MySQL statements are below if the application user cannot alter tables. The MySQL path was not executed here (no MySQL server was available); only the SQLite migration is covered by tests.
+
+```sql
+ALTER TABLE placements ADD COLUMN is_contagious TINYINT(1) NULL;
+ALTER TABLE placements ADD COLUMN is_critical TINYINT(1) NULL;
+UPDATE users SET full_name = 'Administrative Officer' WHERE role = 'hospital_admin' AND full_name = 'Hospital Administrator';
+```
+
+The static site upgrades its stored data in place on load (no data version change).
 
 For MySQL 8, load `schema.mysql.sql` into an empty database and set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` and, if TLS is required, `DB_SSL_CA` (PEM text or a CA file path). Set `OCCUAID_SEED_PASSWORD` (one password of 8+ characters for all three accounts) or `OCCUAID_SEED_ACCOUNTS=1` (the default passwords above) before the first request, otherwise no accounts are created on MySQL. If the database cannot be reached, API calls return `503 {"error":"database_not_configured"}` and the app shows a setup page. SQLite runs always create the test accounts.
 

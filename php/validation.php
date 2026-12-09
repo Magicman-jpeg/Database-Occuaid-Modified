@@ -88,9 +88,37 @@ function validate_registration(array $body): array
         }
     }
 
-    $clean['is_contagious'] = v_flag($body, 'is_contagious', $errors);
-    $clean['is_critical'] = v_flag($body, 'is_critical', $errors);
+    [$clean['is_contagious'], $clean['is_critical']] = v_condition($body, $errors);
     return [$clean, $errors];
+}
+
+/**
+ * Validate the three-state condition: Stable, Contagious/Infectious, Critical. Stable excludes the
+ * other two, both flags may be combined, and at least one must be chosen. Returns [contagious, critical]
+ * and records a 'condition' error otherwise. Stable is derived: it is simply neither flag.
+ */
+function v_condition(array $body, array &$errors): array
+{
+    $stable = v_flag($body, 'is_stable', $errors);
+    $contagious = v_flag($body, 'is_contagious', $errors);
+    $critical = v_flag($body, 'is_critical', $errors);
+    if (isset($errors['is_stable']) || isset($errors['is_contagious']) || isset($errors['is_critical'])) return [$contagious, $critical];
+    if ($stable && ($contagious || $critical)) {
+        $errors['condition'] = 'Stable cannot be combined with Contagious/Infectious or Critical.';
+    } elseif (!$stable && !$contagious && !$critical) {
+        $errors['condition'] = 'Select the patient\'s condition: Stable, Contagious/Infectious or Critical.';
+    }
+    return [$contagious, $critical];
+}
+
+/** Human label of a condition, for history and messages. Null when unknown (older rows). */
+function v_condition_label($contagious, $critical): ?string
+{
+    if ($contagious === null || $critical === null) return null;
+    if ((int)$contagious === 1 && (int)$critical === 1) return 'Contagious/Infectious and Critical';
+    if ((int)$contagious === 1) return 'Contagious/Infectious';
+    if ((int)$critical === 1) return 'Critical';
+    return 'Stable';
 }
 
 function v_positive_int($value): ?int

@@ -19,6 +19,7 @@ function occuaid_bootstrap(PDO $db, string $driver): void
         occuaid_apply_schema($db, $driver);
         $counts = $db->query('SELECT (SELECT COUNT(*) FROM users) AS u, (SELECT COUNT(*) FROM room_types) AS t')->fetch();
     }
+    occuaid_migrate($db, $driver);
     if ((int)$counts['u'] === 0) occuaid_seed_users($db, $driver);
     if ((int)$counts['t'] === 0) {
         try {
@@ -27,6 +28,30 @@ function occuaid_bootstrap(PDO $db, string $driver): void
             // Another request seeded first (unique name violation). Nothing to do.
             if (!occuaid_is_duplicate($e)) throw $e;
         }
+    }
+}
+
+/**
+ * Idempotent in-place migrations for databases created by an earlier version. No data is removed.
+ *  - placements.is_contagious / is_critical: the condition recorded at each placement (NULL for older rows).
+ *  - The hospital_admin role label: full_name 'Hospital Administrator' becomes 'Administrative Officer'.
+ * The same ALTER statements for MySQL are documented in README.md.
+ */
+function occuaid_migrate(PDO $db, string $driver): void
+{
+    if ($driver === 'mysql') {
+        $cols = array_column($db->query("SELECT column_name AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'placements'")->fetchAll(), 'n');
+        $cols = array_map('strtolower', $cols);
+        $ddl = ['is_contagious' => 'TINYINT(1) NULL', 'is_critical' => 'TINYINT(1) NULL'];
+    } else {
+        $cols = array_map('strtolower', array_column($db->query('PRAGMA table_info(placements)')->fetchAll(), 'name'));
+        $ddl = ['is_contagious' => 'INTEGER NULL CHECK (is_contagious IN (0, 1))', 'is_critical' => 'INTEGER NULL CHECK (is_critical IN (0, 1))'];
+    }
+    foreach ($ddl as $col => $def) {
+        if (!in_array($col, $cols, true)) $db->exec("ALTER TABLE placements ADD COLUMN $col $def");
+    }
+    if (q($db, "SELECT id FROM users WHERE role = 'hospital_admin' AND full_name = 'Hospital Administrator' LIMIT 1")->fetch()) {
+        q($db, "UPDATE users SET full_name = 'Administrative Officer' WHERE role = 'hospital_admin' AND full_name = 'Hospital Administrator'");
     }
 }
 
@@ -60,7 +85,7 @@ function occuaid_seed_users(PDO $db, string $driver): void
     $accounts = [
         ['admitting', 'admitting@occuaid.local', 'Admitting Staff', 'admitting_staff'],
         ['supervisor', 'supervisor@occuaid.local', 'Supervisor Nurse', 'supervisor_nurse'],
-        ['admin', 'admin@occuaid.local', 'Hospital Administrator', 'hospital_admin'],
+        ['admin', 'admin@occuaid.local', 'Administrative Officer', 'hospital_admin'],
     ];
     $now = occuaid_now();
     foreach ($accounts as [$username, $email, $name, $role]) {

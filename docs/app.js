@@ -775,7 +775,7 @@ VIEWS.home = (main, token) => {
     </section>`;
   const tiles = [
     ['Total Rooms', 'total_rooms', 'blue'], ['Total Beds', 'total_beds', 'blue'], ['Occupied', 'occupied_beds', 'red'],
-    ['Available', 'available_beds', 'green'], ['Under Maintenance', 'maintenance_beds', ''], ['Awaiting Placement', 'awaiting_placement', 'amber'],
+    ['Available', 'available_beds', 'green'], ['Under Maintenance', 'maintenance_rooms', ''], ['Awaiting Placement', 'awaiting_placement', 'amber'],
   ];
   const view = {
     async refresh() {

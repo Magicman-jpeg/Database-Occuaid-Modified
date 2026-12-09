@@ -71,6 +71,8 @@ export function person(over = {}) {
     birth_date: '1990-05-17',
     sex: 'Male',
     contact_number: '09' + String(100000000 + (id % 899999999)).padStart(9, '0'),
+    // Choosing Contagious or Critical unselects Stable, as the form does. Override is_stable to test invalid combinations.
+    is_stable: !(over.is_contagious === true || over.is_critical === true),
     is_contagious: false,
     is_critical: false,
     ...over,
@@ -93,6 +95,19 @@ export const freeBed = (room) => room.beds.find((b) => !b.occupied);
 export async function assignTo(nurse, admissionId, roomNumber, extra = {}) {
   const room = await roomByNumber(nurse, roomNumber);
   return nurse.post(`/api/admissions/${admissionId}/assign`, { room_id: room.id, bed_id: freeBed(room).id, ...extra });
+}
+
+export const COND = {
+  stable: { is_stable: true, is_contagious: false, is_critical: false },
+  contagious: { is_stable: false, is_contagious: true, is_critical: false },
+  critical: { is_stable: false, is_contagious: false, is_critical: true },
+  both: { is_stable: false, is_contagious: true, is_critical: true },
+};
+
+/** Move an admission to a room's first free bed with a condition reassessment (default Stable). */
+export async function moveTo(nurse, admissionId, roomNumber, cond = COND.stable, extra = {}) {
+  const room = await roomByNumber(nurse, roomNumber);
+  return nurse.post(`/api/admissions/${admissionId}/move`, { room_id: room.id, bed_id: freeBed(room).id, ...cond, ...extra });
 }
 
 /** Move the server clock forward (seconds) so a sign-in lock can run out without sleeping. Needs OCCUAID_CLOCK_OFFSET_FILE. */

@@ -100,6 +100,8 @@ CREATE TABLE IF NOT EXISTS placements (
   placed_at    TEXT NOT NULL,
   ended_at     TEXT NULL,
   created_by   INTEGER NOT NULL REFERENCES users (id),
+  is_contagious INTEGER NULL CHECK (is_contagious IN (0, 1)),
+  is_critical   INTEGER NULL CHECK (is_critical IN (0, 1)),
   CHECK ((status = 'AWAITING_PLACEMENT' AND bed_id IS NULL AND room_id IS NULL)
       OR (status <> 'AWAITING_PLACEMENT' AND bed_id IS NOT NULL AND room_id IS NOT NULL))
 );
