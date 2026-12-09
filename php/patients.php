@@ -36,6 +36,9 @@ function patients_register(PDO $db, array $user, array $body): array
     } elseif ($resolution === 'existing') {
         $existingId = v_positive_int($body['existing_patient_id'] ?? null);
         if (!$existingId) $errors['existing_patient_id'] = 'Select the existing patient.';
+    } elseif ($resolution === 'new' && ($body['existing_patient_id'] ?? null) !== null && $body['existing_patient_id'] !== '') {
+        // A new patient never carries an existing patient id: reject the contradiction instead of guessing.
+        $errors['existing_patient_id'] = 'Registering as a new patient cannot include an existing patient ID.';
     }
     if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
     $lock = occuaid_lock_clause();

@@ -38,8 +38,8 @@ ABSTRACT = (
     "a sign-in lockout countdown and a per-patient admission history. The deployed site is a static JavaScript application in which an "
     "in-browser data layer keeps data in localStorage and starts blank with 32 rooms and 68 beds and no patients, with an optional Load Simulated Data button that adds a sample of 19 patients, so data is per browser and sign-in is not real security. The same "
     "routes and rules are also implemented in a PHP 8.4 and PDO backend with a nine-table schema for MySQL 8 and SQLite. "
-    "The PHP backend was tested on SQLite only; the MySQL schema was never executed. Six HTTP suites and two PHP scripts with 671 checks were run against the PHP backend, "
-    "and 571 checks were run against the in-browser data layer; all 1242 passed. A scripted headless-browser run of 164 checks passed in three modes. "
+    "The PHP backend was tested on SQLite only; the MySQL schema was never executed. Six HTTP suites and two PHP scripts with 699 checks were run against the PHP backend, "
+    "and 601 checks were run against the in-browser data layer; all 1300 passed. A scripted headless-browser run of 211 checks passed in three modes. "
     "User acceptance testing has not been conducted."
 )
 KEYWORDS = ("hospital room management, bed allocation, role-based access, placement history, PHP, "
@@ -165,7 +165,7 @@ def count_checks(res):
 
 def build_content(res):
     total, passed = count_checks(res)
-    assert total == 1242, "expected 76 policy and demo-reset + 133 + 71 + 237 + 64 + 23 + 67 PHP checks and 571 store checks"
+    assert total == 1300, "expected 76 policy and demo-reset + 133 + 73 + 263 + 64 + 23 + 67 PHP checks and 601 store checks"
     rows = table_rows(res)
     B = []  # blocks
     h1 = lambda t: B.append(("h1", t))
@@ -313,7 +313,7 @@ def build_content(res):
     h2("C. System Testing")
     p("The script tests/run-php-tests.sh lints the PHP files, runs the policy script, creates a throwaway SQLite database for each suite with tests/prepare-db.php, starts php -S with php/router.php on each one, "
       "and runs the six suites, plus tests/demo-reset.test.php for the transactional reset. The in-browser data layer is tested separately with node tests/store.test.mjs, which runs the same kinds of checks against docs/store.js. "
-      "Both outputs are recorded in docs/paper/test-results.txt. The suites have 133, 71, 237, 64, 23 and 67 checks, the policy and demo reset scripts have 76 together, and the store suite has 571. "
+      "Both outputs are recorded in docs/paper/test-results.txt. The suites have 133, 73, 263, 64, 23 and 67 checks, the policy and demo reset scripts have 76 together, and the store suite has 601. "
       "The script tests/e2e.browser.cjs drives headless Chromium through four scenarios: the blank start, admitting, assigning and resetting with each role then seeing zero occupied beds, loading the simulated data as a non-admin role and resetting again, and a regression pass over the lockout countdown, registration validation, duplicate detection, placement blocks, room-first selection, move, discharge, room sorting, duplicate room numbers and the occupied-room guards, plus a second-tab check after a reset, the pediatric ward rule, the duplicate patient step and the card position for each role. It made 164 checks and all passed with the static site at a root path, with the static site under a sub-path, and against the PHP backend with OCCUAID_ENV=demo on SQLite. Its output is not part of Table I.")
     h2("D. User Acceptance Testing")
     p("User acceptance testing has not been conducted. It is left as future work with hospital staff or a "
@@ -334,7 +334,7 @@ def build_content(res):
 
     h1("VII. CONCLUSION")
     p("Occuaid combines a nine-table relational schema, a PHP backend, and a static browser application with an in-browser data layer to manage rooms, beds and patient placement for three roles. "
-      "All %d table-recorded checks passed: 671 on the PHP backend and its scripts on SQLite and 571 on the in-browser data layer, and the 164 browser checks passed in each of three modes. "
+      "All %d table-recorded checks passed: 699 on the PHP backend and its scripts on SQLite and 601 on the in-browser data layer, and the 211 browser checks passed in each of three modes. "
       "The checks include login, lockout and role rules, room-first assignment, hard blocks and warn-then-confirm placement, placement history, the blank default, the optional sample, the gated clearing reset and room administration. "
       "The MySQL schema was never run, and the deployed sites were not tested." % total)
     p("Future work includes running the PHP backend on MySQL 8, hosting it so that data is shared between users and sign-in is enforced on a server, "

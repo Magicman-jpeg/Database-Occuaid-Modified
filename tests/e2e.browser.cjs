@@ -395,10 +395,10 @@ async function assertBlank(role, label) {
     const dupText = await adm.textContent('#dup-step');
     check('duplicate detection: discharged patient re-registered shows the exact warning, the match with its Patient ID and both choices', /A patient with the same name and date of birth already exists\. Please verify whether this is an existing patient or a different individual\./.test(dupText)
       && /P-\d{6}/.test(dupText) && /Ben Tester/.test(dupText) && /Select an Existing Patient/.test(dupText) && /Register as a New Patient/.test(dupText) && /Confirm/.test(await adm.textContent('#reg-submit')), dupText.replace(/\s+/g, ' ').slice(0, 300));
-    await adm.click('#reg-submit');
-    check('confirming without a choice is refused with a message', /Choose Select an Existing Patient/.test(await adm.textContent('.alert--err')));
-    await adm.check('input[name=dup_match]');
+    check('Confirm is disabled until a choice is made', await adm.locator('#reg-submit').isDisabled());
     await adm.check('input[name=dup_action][value=existing]');
+    check('Confirm stays disabled in Select an Existing Patient mode until a record is picked', await adm.locator('#reg-submit').isDisabled());
+    await adm.check('input[name=dup_match]');
     await adm.click('#reg-submit');
     await adm.waitForSelector('#reg-form', { state: 'detached' });
     const pr2 = await patientRows(adm);
@@ -750,6 +750,238 @@ async function assertBlank(role, label) {
     check('details show the Patient ID', /Patient ID\s*P-\d{6}/.test(await adm.textContent('.modal-panel')));
     await adm.keyboard.press('Escape');
     await adm.close();
+  });
+
+  await group('S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout', async () => {
+    const adm = await session('admitting');
+    const nurse = await session('nurse');
+    await go(adm, 'patients');
+    const D = { first: 'Dupe', last: 'Roundseven', birth: '1991-02-03', sex: 'Female' };
+    const body = (contact) => ({ first_name: D.first, last_name: D.last, birth_date: D.birth, sex: D.sex, contact_number: contact, is_stable: true, is_contagious: false, is_critical: false });
+    const ids = [];
+    // four earlier admissions that are discharged (selectable) and one that stays open (not selectable)
+    for (let i = 0; i < 5; i++) {
+      const res = await apiCall(adm, 'POST', '/api/patients', i === 0 ? body('09171110050') : { ...body('0917111005' + i), resolution: 'new' });
+      ids.push(res.data);
+      if (i < 4) {
+        const el = (await apiCall(nurse, 'GET', `/api/rooms/eligible?admission_id=${res.data.admission_id}`)).data.find((x) => x.recommended);
+        await apiCall(nurse, 'POST', `/api/admissions/${res.data.admission_id}/assign`, { room_id: el.id, bed_id: el.beds.find((b) => !b.occupied).id });
+        await apiCall(nurse, 'POST', `/api/admissions/${res.data.admission_id}/discharge`, {});
+      }
+    }
+    check('setup: five Dupe Roundseven records with five distinct Patient IDs', new Set(ids.map((x) => x.patient_code)).size === 5, JSON.stringify(ids.map((x) => x.patient_code)));
+    await go(adm, 'patients');
+    await adm.evaluate(() => {
+      window.__bodies = [];
+      const orig = api;
+      api = function (m, u, b) { if (m === 'POST' && u === '/api/patients') window.__bodies.push(JSON.parse(JSON.stringify(b))); return orig.apply(this, arguments); };
+    });
+    const bodies = () => adm.evaluate(() => window.__bodies);
+    const lastBody = async () => { const b = await bodies(); return b[b.length - 1]; };
+    const listVisible = () => adm.locator('#dup-list').isVisible();
+    const checkedMatches = () => adm.locator('input[name=dup_match]:checked').count();
+    const submitDisabled = () => adm.locator('#reg-submit').isDisabled();
+    const patientCodes = async () => (await apiCall(adm, 'GET', '/api/patients')).data.filter((x) => x.first_name === D.first && x.last_name === D.last).map((x) => x.patient_code);
+
+    const before = await patientCodes();
+    await register(adm, { ...D, contact: '09171110059' });
+    await adm.waitForSelector('#dup-step:not([hidden])');
+    check('duplicate warning shows the exact text', /A patient with the same name and date of birth already exists\. Please verify whether this is an existing patient or a different individual\./.test(await adm.textContent('#dup-step')));
+    check('initial state: the matching patient list is hidden', !(await listVisible()) && !(await adm.locator('#dup-matches').isVisible()));
+    check('initial state: neither option is selected', (await adm.locator('input[name=dup_action]:checked').count()) === 0);
+    check('initial state: Confirm is disabled and no mode is posted', await submitDisabled() && (await adm.textContent('#reg-submit')) === 'Confirm' && (await bodies()).length === 1);
+    await shot(adm, 'dup-initial');
+
+    // Register as a New Patient keeps the list hidden
+    await adm.check('input[name=dup_action][value=new]');
+    check('Register as a New Patient: list stays hidden, Confirm enabled, no record selected', !(await listVisible()) && !(await submitDisabled()) && (await checkedMatches()) === 0);
+    // Select an Existing Patient reveals the list and requires one pick
+    await adm.check('input[name=dup_action][value=existing]');
+    check('Select an Existing Patient: the list appears with all five matches', (await listVisible()) && (await adm.locator('input[name=dup_match]').count()) === 5);
+    check('Select an Existing Patient: Confirm stays disabled until one record is selected', await submitDisabled() && (await checkedMatches()) === 0);
+    const rowInfo = await adm.$$eval('.dup-row', (rs) => rs.map((r) => ({ text: r.textContent.replace(/\s+/g, ' '), disabled: r.querySelector('input').disabled, tag: r.tagName })));
+    check('each row shows Patient ID, full name, birth date, contact and admission status', rowInfo.every((r) => /P-\d{6}: Dupe Roundseven/.test(r.text) && /Birth date 1991-02-03/.test(r.text) && /Contact 0917111005\d/.test(r.text) && /(Open Admission|No open admission)/.test(r.text)), JSON.stringify(rowInfo[0]));
+    check('exactly one row has an open admission and cannot be selected (disabled, not a label)', rowInfo.filter((r) => r.disabled).length === 1 && rowInfo.filter((r) => r.disabled)[0].tag === 'DIV' && /Open Admission/.test(rowInfo.find((r) => r.disabled).text));
+    // Open Admission badge: clicking it changes neither mode nor selection
+    await adm.locator('.chip--open').click({ force: true });
+    check('clicking Open Admission changes neither the mode nor the selection', (await adm.locator('input[name=dup_action][value=existing]').isChecked()) && (await checkedMatches()) === 0 && await submitDisabled() && (await listVisible()));
+    // A -> B -> A with mode switches: no stale selection
+    const radios = adm.locator('input[name=dup_match]:not(:disabled)');
+    await radios.nth(0).check();
+    check('selecting a record highlights its row and enables Confirm', (await adm.locator('.dup-row--selected').count()) === 1 && !(await submitDisabled()) && (await adm.locator('.dup-row--selected input').isChecked()));
+    const codeA = await radios.nth(0).getAttribute('aria-label');
+    await radios.nth(1).check();
+    check('selecting another record moves the highlight (exactly one row selected)', (await adm.locator('.dup-row--selected').count()) === 1 && (await adm.locator('.dup-row--selected input').getAttribute('aria-label')) !== codeA);
+    await adm.check('input[name=dup_action][value=new]');
+    check('switching to Register as a New Patient hides the list and clears the selection', !(await listVisible()) && (await checkedMatches()) === 0 && (await adm.locator('.dup-row--selected').count()) === 0);
+    await adm.check('input[name=dup_action][value=existing]');
+    check('switching back to Select an Existing Patient shows the list with no stale selection and Confirm disabled', (await listVisible()) && (await checkedMatches()) === 0 && (await adm.locator('.dup-row--selected').count()) === 0 && await submitDisabled());
+    await radios.nth(0).check();
+    await adm.check('input[name=dup_action][value=new]');
+    await adm.check('input[name=dup_action][value=existing]');
+    check('A then New then Existing again: A is not selected any more', (await checkedMatches()) === 0 && await submitDisabled());
+    await radios.nth(1).check();
+    await adm.check('input[name=dup_action][value=new]');
+    await shot(adm, 'dup-new-mode');
+
+    // layout: scroll container, no overlaps, at 1280 and 360
+    await adm.check('input[name=dup_action][value=existing]');
+    for (const w of [1280, 360]) {
+      await adm.setViewportSize({ width: w, height: 900 });
+      await adm.waitForTimeout(200);
+      await adm.locator('#dup-matches').scrollIntoViewIfNeeded();
+      const lay = await adm.evaluate(() => {
+        const box = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, n: el.className || el.tagName }; };
+        const cont = document.querySelector('#dup-matches');
+        const cs = getComputedStyle(cont);
+        const cb = cont.getBoundingClientRect();
+        const leaves = [...document.querySelectorAll('.dup-row')].flatMap((row) => [row.querySelector('input'), row.querySelector('.dup-row__name'), ...row.querySelectorAll('.dup-row__meta'), ...row.querySelectorAll('.chip')]);
+        const items = leaves.map(box);
+        let overlaps = 0;
+        for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+          const a = items[i]; const b = items[j];
+          if (Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1) overlaps++;
+        }
+        const rows = [...document.querySelectorAll('.dup-row')].map(box);
+        let rowOverlaps = 0;
+        for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) if (Math.min(rows[i].r, rows[j].r) - Math.max(rows[i].l, rows[j].l) > 1 && Math.min(rows[i].b, rows[j].b) - Math.max(rows[i].t, rows[j].t) > 1) rowOverlaps++;
+        const outside = leaves.filter((el) => { const b = el.getBoundingClientRect(); const r = el.closest('.dup-row').getBoundingClientRect(); return b.left < r.left - 1 || b.right > r.right + 1 || b.bottom > r.bottom + 1 || b.top < r.top - 1; }).length;
+        const parts = ['.dup-step .alert', '.dup-choices', '#dup-list'].map((s) => box(document.querySelector(s)));
+        const sectionOverlap = parts.some((a, i) => parts.some((b, j) => j > i && Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1));
+        return { overflowY: cs.overflowY, maxHeight: cs.maxHeight, scrolls: cont.scrollHeight > cont.clientHeight, hScroll: cont.scrollWidth > cont.clientWidth, overlaps, rowOverlaps, outside, sectionOverlap, pageHScroll: document.documentElement.scrollWidth > window.innerWidth, w: Math.round(cb.width), n: items.length };
+      });
+      check(`${w}px: the match list is a vertical scroll container (max-height set, overflow-y auto) that scrolls with five matches`, lay.overflowY === 'auto' && lay.maxHeight !== 'none' && lay.scrolls && !lay.hScroll, JSON.stringify(lay));
+      check(`${w}px: no bounding boxes overlap among row text, radios, badges and rows`, lay.overlaps === 0 && lay.rowOverlaps === 0 && lay.outside === 0, JSON.stringify(lay));
+      check(`${w}px: warning, option choices and list are separate sections that do not overlap, and the page does not scroll sideways`, !lay.sectionOverlap && !lay.pageHScroll, JSON.stringify(lay));
+      await shot(adm, `dup-list-${w}`);
+    }
+    await adm.setViewportSize({ width: 1280, height: 900 });
+
+    // confirm as a new patient after switching A -> B -> New: the request carries no existing_patient_id
+    await radios.nth(0).check();
+    await radios.nth(1).check();
+    await adm.check('input[name=dup_action][value=new]');
+    await adm.click('#reg-submit');
+    await adm.waitForSelector('#reg-form', { state: 'detached' });
+    const lb = await lastBody();
+    check('Confirm in new mode posts resolution "new" and no existing_patient_id (no stale id leaks)', lb.resolution === 'new' && !('existing_patient_id' in lb), JSON.stringify(lb));
+    const afterNew = await patientCodes();
+    check('Register as a New Patient created a new unique Patient ID and no record was merged', afterNew.length === before.length + 1 && new Set(afterNew).size === afterNew.length && before.every((c) => afterNew.includes(c)), `before ${before.join()} after ${afterNew.join()}`);
+
+    // Select an Existing Patient: the same Patient ID is reused
+    await register(adm, { ...D, contact: '09171110058' });
+    await adm.waitForSelector('#dup-step:not([hidden])');
+    await adm.check('input[name=dup_action][value=existing]');
+    const pick = adm.locator('input[name=dup_match]:not(:disabled)').nth(2);
+    const pickLabel = await pick.getAttribute('aria-label');
+    const pickCode = pickLabel.match(/P-\d{6}/)[0];
+    const pickId = Number(await pick.getAttribute('value'));
+    await pick.check();
+    await adm.click('#reg-submit');
+    await adm.waitForSelector('#reg-form', { state: 'detached' });
+    const lb2 = await lastBody();
+    check('Confirm in existing mode posts resolution "existing" with the chosen numeric id', lb2.resolution === 'existing' && lb2.existing_patient_id === pickId && typeof lb2.existing_patient_id === 'number', JSON.stringify(lb2));
+    const afterEx = await patientCodes();
+    check('Select an Existing Patient reused that Patient ID: no new patient record', afterEx.length === afterNew.length && afterEx.includes(pickCode), afterEx.join());
+    const pickRow = (await apiCall(adm, 'GET', '/api/patients')).data.find((x) => x.patient_code === pickCode);
+    check('the reused patient now has a second admission awaiting placement', pickRow.status === 'AWAITING_PLACEMENT' && pickRow.admissions_count === 2, JSON.stringify(pickRow));
+
+    // backend: the two modes are exclusive
+    const mix = await apiCall(adm, 'POST', '/api/patients', { ...body('09171110057'), resolution: 'new', existing_patient_id: pickId });
+    check('backend rejects resolution "new" together with an existing_patient_id (422 errors.existing_patient_id)', mix.status === 422 && !!mix.data.errors.existing_patient_id, JSON.stringify(mix));
+    const none = await apiCall(adm, 'POST', '/api/patients', { ...body('09171110057'), resolution: 'existing' });
+    check('backend rejects resolution "existing" without an id (422)', none.status === 422 && !!none.data.errors.existing_patient_id, JSON.stringify(none));
+    check('the rejected requests created nothing', (await patientCodes()).length === afterEx.length);
+    // clean up: discharge the awaiting ones so later groups see the same occupancy
+    for (const r of (await apiCall(nurse, 'GET', '/api/admissions?status=AWAITING_PLACEMENT')).data.filter((x) => x.patient.last_name === D.last)) {
+      const el = (await apiCall(nurse, 'GET', `/api/rooms/eligible?admission_id=${r.id}`)).data.find((x) => x.recommended);
+      await apiCall(nurse, 'POST', `/api/admissions/${r.id}/assign`, { room_id: el.id, bed_id: el.beds.find((b) => !b.occupied).id });
+      await apiCall(nurse, 'POST', `/api/admissions/${r.id}/discharge`, {});
+    }
+    await adm.close(); await nurse.close();
+  });
+
+  await group('S7 male pediatric ward availability', async () => {
+    const adm = await session('admitting');
+    const nurse = await session('nurse');
+    const admin = await session('admin');
+    await go(adm, 'patients');
+    // free the Male Pediatric Ward so this group starts with room (static data is shared across groups)
+    for (const x of (await apiCall(nurse, 'GET', '/api/admissions?status=ADMITTED')).data.filter((a) => /^BW-/.test(a.room_number || ''))) await apiCall(nurse, 'POST', `/api/admissions/${x.id}/discharge`, {});
+    await registerOk(adm, { first: 'Milo', last: 'Twelve', birth: yearsAgo(12), sex: 'Male', contact: '09171110070' });
+    await registerOk(adm, { first: 'Mark', last: 'Eighteen', birth: yearsAgo(18), sex: 'Male', contact: '09171110071' });
+    await registerOk(adm, { first: 'Mina', last: 'Twelve', birth: yearsAgo(12), sex: 'Female', contact: '09171110072' });
+    await registerOk(adm, { first: 'Matt', last: 'Nineteen', birth: yearsAgo(19), sex: 'Male', contact: '09171110073' });
+    const kinds = (page) => page.$$eval('#room-options label.option', (ls) => [...new Set(ls.map((l) => l.querySelector('span').textContent.replace(/\s+/g, ' ').replace(/^\s*Room \S+\s*/, '').replace(/\d+ of \d+ beds.*$/, '').trim()))].sort());
+    for (const [name, want] of [['Milo Twelve', 'Male Pediatric Ward|Private|Semi-Private'], ['Mark Eighteen', 'Male Pediatric Ward|Private|Semi-Private'], ['Mina Twelve', 'Female Pediatric Ward|Private|Semi-Private'], ['Matt Nineteen', 'Male Ward|Private|Semi-Private']]) {
+      await openAssign(nurse, name);
+      const k = (await kinds(nurse)).join('|');
+      check(`assign dialog for stable ${name}: ${want.replace(/\|/g, ', ')} listed, nothing else`, k === want, k);
+      if (name === 'Milo Twelve') await shot(nurse, 'male-pediatric-assign');
+      await nurse.keyboard.press('Escape');
+    }
+    // assign to each of the three kinds and move between them through the UI
+    await assignTo(nurse, 'Milo Twelve', 'BW-1');
+    check('stable boy aged 12 assigned to the Male Pediatric Ward (BW-1)', (await admissionRows(nurse)).some((x) => /Milo Twelve/.test(x) && /BW-1/.test(x)));
+    await openAssign(nurse, 'Milo Twelve', 'move');
+    const mk = (await kinds(nurse)).join('|');
+    check('move dialog for the stable boy lists the Male Pediatric Ward, Private and Semi-Private', /Male Pediatric Ward/.test(mk) && /Private/.test(mk) && /Semi-Private/.test(mk) && !/Female|Male Ward/.test(mk.replace(/Male Pediatric Ward/g, '')), mk);
+    await nurse.keyboard.press('Escape');
+    await assignTo(nurse, 'Milo Twelve', 'SP-5', 'move');
+    check('moved to Semi-Private', (await admissionRows(nurse)).some((x) => /Milo Twelve/.test(x) && /SP-5/.test(x)));
+    await assignTo(nurse, 'Milo Twelve', 'PVT-108', 'move');
+    check('moved to Private', (await admissionRows(nurse)).some((x) => /Milo Twelve/.test(x) && /PVT-108/.test(x)));
+    await assignTo(nurse, 'Milo Twelve', 'BW-2', 'move');
+    check('moved back to the Male Pediatric Ward (BW-2)', (await admissionRows(nurse)).some((x) => /Milo Twelve/.test(x) && /BW-2/.test(x)));
+    await assignTo(nurse, 'Mark Eighteen', 'BW-1');
+    check('stable male aged exactly 18 assigned to the Male Pediatric Ward', (await admissionRows(nurse)).some((x) => /Mark Eighteen/.test(x) && /BW-1/.test(x)));
+    // non-stable: reassess in the move dialog, no pediatric ward
+    await openAssign(nurse, 'Milo Twelve', 'move');
+    await nurse.uncheck('#place-form [name=is_stable]');
+    await nurse.check('#place-form [name=is_critical]');
+    await nurse.waitForTimeout(400);
+    await nurse.waitForFunction(() => document.querySelector('#room-options label.option') || /No room/.test(document.querySelector('#room-options').textContent));
+    const crit = await roomOptions(nurse);
+    check('move reassessed Critical: no pediatric ward listed', crit.length > 0 && !crit.some((x) => /^(BW|GW)-/.test(x)), crit.join());
+    await nurse.keyboard.press('Escape');
+    // room status: maintenance and full BW rooms are not listed
+    for (const x of (await apiCall(nurse, 'GET', '/api/admissions?status=ADMITTED')).data.filter((a) => /^BW-/.test(a.room_number || ''))) await apiCall(nurse, 'POST', `/api/admissions/${x.id}/discharge`, {});
+    const rooms = (await apiCall(nurse, 'GET', '/api/rooms')).data;
+    const empty = rooms.find((x) => /^BW-/.test(x.room_number) && x.free === x.bed_capacity);
+    const full = rooms.find((x) => /^BW-/.test(x.room_number) && x !== empty);
+    check('setup: two empty Male Pediatric Ward rooms', !!empty && !!full, JSON.stringify(rooms.filter((x) => /^BW-/.test(x.room_number)).map((x) => [x.room_number, x.free])));
+    await apiCall(admin, 'PATCH', `/api/rooms/${empty.id}/status`, { status: 'maintenance' });
+    await go(nurse, 'home');
+    await registerOk(adm, { first: 'Milan', last: 'Nine', birth: yearsAgo(9), sex: 'Male', contact: '09171110074' });
+    await go(nurse, 'home'); // reload the nurse's Patients list so the new registration is in it
+    await openAssign(nurse, 'Milan Nine');
+    const mrooms = await roomOptions(nurse);
+    check(`${empty.room_number} Under Maintenance is not offered, the other Male Pediatric Ward room is`, !mrooms.includes(empty.room_number) && mrooms.includes(full.room_number), mrooms.join());
+    await nurse.keyboard.press('Escape');
+    const mid = (await apiCall(nurse, 'GET', '/api/admissions?status=AWAITING_PLACEMENT')).data.find((x) => x.patient.first_name === 'Milan').id;
+    const forgedM = await apiCall(nurse, 'POST', `/api/admissions/${mid}/assign`, { room_id: empty.id, bed_id: empty.beds[0].id });
+    check('forged assignment to the Male Pediatric Ward under maintenance is 409', forgedM.status === 409, JSON.stringify(forgedM));
+    await apiCall(admin, 'PATCH', `/api/rooms/${empty.id}/status`, { status: 'available' });
+    // fill one room completely
+    const fillTarget = (await apiCall(nurse, 'GET', '/api/rooms')).data.find((x) => x.room_number === empty.room_number);
+    const fillers = [];
+    for (let i = 0; i < fillTarget.bed_capacity; i++) {
+      const rg = await apiCall(adm, 'POST', '/api/patients', { first_name: 'Fill' + 'abcdefgh'[i], last_name: 'Bwroom', birth_date: yearsAgo(6), sex: 'Male', contact_number: '0917111008' + i, is_stable: true, is_contagious: false, is_critical: false });
+      const room = (await apiCall(nurse, 'GET', '/api/rooms')).data.find((x) => x.room_number === empty.room_number);
+      await apiCall(nurse, 'POST', `/api/admissions/${rg.data.admission_id}/assign`, { room_id: room.id, bed_id: room.beds.find((b) => !b.occupied).id });
+      fillers.push(rg.data.admission_id);
+    }
+    await openAssign(nurse, 'Milan Nine');
+    const frooms = await roomOptions(nurse);
+    check(`a Full ${empty.room_number} is not offered to a stable boy`, !frooms.includes(empty.room_number), frooms.join());
+    await nurse.keyboard.press('Escape');
+    const fullRoom = (await apiCall(nurse, 'GET', '/api/rooms')).data.find((x) => x.room_number === empty.room_number);
+    const forgedF = await apiCall(nurse, 'POST', `/api/admissions/${mid}/assign`, { room_id: fullRoom.id, bed_id: fullRoom.beds[0].id });
+    check('forged assignment to a Full Male Pediatric Ward is rejected', forgedF.status === 409 || forgedF.status === 422, JSON.stringify(forgedF));
+    // restore occupancy
+    for (const id of fillers) await apiCall(nurse, 'POST', `/api/admissions/${id}/discharge`, {});
+    for (const x of (await apiCall(nurse, 'GET', '/api/admissions?status=ADMITTED')).data.filter((a) => /^(BW|PVT-108|SP-5)/.test(a.room_number || ''))) await apiCall(nurse, 'POST', `/api/admissions/${x.id}/discharge`, {});
+    await adm.close(); await nurse.close(); await admin.close();
   });
 
   await group('S5 rename, cards and maintenance room count', async () => {

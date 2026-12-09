@@ -276,6 +276,8 @@ PASS  forged existing_patient_id of an unrelated patient is rejected (422), that
 PASS  resolution existing without an id is 422
 PASS  an unknown resolution is 422
 PASS  a non-numeric existing_patient_id is 422
+PASS  resolution new together with an existing_patient_id is rejected (422 errors.existing_patient_id), nothing created
+PASS  resolution new with the id of an unrelated patient is also rejected (422)
 PASS  Register as a New Patient while the match is admitted: new, distinct patient id, new admission
 PASS  assign the first episode
 PASS  discharge the first episode
@@ -292,7 +294,7 @@ PASS  three or more matches are all listed
 PASS  resolution existing with no matching name is 422 (cannot attach a new name to an old id)
 PASS  resolution new with no duplicate registers normally
 
-71 passed, 0 failed (SQLite)
+73 passed, 0 failed (SQLite)
 --- tests/workflow.test.mjs
 PASS  seed: 32 rooms
 PASS  seed: 68 beds
@@ -470,6 +472,32 @@ PASS  pediatric rule: Critical move of a minor to a pediatric ward is 409 placem
 PASS  pediatric rule: reassessed Stable move of a girl aged 18 to the Female Pediatric Ward succeeds
 PASS  pediatric rule: a girl one day past her 19th birthday cannot be placed in the Female Pediatric Ward
 PASS  pediatric rule: the same girl is accepted in the adult Female Ward
+PASS  round 7: stable male aged 5 is offered exactly Male Pediatric Ward,Private,Semi-Private
+PASS  round 7: stable male aged 18 today is offered exactly Male Pediatric Ward,Private,Semi-Private
+PASS  round 7: stable male aged 18 the day before the 19th birthday is offered exactly Male Pediatric Ward,Private,Semi-Private
+PASS  round 7: stable male aged 19 today is offered exactly Male Ward,Private,Semi-Private
+PASS  round 7: stable female aged 18 is offered exactly Female Pediatric Ward,Private,Semi-Private
+PASS  round 7: stable boy aged 12 is accepted in BW-1
+PASS  round 7: stable boy aged 12 is accepted in SP-4
+PASS  round 7: stable boy aged 12 is accepted in PVT-108
+PASS  round 7: move list of a stable boy aged 9 holds the Male Pediatric Ward, Private and Semi-Private
+PASS  round 7: move of a stable boy aged 9 to the Male Pediatric Ward succeeds
+PASS  round 7: contagious boy aged 9 is offered no Male Pediatric Ward
+PASS  round 7: forged assign of contagious boy aged 9 to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: critical boy aged 9 is offered no Male Pediatric Ward
+PASS  round 7: forged assign of critical boy aged 9 to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: contagious and critical boy aged 9 is offered no Male Pediatric Ward
+PASS  round 7: forged assign of contagious and critical boy aged 9 to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: stable girl aged 9 is offered no Male Pediatric Ward
+PASS  round 7: forged assign of a girl to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: forged assign of a male aged 19 to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: BW-2 was put under maintenance
+PASS  round 7: BW-2 under maintenance is not offered to a stable boy
+PASS  round 7: assigning a stable boy to BW-2 under maintenance is 409
+PASS  round 7: BW-2 is offered again after maintenance ends
+PASS  round 7: BW-2 is full after filling every bed
+PASS  round 7: a full BW-2 is not offered
+PASS  round 7: assigning a stable boy to the full BW-2 is rejected
 PASS  mover placed in PVT-103
 PASS  move to a vacant bed succeeds
 PASS  moving to the bed it is already in is 409
@@ -532,7 +560,7 @@ PASS  rename: pediatric room types are Female Pediatric Ward and Male Pediatric 
 PASS  rename: room numbers stay GW-1, GW-2, BW-1, BW-2
 PASS  rename: no room type, room or eligible list in the API carries Kid, Girl or Boy
 
-237 passed, 0 failed (SQLite)
+263 passed, 0 failed (SQLite)
 --- tests/rooms-admin.test.mjs
 PASS  admin adds a room with 3 beds
 PASS  summary reflects the new room (33 rooms, 71 beds)
@@ -874,6 +902,8 @@ PASS  forged existing_patient_id of an unrelated patient is rejected (422), that
 PASS  resolution existing without an id is 422
 PASS  an unknown resolution is 422
 PASS  a non-numeric existing_patient_id is 422
+PASS  resolution new together with an existing_patient_id is rejected (422 errors.existing_patient_id), nothing created
+PASS  resolution new with the id of an unrelated patient is also rejected (422)
 PASS  Register as a New Patient while the match is admitted: new, distinct patient id, new admission
 PASS  assign the first episode
 PASS  discharge the first episode
@@ -1048,6 +1078,32 @@ PASS  pediatric rule: Critical move of a minor to a pediatric ward is 409 placem
 PASS  pediatric rule: reassessed Stable move of a girl aged 18 to the Female Pediatric Ward succeeds
 PASS  pediatric rule: a girl one day past her 19th birthday cannot be placed in the Female Pediatric Ward
 PASS  pediatric rule: the same girl is accepted in the adult Female Ward
+PASS  round 7: stable male aged 5 is offered exactly Male Pediatric Ward,Private,Semi-Private
+PASS  round 7: stable male aged 18 today is offered exactly Male Pediatric Ward,Private,Semi-Private
+PASS  round 7: stable male aged 18 the day before the 19th birthday is offered exactly Male Pediatric Ward,Private,Semi-Private
+PASS  round 7: stable male aged 19 today is offered exactly Male Ward,Private,Semi-Private
+PASS  round 7: stable female aged 18 is offered exactly Female Pediatric Ward,Private,Semi-Private
+PASS  round 7: stable boy aged 12 is accepted in BW-1
+PASS  round 7: stable boy aged 12 is accepted in SP-4
+PASS  round 7: stable boy aged 12 is accepted in PVT-108
+PASS  round 7: move list of a stable boy aged 9 holds the Male Pediatric Ward, Private and Semi-Private
+PASS  round 7: move of a stable boy aged 9 to the Male Pediatric Ward succeeds
+PASS  round 7: contagious boy aged 9 is offered no Male Pediatric Ward
+PASS  round 7: forged assign of contagious boy aged 9 to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: critical boy aged 9 is offered no Male Pediatric Ward
+PASS  round 7: forged assign of critical boy aged 9 to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: contagious and critical boy aged 9 is offered no Male Pediatric Ward
+PASS  round 7: forged assign of contagious and critical boy aged 9 to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: stable girl aged 9 is offered no Male Pediatric Ward
+PASS  round 7: forged assign of a girl to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: forged assign of a male aged 19 to the Male Pediatric Ward is 409 placement_blocked
+PASS  round 7: BW-2 was put under maintenance
+PASS  round 7: BW-2 under maintenance is not offered to a stable boy
+PASS  round 7: assigning a stable boy to BW-2 under maintenance is 409
+PASS  round 7: BW-2 is offered again after maintenance ends
+PASS  round 7: BW-2 is full after filling every bed
+PASS  round 7: a full BW-2 is not offered
+PASS  round 7: assigning a stable boy to the full BW-2 is rejected
 PASS  move to a vacant bed succeeds
 PASS  move lands in PVT-104, no new admission, moved_count 1
 PASS  moving to the bed it is already in is 409
@@ -1269,5 +1325,7 @@ PASS  rename migration: SP-6 is still under maintenance and the girl is still in
 PASS  rename migration is idempotent
 PASS  rename migration: skipped when the new name is already taken
 PASS  storage write failure is 507 with a clear message
+PASS  old browser data (Boy Kid Ward rows): the stable boy aged 10 is offered the Male Pediatric Ward after the in-place migration
+PASS  old browser data: only the name changed, the BOY_KID key and its rooms are kept
 
-571 passed, 0 failed (in-browser store)
+601 passed, 0 failed (in-browser store)

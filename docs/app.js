@@ -531,40 +531,75 @@ function registerPatientDialog(onDone) {
   const submit = $('#reg-submit', dlg.panel);
   const step = $('#dup-step', dlg.panel);
   let dupMatches = null; // set while the duplicate resolution step is shown
+  let dupMode = null; // null (nothing chosen), 'existing' or 'new'. Only this mode decides what is sent.
+  let dupPick = null; // the chosen existing patient's numeric id, only ever set in 'existing' mode
   const hideDup = () => {
     if (!dupMatches) return;
     dupMatches = null;
+    dupMode = null;
+    dupPick = null;
     step.hidden = true;
     step.innerHTML = '';
+    submit.disabled = false;
     submit.textContent = 'Register Patient';
     setAlert(form, 'info', '');
   };
-  /** Resolution step: warning, the matching patients, then Select an Existing Patient or Register as a New Patient. */
+  /** Confirm stays disabled until a mode is chosen, and in 'existing' mode until one record is picked. */
+  const syncDup = () => {
+    submit.disabled = !dupMode || (dupMode === 'existing' && !dupPick);
+    const wrap = $('#dup-list', step);
+    wrap.hidden = dupMode !== 'existing';
+    $$('input[name=dup_match]', step).forEach((r) => { r.checked = dupMode === 'existing' && Number(r.value) === dupPick; });
+    $$('.dup-row', step).forEach((row) => row.classList.toggle('dup-row--selected', !!row.querySelector('input:checked')));
+  };
+  const setDupMode = (mode) => {
+    if (mode !== dupMode) dupPick = null; // switching modes never carries a selection across
+    dupMode = mode;
+    setAlert(form, 'err', '');
+    syncDup();
+  };
+  /** Resolution step: warning, then the two choices, then (only for Select an Existing Patient) the matching patients. */
   const showDup = (data) => {
     dupMatches = data.matches;
+    dupMode = null;
+    dupPick = null;
     const pickable = data.matches.some((m) => !m.has_open_admission);
+    const n = data.matches.length;
     step.innerHTML = `
       <fieldset class="form-fieldset dup-step">
         <legend>Possible duplicate patient</legend>
         <p class="alert alert--warn" role="status">${esc(data.warning || DUPLICATE_WARNING)}</p>
-        <div class="option-list" id="dup-matches" role="radiogroup" aria-label="Patients with the same name and date of birth">
-          ${data.matches.map((m) => `<label class="option${m.has_open_admission ? ' option--disabled' : ''}">
-            <input type="radio" name="dup_match" value="${esc(m.id)}"${m.has_open_admission ? ' disabled' : ''} />
-            <span><strong>${esc(m.patient_id)}: ${esc(m.first_name)} ${esc(m.last_name)}</strong><br>
-              <span class="subtle">Birthday ${esc(m.birth_date)}. Contact ${esc(m.contact_number)}.</span>
-              ${m.has_open_admission ? ' <span class="chip">Open Admission</span> <span class="subtle">Already admitted, cannot be selected.</span>' : ''}</span></label>`).join('')}
-        </div>
-        <div class="option-list dup-choices">
+        <div class="option-list dup-choices" role="radiogroup" aria-label="How to register this patient">
           <label class="option${pickable ? '' : ' option--disabled'}"><input type="radio" name="dup_action" value="existing"${pickable ? '' : ' disabled'} />
-            <span><strong>Select an Existing Patient</strong><br><span class="subtle">Uses the patient ID chosen above and starts a new admission.</span></span></label>
+            <span><strong>Select an Existing Patient</strong><br><span class="subtle">Reuses the patient ID of the record you pick and starts a new admission.</span></span></label>
           <label class="option"><input type="radio" name="dup_action" value="new" />
             <span><strong>Register as a New Patient</strong><br><span class="subtle">Creates a separate record with a new patient ID.</span></span></label>
+        </div>
+        <div id="dup-list" class="dup-list" hidden>
+          <p class="dup-list__title" id="dup-list-title">${n === 1 ? '1 matching patient' : `${n} matching patients`}. Select one.</p>
+          <div class="dup-matches" id="dup-matches" role="radiogroup" aria-labelledby="dup-list-title">
+            ${data.matches.map((m) => `<${m.has_open_admission ? 'div' : 'label'} class="dup-row${m.has_open_admission ? ' dup-row--disabled' : ''}">
+              <input type="radio" name="dup_match" value="${esc(m.id)}"${m.has_open_admission ? ' disabled' : ''} aria-label="${esc(m.patient_id)} ${esc(m.first_name)} ${esc(m.last_name)}" />
+              <span class="dup-row__body">
+                <strong class="dup-row__name">${esc(m.patient_id)}: ${esc(m.first_name)} ${esc(m.last_name)}</strong>
+                <span class="dup-row__meta">Birth date ${esc(m.birth_date)}</span>
+                <span class="dup-row__meta">Contact ${esc(m.contact_number)}</span>
+                <span class="dup-row__status">${m.has_open_admission
+    ? '<span class="chip chip--open">Open Admission</span><span class="dup-row__meta">Already admitted, cannot be selected.</span>'
+    : '<span class="chip">No open admission</span>'}</span>
+              </span></${m.has_open_admission ? 'div' : 'label'}>`).join('')}
+          </div>
         </div>
       </fieldset>`;
     step.hidden = false;
     submit.textContent = 'Confirm';
+    syncDup();
     $('input[name=dup_action]:not(:disabled)', step).focus();
   };
+  step.addEventListener('change', (e) => {
+    if (e.target.name === 'dup_action') setDupMode(e.target.value);
+    else if (e.target.name === 'dup_match') { dupPick = Number(e.target.value); setAlert(form, 'err', ''); syncDup(); }
+  });
   form.addEventListener('input', (e) => { if (!step.contains(e.target)) hideDup(); });
   $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
   form.addEventListener('submit', async (e) => {
@@ -585,14 +620,12 @@ function registerPatientDialog(onDone) {
       ...cond.get(),
     };
     if (dupMatches) {
-      const action = ($('input[name=dup_action]:checked', step) || {}).value;
-      const match = ($('input[name=dup_match]:checked', step) || {}).value;
-      const msg = !action ? 'Choose Select an Existing Patient or Register as a New Patient.'
-        : (action === 'existing' && !match ? 'Select the existing patient from the list.' : '');
-      if (msg) { setAlert(form, 'err', esc(msg)); return; }
+      // Send only the fields of the active mode: the id for 'existing', nothing else for 'new'.
+      if (!dupMode) { setAlert(form, 'err', esc('Choose Select an Existing Patient or Register as a New Patient.')); return; }
+      if (dupMode === 'existing' && !dupPick) { setAlert(form, 'err', esc('Select the existing patient from the list.')); return; }
       setAlert(form, 'err', '');
-      body.resolution = action;
-      if (action === 'existing') body.existing_patient_id = Number(match);
+      body.resolution = dupMode;
+      if (dupMode === 'existing') body.existing_patient_id = dupPick;
     }
     const label = dupMatches ? 'Confirm' : 'Register Patient';
     setPending(submit, true, 'Registering...');
@@ -605,6 +638,7 @@ function registerPatientDialog(onDone) {
       return;
     }
     setPending(submit, false, label);
+    if (dupMatches) syncDup();
     if (r.status === 422 && r.data.errors) {
       const loose = setFieldErrors(form, r.data.errors);
       if (loose.length) setAlert(form, 'err', esc(loose.join(' ')));

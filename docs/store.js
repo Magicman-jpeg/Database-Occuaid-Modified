@@ -732,6 +732,9 @@
     } else if (resolution === 'existing') {
       existingId = vPositiveInt(body.existing_patient_id);
       if (!existingId) errors.existing_patient_id = 'Select the existing patient.';
+    } else if (resolution === 'new' && body.existing_patient_id !== undefined && body.existing_patient_id !== null && body.existing_patient_id !== '') {
+      // A new patient never carries an existing patient id: reject the contradiction instead of guessing.
+      errors.existing_patient_id = 'Registering as a new patient cannot include an existing patient ID.';
     }
     if (Object.keys(errors).length) throw invalid(errors);
     const now = nowManila();

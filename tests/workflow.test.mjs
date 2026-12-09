@@ -301,6 +301,81 @@ await kidCheck('adult woman aged 40', 'Female', ADULT, 'GW-2', false);
   check('pediatric rule: the same girl is accepted in the adult Female Ward', r.status === 200, show(r));
 }
 
+// ---- round 7 male pediatric ward: a stable male aged 18 or younger sees and can be placed in the Male Pediatric Ward, Semi-Private and Private, in assign and move
+{
+  // free the Male Pediatric Ward beds that earlier groups used, so this group starts with room to place patients
+  for (const x of (await nurse.get('/api/admissions?status=ADMITTED')).data.filter((a) => /^BW-/.test(a.room_number || ''))) await nurse.post(`/api/admissions/${x.id}/discharge`);
+  const eligOf = async (id, q = '') => (await nurse.get(`/api/rooms/eligible?admission_id=${id}${q}`)).data;
+  const kindTypes = (list) => [...new Set(list.map((x) => x.type_name))].sort().join();
+  const bwOf = (list) => list.filter((x) => /^BW-/.test(x.room_number)).map((x) => x.room_number);
+  for (const [label, sex, years, days, want] of [
+    ['male aged 5', 'Male', 5, 0, 'Male Pediatric Ward,Private,Semi-Private'], ['male aged 18 today', 'Male', 18, 0, 'Male Pediatric Ward,Private,Semi-Private'],
+    ['male aged 18 the day before the 19th birthday', 'Male', 18, 364, 'Male Pediatric Ward,Private,Semi-Private'],
+    ['male aged 19 today', 'Male', 19, 0, 'Male Ward,Private,Semi-Private'], ['female aged 18', 'Female', 18, 0, 'Female Pediatric Ward,Private,Semi-Private'],
+  ]) {
+    const reg = await register(admit, { sex, birth_date: birthFor(years, days) });
+    check(`round 7: stable ${label} is offered exactly ${want}`, kindTypes(await eligOf(reg.admission_id)) === want, kindTypes(await eligOf(reg.admission_id)));
+  }
+  // assign: a stable boy can be placed in the Male Pediatric Ward, Semi-Private and Private
+  const placed7 = [];
+  const openBw = async () => (await nurse.get('/api/rooms')).data.find((x) => /^BW-/.test(x.room_number) && x.free > 0 && !x.is_maintenance).room_number;
+  for (const room of [await openBw(), 'SP-4', 'PVT-108']) {
+    const boy = await register(admit, { sex: 'Male', birth_date: birthFor(12) });
+    r = await assignTo(nurse, boy.admission_id, room);
+    placed7.push(boy.admission_id);
+    check(`round 7: stable boy aged 12 is accepted in ${room}`, r.status === 200, show(r));
+  }
+  // move: from Private to the Male Pediatric Ward, and the move list names all three kinds
+  const mover7 = await register(admit, { sex: 'Male', birth_date: birthFor(9) });
+  placed7.push(mover7.admission_id);
+  r = await assignTo(nurse, mover7.admission_id, 'PVT-109');
+  const mvList = await eligOf(mover7.admission_id, '&is_stable=true&is_contagious=false&is_critical=false');
+  check('round 7: move list of a stable boy aged 9 holds the Male Pediatric Ward, Private and Semi-Private', kindTypes(mvList) === 'Male Pediatric Ward,Private,Semi-Private', kindTypes(mvList));
+  const mvTo = await openBw();
+  r = await moveTo(nurse, mover7.admission_id, mvTo);
+  check('round 7: move of a stable boy aged 9 to the Male Pediatric Ward succeeds', r.status === 200 && r.data.room_number === mvTo, show(r));
+  // non-stable males, sex mix and age 19 are blocked from the Male Pediatric Ward
+  for (const [label, over] of [['contagious boy aged 9', COND.contagious], ['critical boy aged 9', COND.critical], ['contagious and critical boy aged 9', COND.both]]) {
+    const reg = await register(admit, { sex: 'Male', birth_date: birthFor(9), ...over });
+    check(`round 7: ${label} is offered no Male Pediatric Ward`, bwOf(await eligOf(reg.admission_id)).length === 0);
+    r = await assignTo(nurse, reg.admission_id, await openBw());
+    check(`round 7: forged assign of ${label} to the Male Pediatric Ward is 409 placement_blocked`, blockedWith(r, /./), show(r));
+  }
+  const girl7 = await register(admit, { sex: 'Female', birth_date: birthFor(9) });
+  check('round 7: stable girl aged 9 is offered no Male Pediatric Ward', bwOf(await eligOf(girl7.admission_id)).length === 0);
+  r = await assignTo(nurse, girl7.admission_id, await openBw());
+  check('round 7: forged assign of a girl to the Male Pediatric Ward is 409 placement_blocked', blockedWith(r, /sex/), show(r));
+  const man7 = await register(admit, { sex: 'Male', birth_date: birthFor(19) });
+  r = await assignTo(nurse, man7.admission_id, await openBw());
+  check('round 7: forged assign of a male aged 19 to the Male Pediatric Ward is 409 placement_blocked', blockedWith(r, /pediatric ward/), show(r));
+  // maintenance and full rooms are never offered or accepted
+  // maintenance needs an empty room, so take the Male Pediatric Ward room that has no patient in it
+  const target = (await nurse.get('/api/rooms')).data.find((x) => /^BW-/.test(x.room_number) && x.free === x.bed_capacity).room_number;
+  const tRoom = await roomByNumber(nurse, target);
+  const probe = await register(admit, { sex: 'Male', birth_date: birthFor(8) });
+  r = await admin.patch(`/api/rooms/${tRoom.id}/status`, { status: 'maintenance' });
+  check(`round 7: ${target} was put under maintenance`, r.status === 200, show(r));
+  check(`round 7: ${target} under maintenance is not offered to a stable boy`, !bwOf(await eligOf(probe.admission_id)).includes(target), bwOf(await eligOf(probe.admission_id)).join());
+  r = await nurse.post(`/api/admissions/${probe.admission_id}/assign`, { room_id: tRoom.id, bed_id: freeBed(tRoom).id });
+  check(`round 7: assigning a stable boy to ${target} under maintenance is 409`, r.status === 409, show(r));
+  await admin.patch(`/api/rooms/${tRoom.id}/status`, { status: 'available' });
+  check(`round 7: ${target} is offered again after maintenance ends`, bwOf(await eligOf(probe.admission_id)).includes(target));
+  const filler = [];
+  for (let guard = 0; guard < 8; guard++) {
+    if ((await roomByNumber(nurse, target)).free < 1) break;
+    const b = await register(admit, { sex: 'Male', birth_date: birthFor(7) });
+    await assignTo(nurse, b.admission_id, target);
+    filler.push(b.admission_id);
+  }
+  const full = await roomByNumber(nurse, target);
+  check(`round 7: ${target} is full after filling every bed`, full.free === 0, JSON.stringify({ free: full.free, status: full.status }));
+  check(`round 7: a full ${target} is not offered`, !bwOf(await eligOf(probe.admission_id)).includes(target));
+  r = await nurse.post(`/api/admissions/${probe.admission_id}/assign`, { room_id: full.id, bed_id: full.beds[0].id });
+  check(`round 7: assigning a stable boy to the full ${target} is rejected`, r.status === 409 || r.status === 422, show(r));
+  // leave the beds as the later groups expect them
+  for (const id of [...filler, ...placed7]) await nurse.post(`/api/admissions/${id}/discharge`);
+}
+
 // ---- move
 const mover = await register(admit);
 r = await assignTo(nurse, mover.admission_id, 'PVT-103');
