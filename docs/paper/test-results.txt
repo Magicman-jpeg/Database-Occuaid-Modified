@@ -11,6 +11,43 @@ PASS  opt-in creates three users with the chosen password
 PASS  database rejects room number variant 'rm-1'
 PASS  database rejects room number variant 'RM-1'
 PASS  database rejects room number variant ' Rm-1 '
+PASS  stable adult male: Male Ward, Private, Semi-Private
+PASS  stable adult female: Female Ward, Private, Semi-Private
+PASS  stable boy of 10 adds the Boy Kid Ward
+PASS  stable girl of 10 adds the Girl Kid Ward
+PASS  critical only: ICU Three-Bed and Private
+PASS  contagious only: Isolation and Private
+PASS  contagious and critical: ICU Single and Private
+PASS  flagged children never get a kid ward
+PASS  a single-bed ICU type stays single-bed whatever the room capacity says
+PASS  an ICU type that is neither 1 nor 3 beds is closed to everyone
+PASS  age 17 boy and girl may use their kid ward
+PASS  18th birthday today: still eligible
+PASS  day before the 19th birthday: still 18 and eligible
+PASS  19th birthday today: ineligible
+PASS  age 40 is ineligible for a kid ward
+PASS  wrong-sex kid ward stays blocked for a child
+PASS  with a fixed clock, a patient born 2011-03-01 turns 19 on 2030-03-01 (ineligible) but is 18 on 2030-02-28
+PASS  condition: Stable accepted
+PASS  condition: Contagious, Critical and both accepted
+PASS  condition: nothing selected rejected
+PASS  condition: Stable with a flag rejected
+PASS  condition labels
+PASS  stable patient next to a contagious one warns
+PASS  contagious patient next to a non-contagious one warns
+PASS  no warning in an empty room, whatever the ward and age
+PASS  both-flag patient in an ICU or Isolation room raises no ICU or isolation warning
+
+Warning: Undefined variable $w in /projects/sandbox/Database-Medicap-Modified/tests/policy.test.php on line 131
+PASS  confirmation: exact codes accepted, missing, extra or absent codes rejected
+PASS  setup: the old placements table has no condition columns
+PASS  migration adds is_contagious and is_critical
+PASS  migration keeps existing rows with NULL conditions
+PASS  migration relabels the hospital_admin account only
+PASS  migration is idempotent
+PASS  the migrated column keeps its 0/1 check
+PASS  bootstrap seeds the Administrative Officer label
+PASS  schema.mysql.sql declares the placement condition columns
 PASS  unset DB_SSL_CA gives null
 PASS  a path is passed through
 PASS  PEM text with escaped newlines is written to a file
@@ -42,6 +79,8 @@ PASS  inactive account cannot sign in (401)
 PASS  empty login body is 401
 PASS  login with email (any case) works
 PASS  login response has no password hash
+PASS  the hospital_admin role is labelled Administrative Officer, key and credentials unchanged
+PASS  the other seeded labels are unchanged
 PASS  session cookie is HttpOnly, SameSite=Lax, Path=/
 PASS  GET /api/auth/me returns the user
 PASS  logout 200
@@ -167,7 +206,7 @@ PASS  POST /api/auth/logout: unauthenticated is 401
 PASS  unknown route needs no data: 401 or 404 only
 PASS  forged session cookie is 401
 
-131 passed, 0 failed (SQLite)
+133 passed, 0 failed (SQLite)
 --- tests/validation.test.mjs
 PASS  digits in first name rejected
 PASS  symbols in last name rejected
@@ -183,6 +222,20 @@ PASS  missing birth date rejected
 PASS  missing sex rejected
 PASS  unknown sex rejected
 PASS  non-boolean flag rejected
+PASS  nothing selected is rejected
+PASS  Stable with Contagious is rejected
+PASS  Stable with Critical is rejected
+PASS  Stable with both flags is rejected
+PASS  non-boolean is_stable rejected
+PASS  a body with no condition at all is rejected
+PASS  Stable is accepted and persisted
+PASS  Stable is returned by the patient list
+PASS  Contagious only is accepted and persisted
+PASS  Contagious only is returned by the patient list
+PASS  Critical only is accepted and persisted
+PASS  Critical only is returned by the patient list
+PASS  Contagious and Critical together is accepted and persisted
+PASS  Contagious and Critical together is returned by the patient list
 PASS  empty body reports every required field
 PASS  hyphenated name accepted
 PASS  name with periods accepted
@@ -211,7 +264,7 @@ PASS  admissions count for that patient is 2
 PASS  flags were updated on the patient
 PASS  patient row not duplicated
 
-41 passed, 0 failed (SQLite)
+55 passed, 0 failed (SQLite)
 --- tests/workflow.test.mjs
 PASS  seed: 32 rooms
 PASS  seed: 68 beds
@@ -236,13 +289,15 @@ PASS  room status derives to Full
 PASS  occupied bed is a hard block (409)
 PASS  confirmation cannot override an occupied bed
 PASS  admin sets SP-1 to maintenance
-PASS  summary counts maintenance beds, arithmetic holds
+PASS  summary counts maintenance rooms (a 2-bed room counts 1), bed totals unchanged
+PASS  maintenance toggle left the room bed rows alone
 PASS  maintenance room is a hard block even when confirmed
 PASS  eligible rooms exclude maintenance and full rooms
+PASS  restoring the room brings the maintenance count back to 0
 PASS  bed from another room is a hard block
 PASS  unknown room is 404
 PASS  normal patient is offered only Private, Semi-Private and Ward rooms
-PASS  normal male is offered male wards (and the boy ward with a warning), never female or girl wards
+PASS  normal adult male is offered the Male Ward only, never female, girl or boy kid wards
 PASS  eligible rooms exclude maintenance and full rooms
 PASS  eligible rooms carry warnings and recommended flag
 PASS  normal male cannot be placed in FW-1, even with confirmation
@@ -260,35 +315,82 @@ PASS  contagious patient cannot be placed in SP-2
 PASS  contagious patient cannot be placed in MW-2
 PASS  contagious patient cannot be placed in ICU-S2
 PASS  contagious patient in Isolation is accepted without warnings
-PASS  contagious patient in a Private room is accepted (PRIVATE_PERMITTED_FOR_FLAGGED)
-PASS  critical patient is offered only ICU and Private rooms
+PASS  contagious patient in a Private room is accepted
+PASS  critical patient is offered only three-bed ICU and Private rooms
 PASS  critical patient cannot be placed in SP-3
 PASS  critical patient cannot be placed in MW-2
 PASS  critical patient cannot be placed in ISO-2
-PASS  critical patient in ICU is accepted without warnings
-PASS  contagious and critical patient is offered Isolation, ICU and Private
-PASS  both-flag candidates: Private is clean, ICU and Isolation carry a warning
-PASS  both-flag patient cannot be placed in a Semi-Private room
-PASS  both-flag patient in Isolation warns CRITICAL_IN_ISOLATION
-PASS  both-flag patient in ICU warns CONTAGIOUS_IN_ICU
-PASS  confirm without warning codes is rejected
-PASS  confirm with the wrong codes is rejected
-PASS  nothing placed by rejected confirms
-PASS  exact confirmation succeeds
-PASS  critical non-contagious patient next to a contagious one warns
-PASS  two warnings are reported together, sorted
-PASS  stale confirm missing a warning cannot bypass it
-PASS  exact two-code confirmation succeeds
-PASS  girl in an adult ward warns WARD_AGE_MISMATCH
-PASS  girl in the Boy Kid Ward is blocked
-PASS  girl in the Girl Kid Ward is accepted
-PASS  boy in the Boy Kid Ward is accepted
-PASS  adult man in the Boy Kid Ward warns WARD_AGE_MISMATCH
+PASS  critical patient cannot be placed in ICU-S2
+PASS  critical patient in a three-bed ICU room is accepted without warnings
+PASS  contagious and critical patient is offered only ICU and Private rooms
+PASS  both-flag ICU rooms are all single-bed ICU rooms
+PASS  both-flag patient cannot be placed in SP-3
+PASS  both-flag patient cannot be placed in ISO-2
+PASS  both-flag patient cannot be placed in ICU-T1
+PASS  both-flag patient cannot be placed in MW-2
+PASS  both-flag patient in a single-bed ICU room is accepted without warnings
+PASS  nothing was placed by the blocked attempts
 PASS  obsolete warning CRITICAL_NOT_ICU is never produced
 PASS  obsolete warning NON_CRITICAL_IN_ICU is never produced
 PASS  obsolete warning NOT_CONTAGIOUS_IN_ISOLATION is never produced
 PASS  obsolete warning CONTAGIOUS_NOT_ISOLATED is never produced
 PASS  obsolete warning WARD_MISMATCH is never produced
+PASS  obsolete warning WARD_AGE_MISMATCH is never produced
+PASS  obsolete warning CONTAGIOUS_IN_ICU is never produced
+PASS  obsolete warning CRITICAL_IN_ISOLATION is never produced
+PASS  matrix: stable adult male is offered exactly Male Ward,Private,Semi-Private
+PASS  matrix: stable adult male is never offered a full or maintenance room
+PASS  matrix: stable adult male, bypassed assign to every other room type is 409 placement_blocked (6 types)
+PASS  matrix: stable adult male stayed unplaced after the bypass attempts
+PASS  matrix: stable adult female is offered exactly Female Ward,Private,Semi-Private
+PASS  matrix: stable adult female is never offered a full or maintenance room
+PASS  matrix: stable adult female, bypassed assign to every other room type is 409 placement_blocked (6 types)
+PASS  matrix: stable adult female stayed unplaced after the bypass attempts
+PASS  matrix: stable boy aged 10 is offered exactly Boy Kid Ward,Male Ward,Private,Semi-Private
+PASS  matrix: stable boy aged 10 is never offered a full or maintenance room
+PASS  matrix: stable boy aged 10, bypassed assign to every other room type is 409 placement_blocked (5 types)
+PASS  matrix: stable boy aged 10 stayed unplaced after the bypass attempts
+PASS  matrix: stable girl aged 18 is offered exactly Female Ward,Girl Kid Ward,Private,Semi-Private
+PASS  matrix: stable girl aged 18 is never offered a full or maintenance room
+PASS  matrix: stable girl aged 18, bypassed assign to every other room type is 409 placement_blocked (5 types)
+PASS  matrix: stable girl aged 18 stayed unplaced after the bypass attempts
+PASS  matrix: critical only is offered exactly ICU Three-Bed,Private
+PASS  matrix: critical only is never offered a full or maintenance room
+PASS  matrix: critical only, bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: critical only stayed unplaced after the bypass attempts
+PASS  matrix: contagious only is offered exactly Isolation,Private
+PASS  matrix: contagious only is never offered a full or maintenance room
+PASS  matrix: contagious only, bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: contagious only stayed unplaced after the bypass attempts
+PASS  matrix: contagious and critical is offered exactly ICU Single,Private
+PASS  matrix: contagious and critical is never offered a full or maintenance room
+PASS  matrix: contagious and critical, bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: contagious and critical stayed unplaced after the bypass attempts
+PASS  matrix: critical child (kid ward still closed) is offered exactly ICU Three-Bed,Private
+PASS  matrix: critical child (kid ward still closed) is never offered a full or maintenance room
+PASS  matrix: critical child (kid ward still closed), bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: critical child (kid ward still closed) stayed unplaced after the bypass attempts
+PASS  boy aged 17: BW-1 offered
+PASS  boy aged 17: assign to BW-1 accepted
+PASS  girl aged 17: GW-1 offered
+PASS  girl aged 17: assign to GW-1 accepted
+PASS  boy on his 18th birthday today: BW-1 offered
+PASS  boy on his 18th birthday today: assign to BW-1 accepted
+PASS  girl on her 18th birthday today: GW-1 offered
+PASS  girl on her 18th birthday today: assign to GW-1 accepted
+PASS  boy the day before his 19th birthday (still 18): BW-1 offered
+PASS  boy the day before his 19th birthday (still 18): assign to BW-1 accepted
+PASS  boy on his 19th birthday today: BW-2 not offered
+PASS  boy on his 19th birthday today: assign to BW-2 is 409 placement_blocked
+PASS  girl on her 19th birthday today: GW-2 not offered
+PASS  girl on her 19th birthday today: assign to GW-2 is 409 placement_blocked
+PASS  adult man aged 40: BW-2 not offered
+PASS  adult man aged 40: assign to BW-2 is 409 placement_blocked
+PASS  adult woman aged 40: GW-2 not offered
+PASS  adult woman aged 40: assign to GW-2 is 409 placement_blocked
+PASS  girl in the Boy Kid Ward is blocked by the sex rule
+PASS  a girl may also use the sex-matched general ward
+PASS  boy in the Girl Kid Ward is blocked by the sex rule
 PASS  mover placed in PVT-103
 PASS  move to a vacant bed succeeds
 PASS  moving to the bed it is already in is 409
@@ -300,6 +402,34 @@ PASS  move of a critical patient to Semi-Private is blocked and changes nothing
 PASS  move of a male patient to the Female Ward is blocked
 PASS  move of a normal patient to Isolation is blocked
 PASS  move of a critical patient from ICU to Private is allowed without warnings
+PASS  without a candidate condition the saved condition (Stable) filters the list
+PASS  candidate Critical changes the eligible list to three-bed ICU and Private
+PASS  candidate Contagious changes the eligible list to Isolation and Private
+PASS  candidate Contagious and Critical changes the eligible list to single-bed ICU and Private
+PASS  the candidate query did not save anything
+PASS  eligible rooms with candidate "Stable with Critical" is 422
+PASS  eligible rooms with candidate "Stable with Contagious" is 422
+PASS  eligible rooms with candidate "nothing selected" is 422
+PASS  eligible rooms with candidate "unusable flag value" is 422
+PASS  move without a condition is 422
+PASS  move with nothing selected is 422
+PASS  move with Stable plus Critical is 422 and the ICU bed stays free
+PASS  forged Stable body aimed at an ICU room is 409 placement_blocked
+PASS  Critical reassessment aimed at Semi-Private is 409 placement_blocked
+PASS  rejected moves changed nothing: still in PVT-109, condition unsaved
+PASS  rejected moves left no extra placement
+PASS  reassessed Critical move to ICU-T2 succeeds under the same admission
+PASS  the updated condition is saved on the patient
+PASS  admission count is unchanged by the move
+PASS  prior placement is Moved and the new one Active under the same admission
+PASS  each placement records the condition at that time
+PASS  patient history shows the current condition and the preserved earlier placement
+PASS  the saved Critical condition now drives eligibility without a candidate
+PASS  reassessed Stable move from ICU to Semi-Private succeeds
+PASS  reassessed Contagious move to Isolation succeeds
+PASS  reassessed Contagious and Critical move to a single-bed ICU succeeds
+PASS  four placements under one admission, three Moved and one Active
+PASS  the admissions count is still 1 after four moves
 PASS  discharge succeeds
 PASS  discharged_at is Y-m-d H:i:s in Asia/Manila (+08:00), within seconds of now
 PASS  placement history kept, now DISCHARGED
@@ -320,7 +450,7 @@ PASS  history for an unknown patient is 404
 PASS  administrator cannot read patient history
 PASS  two simultaneous assigns to one bed: exactly one succeeds (5 rounds)
 
-106 passed, 0 failed (SQLite)
+183 passed, 0 failed (SQLite)
 --- tests/rooms-admin.test.mjs
 PASS  admin adds a room with 3 beds
 PASS  summary reflects the new room (33 rooms, 71 beds)
@@ -343,8 +473,10 @@ PASS  maintenance is blocked while patients are in the room
 PASS  removal is blocked while patients are in the room
 PASS  admin room actions did not change patient or admission counts
 PASS  maintenance allowed once the room is empty
-PASS  summary: maintenance beds counted
+PASS  summary: Under Maintenance counts rooms (a 3-bed room counts 1), not beds
+PASS  maintenance did not change bed capacity or bed rows
 PASS  room returns to Available
+PASS  restoring the room returns the maintenance count to 0 and the bed totals to what they were
 PASS  room with placement history is deactivated, not deleted
 PASS  inactive room is hidden from the room list
 PASS  summary excludes the removed room (32 rooms, 68 beds)
@@ -385,7 +517,7 @@ PASS  editing onto an inactive room number is rejected
 PASS  room without history is deleted
 PASS  a hard-deleted room frees its number
 
-62 passed, 0 failed (SQLite)
+64 passed, 0 failed (SQLite)
 --- tests/reset.test.mjs
 PASS  setup: a patient is placed
 PASS  setup: awaiting placement before reset
@@ -431,6 +563,7 @@ PASS  after load: a readmitted patient has two admissions
 PASS  after load: readmission history is Moved then Discharged, then a new open episode
 PASS  after load: an active admission has been moved
 PASS  after load: a child under 13 is in a kid ward
+PASS  after load: the stable 17-year-old stayed in a Girl Kid Ward and the both-flag patient in an ICU Single room
 PASS  after load: Capacity shows Available, Near Full and Full
 PASS  after load: no room is under maintenance
 PASS  after load: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
@@ -460,6 +593,7 @@ PASS  after second load: a readmitted patient has two admissions
 PASS  after second load: readmission history is Moved then Discharged, then a new open episode
 PASS  after second load: an active admission has been moved
 PASS  after second load: a child under 13 is in a kid ward
+PASS  after second load: the stable 17-year-old stayed in a Girl Kid Ward and the both-flag patient in an ICU Single room
 PASS  after second load: Capacity shows Available, Near Full and Full
 PASS  after second load: no room is under maintenance
 PASS  after second load: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
@@ -472,14 +606,14 @@ PASS  the second load builds the same dataset
 PASS  the admin can reset again, then load as hospital admin
 PASS  audit log keeps every load and reset in order
 PASS  users and sessions survive the reset
-PASS  setup: an admin removes ICU-S1 and puts PVT-101 and PVT-110 under maintenance
-PASS  load skips the two stories that need PVT-101 or the removed ICU-S1
+PASS  setup: an admin removes ICU-T2 and puts PVT-101 and PVT-110 under maintenance
+PASS  load skips the two stories that need PVT-101 or the removed ICU-T2
 PASS  the skipped patients (Jose, Ramon) are absent and the rest are present
 PASS  maintenance rooms stay under maintenance and empty, the removed room stays removed
 PASS  the skip is recorded in the audit detail
 PASS  reset keeps both maintenance flags and the removed room as they were
 
-65 passed, 0 failed (SQLite)
+67 passed, 0 failed (SQLite)
 ALL SUITES PASSED (SQLite)
 --- node tests/store.test.mjs
 PASS  health is public
@@ -507,7 +641,7 @@ PASS  loaded store: Capacity shows Available, Near Full and Full
 PASS  loaded store: no room is under maintenance
 PASS  loaded store: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
 PASS  loaded store: names are unique and contact numbers are valid mobile numbers
-PASS  loaded store: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  loaded store: every seeded placement satisfies the sex, age, contagious, critical and routine rules and carries its condition flags
 PASS  loaded store: no room mixes contagious and non-contagious patients
 PASS  loaded store: one open placement per bed and per admission
 PASS  loaded store: timestamps are Manila format, not in the future and chronological per admission
@@ -627,6 +761,15 @@ PASS  short contact rejected
 PASS  letters in contact rejected
 PASS  unknown sex rejected
 PASS  non-boolean flag rejected
+PASS  condition: nothing selected is rejected with 422
+PASS  condition: Stable with Contagious is rejected with 422
+PASS  condition: Stable with Critical is rejected with 422
+PASS  condition: Stable with both flags is rejected with 422
+PASS  condition: no condition fields at all is rejected with 422
+PASS  condition: Stable is accepted and persisted
+PASS  condition: Contagious only is accepted and persisted
+PASS  condition: Critical only is accepted and persisted
+PASS  condition: Contagious and Critical together is accepted and persisted
 PASS  names trimmed, +63 contact normalised, sex case-insensitive
 PASS  timestamp is Y-m-d H:i:s
 PASS  timestamp is Asia/Manila time (UTC+8)
@@ -654,12 +797,13 @@ PASS  bed from another room is a hard block
 PASS  unknown room is 404
 PASS  unknown admission is 404
 PASS  admin sets SP-1 to maintenance
-PASS  summary arithmetic holds with maintenance
+PASS  summary counts maintenance rooms (a 2-bed room counts 1), bed totals unchanged
 PASS  maintenance room blocked even when confirmed
 PASS  eligible needs an id (422)
 PASS  eligible rooms exclude maintenance and full rooms
+PASS  restoring the room brings the maintenance count back to 0 with bed totals unchanged
 PASS  normal patient is offered only Private, Semi-Private and Ward rooms
-PASS  normal male is offered male wards (and the boy ward with a warning), never female or girl wards
+PASS  normal adult male is offered the Male Ward only
 PASS  eligible rooms exclude maintenance and full rooms
 PASS  eligible rooms carry warnings and recommended flag
 PASS  normal male cannot be placed in FW-1, even with confirmation
@@ -677,35 +821,82 @@ PASS  contagious patient cannot be placed in SP-2
 PASS  contagious patient cannot be placed in MW-2
 PASS  contagious patient cannot be placed in ICU-S2
 PASS  contagious patient in Isolation is accepted without warnings
-PASS  contagious patient in a Private room is accepted (PRIVATE_PERMITTED_FOR_FLAGGED)
-PASS  critical patient is offered only ICU and Private rooms
+PASS  contagious patient in a Private room is accepted
+PASS  critical patient is offered only three-bed ICU and Private rooms
 PASS  critical patient cannot be placed in SP-3
 PASS  critical patient cannot be placed in MW-2
 PASS  critical patient cannot be placed in ISO-2
-PASS  critical patient in ICU is accepted without warnings
-PASS  contagious and critical patient is offered Isolation, ICU and Private
-PASS  both-flag candidates: Private is clean, ICU and Isolation carry a warning
-PASS  both-flag patient cannot be placed in a Semi-Private room
-PASS  both-flag patient in Isolation warns CRITICAL_IN_ISOLATION
-PASS  both-flag patient in ICU warns CONTAGIOUS_IN_ICU
-PASS  confirm without warning codes is rejected
-PASS  confirm with the wrong codes is rejected
-PASS  nothing placed by rejected confirms
-PASS  exact confirmation succeeds
-PASS  critical non-contagious patient next to a contagious one warns
-PASS  two warnings are reported together, sorted
-PASS  stale confirm missing a warning cannot bypass it
-PASS  exact two-code confirmation succeeds
-PASS  girl in an adult ward warns WARD_AGE_MISMATCH
-PASS  girl in the Boy Kid Ward is blocked
-PASS  girl in the Girl Kid Ward is accepted
-PASS  boy in the Boy Kid Ward is accepted
-PASS  adult man in the Boy Kid Ward warns WARD_AGE_MISMATCH
+PASS  critical patient cannot be placed in ICU-S2
+PASS  critical patient in a three-bed ICU room is accepted without warnings
+PASS  contagious and critical patient is offered only ICU and Private rooms
+PASS  both-flag ICU rooms are all single-bed ICU rooms
+PASS  both-flag patient cannot be placed in SP-3
+PASS  both-flag patient cannot be placed in ISO-2
+PASS  both-flag patient cannot be placed in ICU-T1
+PASS  both-flag patient cannot be placed in MW-2
+PASS  both-flag patient in a single-bed ICU room is accepted without warnings
+PASS  nothing was placed by the blocked attempts
 PASS  obsolete warning CRITICAL_NOT_ICU is never produced
 PASS  obsolete warning NON_CRITICAL_IN_ICU is never produced
 PASS  obsolete warning NOT_CONTAGIOUS_IN_ISOLATION is never produced
 PASS  obsolete warning CONTAGIOUS_NOT_ISOLATED is never produced
 PASS  obsolete warning WARD_MISMATCH is never produced
+PASS  obsolete warning WARD_AGE_MISMATCH is never produced
+PASS  obsolete warning CONTAGIOUS_IN_ICU is never produced
+PASS  obsolete warning CRITICAL_IN_ISOLATION is never produced
+PASS  matrix: stable adult male is offered exactly Male Ward,Private,Semi-Private
+PASS  matrix: stable adult male is never offered a full or maintenance room
+PASS  matrix: stable adult male, bypassed assign to every other room type is 409 placement_blocked (6 types)
+PASS  matrix: stable adult male stayed unplaced after the bypass attempts
+PASS  matrix: stable adult female is offered exactly Female Ward,Private,Semi-Private
+PASS  matrix: stable adult female is never offered a full or maintenance room
+PASS  matrix: stable adult female, bypassed assign to every other room type is 409 placement_blocked (6 types)
+PASS  matrix: stable adult female stayed unplaced after the bypass attempts
+PASS  matrix: stable boy aged 10 is offered exactly Boy Kid Ward,Male Ward,Private,Semi-Private
+PASS  matrix: stable boy aged 10 is never offered a full or maintenance room
+PASS  matrix: stable boy aged 10, bypassed assign to every other room type is 409 placement_blocked (5 types)
+PASS  matrix: stable boy aged 10 stayed unplaced after the bypass attempts
+PASS  matrix: stable girl aged 18 is offered exactly Female Ward,Girl Kid Ward,Private,Semi-Private
+PASS  matrix: stable girl aged 18 is never offered a full or maintenance room
+PASS  matrix: stable girl aged 18, bypassed assign to every other room type is 409 placement_blocked (5 types)
+PASS  matrix: stable girl aged 18 stayed unplaced after the bypass attempts
+PASS  matrix: critical only is offered exactly ICU Three-Bed,Private
+PASS  matrix: critical only is never offered a full or maintenance room
+PASS  matrix: critical only, bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: critical only stayed unplaced after the bypass attempts
+PASS  matrix: contagious only is offered exactly Isolation,Private
+PASS  matrix: contagious only is never offered a full or maintenance room
+PASS  matrix: contagious only, bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: contagious only stayed unplaced after the bypass attempts
+PASS  matrix: contagious and critical is offered exactly ICU Single,Private
+PASS  matrix: contagious and critical is never offered a full or maintenance room
+PASS  matrix: contagious and critical, bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: contagious and critical stayed unplaced after the bypass attempts
+PASS  matrix: critical child (kid ward still closed) is offered exactly ICU Three-Bed,Private
+PASS  matrix: critical child (kid ward still closed) is never offered a full or maintenance room
+PASS  matrix: critical child (kid ward still closed), bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: critical child (kid ward still closed) stayed unplaced after the bypass attempts
+PASS  boy aged 17: BW-1 offered
+PASS  boy aged 17: assign to BW-1 accepted
+PASS  girl aged 17: GW-1 offered
+PASS  girl aged 17: assign to GW-1 accepted
+PASS  boy on his 18th birthday today: BW-1 offered
+PASS  boy on his 18th birthday today: assign to BW-1 accepted
+PASS  girl on her 18th birthday today: GW-1 offered
+PASS  girl on her 18th birthday today: assign to GW-1 accepted
+PASS  boy the day before his 19th birthday (still 18): BW-1 offered
+PASS  boy the day before his 19th birthday (still 18): assign to BW-1 accepted
+PASS  boy on his 19th birthday today: BW-2 not offered
+PASS  boy on his 19th birthday today: assign to BW-2 is 409 placement_blocked
+PASS  girl on her 19th birthday today: GW-2 not offered
+PASS  girl on her 19th birthday today: assign to GW-2 is 409 placement_blocked
+PASS  adult man aged 40: BW-2 not offered
+PASS  adult man aged 40: assign to BW-2 is 409 placement_blocked
+PASS  adult woman aged 40: GW-2 not offered
+PASS  adult woman aged 40: assign to GW-2 is 409 placement_blocked
+PASS  girl in the Boy Kid Ward is blocked by the sex rule
+PASS  a girl may also use the sex-matched general ward
+PASS  boy in the Girl Kid Ward is blocked by the sex rule
 PASS  move to a vacant bed succeeds
 PASS  move lands in PVT-104, no new admission, moved_count 1
 PASS  moving to the bed it is already in is 409
@@ -715,6 +906,34 @@ PASS  move of a critical patient to Semi-Private is blocked and changes nothing
 PASS  move of a male patient to the Female Ward is blocked
 PASS  move of a normal patient to Isolation is blocked
 PASS  move of a critical patient from ICU to Private is allowed without warnings
+PASS  without a candidate condition the saved condition (Stable) filters the list
+PASS  candidate Critical changes the eligible list to three-bed ICU and Private
+PASS  candidate Contagious changes the eligible list to Isolation and Private
+PASS  candidate Contagious and Critical changes the eligible list to single-bed ICU and Private
+PASS  the candidate query did not save anything
+PASS  eligible rooms with candidate "Stable with Critical" is 422
+PASS  eligible rooms with candidate "Stable with Contagious" is 422
+PASS  eligible rooms with candidate "nothing selected" is 422
+PASS  eligible rooms with candidate "unusable flag value" is 422
+PASS  move without a condition is 422
+PASS  move with nothing selected is 422
+PASS  move with Stable plus Critical is 422 and the ICU bed stays free
+PASS  forged Stable body aimed at an ICU room is 409 placement_blocked
+PASS  Critical reassessment aimed at Semi-Private is 409 placement_blocked
+PASS  rejected moves changed nothing: still in PVT-109, condition unsaved
+PASS  rejected moves left no extra placement
+PASS  reassessed Critical move to ICU-T2 succeeds under the same admission
+PASS  the updated condition is saved on the patient
+PASS  admission count is unchanged by the move
+PASS  prior placement is Moved and the new one Active under the same admission
+PASS  each placement records the condition at that time
+PASS  patient history shows the current condition and the preserved earlier placement
+PASS  the saved Critical condition now drives eligibility without a candidate
+PASS  reassessed Stable move from ICU to Semi-Private succeeds
+PASS  reassessed Contagious move to Isolation succeeds
+PASS  reassessed Contagious and Critical move to a single-bed ICU succeeds
+PASS  four placements under one admission, three Moved and one Active
+PASS  the admissions count is still 1 after four moves
 PASS  discharge succeeds, bed freed
 PASS  history keeps MOVED and DISCHARGED
 PASS  second discharge is 409
@@ -829,7 +1048,7 @@ PASS  load by admitting staff: Capacity shows Available, Near Full and Full
 PASS  load by admitting staff: no room is under maintenance
 PASS  load by admitting staff: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
 PASS  load by admitting staff: names are unique and contact numbers are valid mobile numbers
-PASS  load by admitting staff: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  load by admitting staff: every seeded placement satisfies the sex, age, contagious, critical and routine rules and carries its condition flags
 PASS  load by admitting staff: no room mixes contagious and non-contagious patients
 PASS  load by admitting staff: one open placement per bed and per admission
 PASS  load by admitting staff: timestamps are Manila format, not in the future and chronological per admission
@@ -849,7 +1068,7 @@ PASS  load by supervisor nurse: Capacity shows Available, Near Full and Full
 PASS  load by supervisor nurse: no room is under maintenance
 PASS  load by supervisor nurse: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
 PASS  load by supervisor nurse: names are unique and contact numbers are valid mobile numbers
-PASS  load by supervisor nurse: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  load by supervisor nurse: every seeded placement satisfies the sex, age, contagious, critical and routine rules and carries its condition flags
 PASS  load by supervisor nurse: no room mixes contagious and non-contagious patients
 PASS  load by supervisor nurse: one open placement per bed and per admission
 PASS  load by supervisor nurse: timestamps are Manila format, not in the future and chronological per admission
@@ -869,7 +1088,7 @@ PASS  load by hospital admin: Capacity shows Available, Near Full and Full
 PASS  load by hospital admin: no room is under maintenance
 PASS  load by hospital admin: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
 PASS  load by hospital admin: names are unique and contact numbers are valid mobile numbers
-PASS  load by hospital admin: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  load by hospital admin: every seeded placement satisfies the sex, age, contagious, critical and routine rules and carries its condition flags
 PASS  load by hospital admin: no room mixes contagious and non-contagious patients
 PASS  load by hospital admin: one open placement per bed and per admission
 PASS  load by hospital admin: timestamps are Manila format, not in the future and chronological per admission
@@ -878,13 +1097,20 @@ PASS  load by hospital admin: a recent move happened about a day ago
 PASS  load: hospital admin gets the same dataset as the first load
 PASS  load: hospital admin second load is 409 and nothing changes
 PASS  load: every load and reset is in the audit log in order
-PASS  load: stories needing PVT-101 (maintenance) or ICU-S1 (removed) are skipped, a renamed room still works
+PASS  load: stories needing PVT-101 (maintenance) or ICU-T2 (removed) are skipped, a renamed room still works
 PASS  load: the maintenance room stays under maintenance and empty, the removed room stays removed
 PASS  load: the renamed room holds its seeded history
 PASS  load: the skip is in the audit detail
 PASS  reset: keeps the maintenance flag, the removal and the rename
 PASS  load: registrations after a load are stamped with the current Manila time
 PASS  version bump: version 2 data (sample dataset) is discarded once and replaced by a blank state
+PASS  rename: the admin account signs in with its old credentials and role key
+PASS  rename: the account is labelled Administrative Officer
+PASS  rename: the other two labels are unchanged
+PASS  migration: the old label becomes Administrative Officer on the next request, same credentials
+PASS  migration: the data version is not bumped and no patient or placement was lost
+PASS  migration: an older placement shows an unknown condition (null), not a wrong one
+PASS  migration: a move on older data works and records the condition on the new placement
 PASS  storage write failure is 507 with a clear message
 
-404 passed, 0 failed (in-browser store)
+496 passed, 0 failed (in-browser store)

@@ -32,14 +32,14 @@ ABSTRACT = (
     "Hospital staff need to know quickly which rooms and beds can take a new patient, and contagious and critical "
     "patients need particular care in where they are placed. This paper presents Occuaid, a web application that "
     "tracks rooms, beds, patients and admissions for three staff roles: admitting staff register patients, supervisor "
-    "nurses assign a room first and then a bed, and hospital administrators manage rooms. Placement rules either block "
-    "an action, such as a wrong-sex ward or a room type that a contagious or critical patient may not use, or warn the nurse and ask for confirmation. "
+    "nurses assign a room first and then a bed, and administrative officers manage rooms. Each registration records a three-state condition (stable, contagious or infectious, critical), and placement rules block "
+    "an action, such as a wrong-sex ward, a Kid Ward for a patient over 18 or a room type that the condition does not allow, while a move asks the nurse to reassess the condition first. "
     "The interface follows a calm clinical design system with role-aware navigation, room cards that show bed squares and amenity and status chips, "
     "a sign-in lockout countdown and a per-patient admission history. The deployed site is a static JavaScript application in which an "
     "in-browser data layer keeps data in localStorage and starts blank with 32 rooms and 68 beds and no patients, with an optional Load Simulated Data button that adds a sample of 19 patients, so data is per browser and sign-in is not real security. The same "
     "routes and rules are also implemented in a PHP 8.4 and PDO backend with a nine-table schema for MySQL 8 and SQLite. "
-    "The PHP backend was tested on SQLite only; the MySQL schema was never executed. Six HTTP suites and two PHP scripts with 457 checks were run against the PHP backend, "
-    "and 404 checks were run against the in-browser data layer; all 861 passed. A scripted headless-browser run of 92 checks passed in three modes. "
+    "The PHP backend was tested on SQLite only; the MySQL schema was never executed. Six HTTP suites and two PHP scripts with 589 checks were run against the PHP backend, "
+    "and 496 checks were run against the in-browser data layer; all 1085 passed. A scripted headless-browser run of 137 checks passed in three modes. "
     "User acceptance testing has not been conducted."
 )
 KEYWORDS = ("hospital room management, bed allocation, role-based access, placement history, PHP, "
@@ -111,7 +111,7 @@ def table_rows(res):
         ("T14", "Critical patient block", "workflow: critical patient, Semi-Private room", "Blocked, not overridable", "workflow", "critical patient cannot be placed in SP-3"),
         ("T15", "Contagion block", "workflow: contagious patient, Semi-Private room", "Blocked, not overridable", "workflow", "contagious patient cannot be placed in SP-2"),
         ("T16", "Sex-matched ward", "workflow: adult woman, Male Ward", "Blocked, not overridable", "workflow", "adult woman in the Male Ward is blocked"),
-        ("T17", "Confirmation", "workflow: confirm with exact codes", "Placement succeeds", "workflow", "exact confirmation succeeds"),
+        ("T17", "Confirmation", "policy: confirm with exact warning codes", "Exact codes accepted, others rejected", "policy", "confirmation: exact codes accepted, missing, extra or absent codes rejected"),
         ("T18", "Move history", "workflow: move a patient", "Old placement MOVED, new ACTIVE", "workflow", "history: old placement MOVED with ended_at, new ACTIVE, same admission"),
         ("T19", "Move count", "workflow: move a patient", "No new admission", "workflow", "move adds no admission"),
         ("T20", "Discharge time zone", "workflow: discharge", "Asia/Manila time", "workflow", "discharged_at is Y-m-d H:i:s in Asia/Manila (+08:00), within seconds of now"),
@@ -134,6 +134,17 @@ def table_rows(res):
         ("T37", "Sample placements valid", "demo-seed: every placement vs policy", "All satisfy the rules", "demo-seed", "after load: every placement satisfies the sex, age, contagious, critical and routine rules"),
         ("T38", "Reset clears to blank", "demo-seed: admin reset", "No patients, all beds free", "demo-seed", "after reset: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance"),
         ("T39", "Seed size in the store", "store: fresh store", "32 rooms and 68 beds", "store", "seed: 32 rooms and 68 beds"),
+        ("T41", "Condition required", "policy: nothing selected", "Rejected", "policy", "condition: nothing selected rejected"),
+        ("T42", "Stable excludes flags", "policy: Stable with a flag", "Rejected", "policy", "condition: Stable with a flag rejected"),
+        ("T43", "Kid Ward closes at 19", "workflow: boy on his 19th birthday, Boy Kid Ward", "409 placement_blocked", "workflow", "boy on his 19th birthday today: assign to BW-2 is 409 placement_blocked"),
+        ("T44", "Kid Ward open at 18", "workflow: boy on his 18th birthday, Boy Kid Ward", "Assignment accepted", "workflow", "boy on his 18th birthday today: assign to BW-1 accepted"),
+        ("T45", "Move requires condition", "workflow: move without a condition", "422", "workflow", "move without a condition is 422"),
+        ("T46", "Reassessed move blocked", "workflow: Critical reassessment, Semi-Private", "409 placement_blocked", "workflow", "Critical reassessment aimed at Semi-Private is 409 placement_blocked"),
+        ("T47", "Reassessed move allowed", "workflow: Critical reassessment, ICU Three-Bed", "Moved under the same admission", "workflow", "reassessed Critical move to ICU-T2 succeeds under the same admission"),
+        ("T48", "Condition history", "workflow: placements after a reassessed move", "Each placement keeps its condition", "workflow", "each placement records the condition at that time"),
+        ("T49", "Maintenance counts rooms", "workflow: a 2-bed room under maintenance", "Counts 1 room", "workflow", "summary counts maintenance rooms (a 2-bed room counts 1), bed totals unchanged"),
+        ("T50", "Placement columns migrated", "policy: old database without condition columns", "Columns added, rows kept", "policy", "migration keeps existing rows with NULL conditions"),
+        ("T51", "Role renamed", "rbac: admin account label", "Administrative Officer, same key", "rbac", "the hospital_admin role is labelled Administrative Officer, key and credentials unchanged"),
         ("T40", "Blank default", "demo-seed: fresh database", "No patients, no maintenance", "demo-seed", "fresh database: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance"),
     ]
     rows = []
@@ -148,7 +159,7 @@ def count_checks(res):
 
 def build_content(res):
     total, passed = count_checks(res)
-    assert total == 861, "expected 29 policy and demo-reset + 131 + 41 + 106 + 62 + 23 + 65 PHP checks and 404 store checks"
+    assert total == 1085, "expected 64 policy and demo-reset + 133 + 55 + 183 + 64 + 23 + 67 PHP checks and 496 store checks"
     rows = table_rows(res)
     B = []  # blocks
     h1 = lambda t: B.append(("h1", t))
@@ -163,9 +174,9 @@ def build_content(res):
       "resource allocation are central to healthcare management [1].")
     p("Occuaid is a web application that keeps the current state of every room and bed, registers patients, and checks each "
       "placement against the rules before it is saved. The project has four goals: (1) separate the work of three roles, "
-      "Admitting Staff, Supervisor Nurse and Hospital Administrator, behind a login; (2) store rooms, beds, patients, admissions and placements in a normalized "
+      "Admitting Staff, Supervisor Nurse and Administrative Officer, behind a login; (2) store rooms, beds, patients, admissions and placements in a normalized "
       "relational schema that keeps the full placement history; (3) block placements that can never be valid, such as an occupied bed, a room "
-      "under maintenance, a wrong-sex ward or a room type that the patient flags rule out, and warn the nurse about the rest until the nurse confirms; and (4) give staff a "
+      "under maintenance, a wrong-sex ward, a Kid Ward for an adult or a room type that the patient's condition rules out, and warn the nurse about the remaining contagion-mixing cases until the nurse confirms; and (4) give staff a "
       "calm, scannable browser view of capacity at a glance.")
     p("The design parameters of the system are JavaScript, HTML and CSS for the browser application, PHP 8.4 with PDO for the "
       "backend, MySQL 8 as the primary database, and SQLite for local development and tests. Allocation is room-first: the nurse picks a room, then a bed in that room. "
@@ -178,8 +189,8 @@ def build_content(res):
       "guidelines [2]. The seed data has 32 rooms with 68 beds: three ICU Single, three ICU Three-Bed, two Isolation, ten Private, six Semi-Private and two rooms in each of the four wards. A room has a number, its own bed capacity and amenities, a maintenance flag and an "
       "active flag. Its status is not stored. It is derived from its beds as Available (no bed occupied), Near Full (some beds occupied and at least one open), Full (no open bed) or "
       "Under Maintenance.")
-    p("A patient record holds first and last name, birth date, sex, contact number, and contagious and critical flags. An admission is one episode of care for a patient and is "
-      "Awaiting Placement, Admitted or Discharged. A placement links an admission to a room and bed for a period of time and is Awaiting Placement, Active, Moved or Discharged. "
+    p("A patient record holds first and last name, birth date, sex, contact number, and a condition. The condition has three states: Stable, Contagious or Infectious, and Critical. Stable is the absence of both flags and is not a column; the two flags may be combined. An admission is one episode of care for a patient and is "
+      "Awaiting Placement, Admitted or Discharged. A placement links an admission to a room and bed for a period of time and is Awaiting Placement, Active, Moved or Discharged. Each placement also records the contagious and critical flags that held when it was made, so the condition history is kept. "
       "Readmitting a discharged patient creates a new admission under the same patient record. Business timestamps are written in Asia/Manila time.")
     p("The system starts blank: the rooms, beds and three staff accounts exist, no room is under maintenance, and there are no patients, admissions or placements. "
       "In a demo environment every role sees a Load Simulated Data button on Home. After a confirmation it adds an optional sample of 19 fictional patients, but only while the system has no patients, and the load is written to the audit log. "
@@ -243,13 +254,13 @@ def build_content(res):
       "and the layout still works if the CDN stylesheet fails to load. The first screen is the login page, and nothing else is shown until the user signs in. "
       "A failed sign-in is answered with a generic message. After five failures the form shows a 30 second countdown with the button disabled, and the countdown resumes if the page is reloaded. A welcome banner names the role after login.")
     p("The navigation depends on the role. "
-      "Admitting Staff see Home, Capacity, Patients and Admissions. Supervisor Nurses see the same four pages. Hospital Administrators see Home, Capacity and Room Management, and cannot open Patients or Admissions. "
-      "Home shows capacity totals, including the Awaiting Placement count. Capacity shows a grid of room cards. Each card shows the room number and type, one square per bed that is filled when the bed is occupied, amenity chips, and a status chip with the derived status. "
+      "Admitting Staff see Home, Capacity, Patients and Admissions. Supervisor Nurses see the same four pages. Administrative Officers see Home, Capacity and Room Management, and cannot open Patients or Admissions. "
+      "Home shows capacity totals, including the Awaiting Placement count. The Under Maintenance total counts rooms, not beds, so a four-bed room under maintenance counts once, and on the Admitting Staff page it is shown before Available. Capacity shows a grid of room cards. Each card shows the room number and type, one square per bed that is filled when the bed is occupied, amenity chips, and a status chip with the derived status. "
       "Room lists are sorted by room type and then by room number in natural order, so ICU-S2 comes before ICU-S10, and a room number is unique ignoring case and surrounding spaces. Occupant names are not shown to admitting staff or administrators.")
-    p("Admitting Staff register a patient with first and last name, birth date, sex, contact number, and contagious and critical checkboxes. A new patient appears as Awaiting Placement with room and bed Not Assigned. "
+    p("Admitting Staff register a patient with first and last name, birth date, sex, contact number, and a condition chosen with three checkboxes, Stable (green), Contagious / Infectious (orange) and Critical (red), each with an icon and a text label. Stable excludes the other two, the two flags may be checked together, nothing is preselected, and a registration with no box checked is rejected. A new patient appears as Awaiting Placement with room and bed Not Assigned. "
       "On Admissions, View History lists every admission episode of a patient with its status, admitted and discharged times and placement trail, so repeat admissions can be told apart. "
-      "The Supervisor Nurse chooses Assign Room, picks an eligible room first and then a vacant bed in that room, reviews any warnings, and confirms. The nurse can also move or discharge a patient. "
-      "The Hospital Administrator can add a room (the type fills in beds and amenities), edit amenities, rename a room, toggle maintenance on an empty room, and remove a room. "
+      "The Supervisor Nurse chooses Assign Room, picks an eligible room first and then a vacant bed in that room, reviews any warnings, and confirms. The nurse can also discharge a patient, or move one after reassessing the condition: the move dialog shows the saved condition, and the list of eligible rooms is fetched again for the condition as it is changed. "
+      "The Administrative Officer can add a room (the type fills in beds and amenities), edit amenities, rename a room, toggle maintenance on an empty room, and remove a room. "
       "A room with placement history is deactivated instead of deleted. The administrator also has a Reset Demo Data control that returns the system to blank. "
       "On the static site and in the PHP backend it is limited to the administrator role, and the PHP backend also refuses it unless OCCUAID_ENV is demo. "
       "The reset clears all patients, admissions and placements, keeps rooms, room types, capacities, amenities, maintenance settings, user accounts and the audit log, and writes one audit row. Interface screenshots were taken in a headless browser during development and are not part of this paper.")
@@ -259,18 +270,17 @@ def build_content(res):
       "Only the Supervisor Nurse role may call it. GET /api/rooms/eligible lists the rooms that can take the admission, without rooms under maintenance, full rooms or removed rooms, and each room carries its warnings and a recommended flag. "
       "The assign request must carry a room and a bed. A request without a room gives 422. Inside a transaction (BEGIN IMMEDIATE on SQLite, START TRANSACTION with FOR UPDATE row locks on MySQL) "
       "the room and bed are locked and checked. A room that does not exist gives 404. A room that is removed or under maintenance, a bed that is not in the room, and a bed that is already occupied each give 409, and a confirmation cannot override them. "
-      "Before any warning is computed, the module applies the placement hard blocks, which also cannot be overridden. "
-      "A patient who is neither contagious nor critical may use Private, Semi-Private and ward rooms, and may not use ICU or Isolation rooms. "
-      "A contagious patient may use Isolation and Private rooms only. A critical patient may use ICU and Private rooms only. "
-      "A patient who is both may use Isolation, ICU and Private rooms, and no room is picked automatically. "
+      "Before any warning is computed, the module applies the placement hard blocks, which also cannot be overridden. They use the condition saved at registration. "
+      "A stable patient may use Private, Semi-Private and ward rooms, and may not use ICU or Isolation rooms. "
+      "A contagious patient may use Isolation and Private rooms only. A critical patient may use ICU Three-Bed and Private rooms only. "
+      "A patient who is both contagious and critical may use ICU Single and Private rooms only. The kind of ICU room comes from its room type (one bed or three), not from the beds of the individual room. "
       "A ward must match the patient's sex, so a male patient cannot be placed in a female or girl kid ward and the reverse. "
-      "The Private room exception is one constant, PRIVATE_PERMITTED_FOR_FLAGGED, mirrored in both implementations. "
-      "The remaining judgment calls are warnings with a code: a patient who is both contagious and critical in an ICU (CONTAGIOUS_IN_ICU) or in an Isolation room (CRITICAL_IN_ISOLATION), "
-      "a contagious patient entering a room that holds a non-contagious patient (CONTAGIOUS_WITH_NON_CONTAGIOUS) or the reverse (NON_CONTAGIOUS_WITH_CONTAGIOUS), "
-      "and an age outside the usual ward, where under 13 counts as a kid (WARD_AGE_MISMATCH). Age is a warning and sex is a block because wards sometimes mix ages when beds run short. "
-      "The earlier codes CRITICAL_NOT_ICU, NON_CRITICAL_IN_ICU, NOT_CONTAGIOUS_IN_ISOLATION, CONTAGIOUS_NOT_ISOLATED and WARD_MISMATCH were removed in the last round, "
+      "A Kid Ward is open only to stable patients aged 18 or younger, counted in whole years in Asia/Manila time, so it closes on the 19th birthday. A stable minor may also use the general ward of the patient's sex, and an adult may never use a Kid Ward. "
+      "Only two warnings remain, both about mixing: a contagious patient entering a room that holds a non-contagious patient (CONTAGIOUS_WITH_NON_CONTAGIOUS) or the reverse (NON_CONTAGIOUS_WITH_CONTAGIOUS). "
+      "Because the blocks keep flagged patients out of shared rooms, these two are reachable only if stored data was changed outside the application, and they are tested at function level. "
+      "The codes CRITICAL_NOT_ICU, NON_CRITICAL_IN_ICU, NOT_CONTAGIOUS_IN_ISOLATION, CONTAGIOUS_NOT_ISOLATED, WARD_MISMATCH, WARD_AGE_MISMATCH, CONTAGIOUS_IN_ICU and CRITICAL_IN_ISOLATION were removed, "
       "because the cases they described are now hard blocks or are allowed, and the test suites check that none of them is produced. "
-      "The same blocks apply to a move. If there are warnings and the request is not a confirmation, the answer is 409 with requires_confirmation and the list. "
+      "Transfer reassessment: a move request must carry the condition (is_stable, is_contagious, is_critical). The target room is checked against that condition inside the same transaction, the saved condition is updated, the old placement becomes Moved and a new Active placement under the same admission records the condition, so the admission count does not change. A forged condition body that the policy forbids gives 409. The same blocks apply to a move. If there are warnings and the request is not a confirmation, the answer is 409 with requires_confirmation and the list. "
       "A confirmation must repeat exactly the current warning codes, so a stale confirmation cannot bypass a new warning. Only then does the awaiting placement become Active and the admission become Admitted. Assigning an admission that is not awaiting placement gives 409.")
     B.append(("fig", "Fig. 3.", "Flowchart of room-first assignment with blocks and warn-then-confirm.", "flow"))
     p("The other modules are registration (POST /api/patients), which validates the fields, normalises the contact number, blocks a second open admission for the same person (duplicate_active), "
@@ -297,8 +307,8 @@ def build_content(res):
     h2("C. System Testing")
     p("The script tests/run-php-tests.sh lints the PHP files, runs the policy script, creates a throwaway SQLite database for each suite with tests/prepare-db.php, starts php -S with php/router.php on each one, "
       "and runs the six suites, plus tests/demo-reset.test.php for the transactional reset. The in-browser data layer is tested separately with node tests/store.test.mjs, which runs the same kinds of checks against docs/store.js. "
-      "Both outputs are recorded in docs/paper/test-results.txt. The suites have 131, 41, 106, 62, 23 and 65 checks, the policy and demo reset scripts have 29 together, and the store suite has 404. "
-      "The script tests/e2e.browser.cjs drives headless Chromium through four scenarios: the blank start, admitting, assigning and resetting with each role then seeing zero occupied beds, loading the simulated data as a non-admin role and resetting again, and a regression pass over the lockout countdown, registration validation, duplicate detection, placement blocks, room-first selection, move, discharge, room sorting, duplicate room numbers and the occupied-room guards, plus a second-tab check after a reset. It made 92 checks and all passed with the static site at a root path, with the static site under a sub-path, and against the PHP backend with OCCUAID_ENV=demo on SQLite. Its output is not part of Table I.")
+      "Both outputs are recorded in docs/paper/test-results.txt. The suites have 133, 55, 183, 64, 23 and 67 checks, the policy and demo reset scripts have 64 together, and the store suite has 496. "
+      "The script tests/e2e.browser.cjs drives headless Chromium through four scenarios: the blank start, admitting, assigning and resetting with each role then seeing zero occupied beds, loading the simulated data as a non-admin role and resetting again, and a regression pass over the lockout countdown, registration validation, duplicate detection, placement blocks, room-first selection, move, discharge, room sorting, duplicate room numbers and the occupied-room guards, plus a second-tab check after a reset. It made 137 checks and all passed with the static site at a root path, with the static site under a sub-path, and against the PHP backend with OCCUAID_ENV=demo on SQLite. Its output is not part of Table I.")
     h2("D. User Acceptance Testing")
     p("User acceptance testing has not been conducted. It is left as future work with hospital staff or a "
       "representative group of users.")
@@ -309,16 +319,16 @@ def build_content(res):
     B.append(("table", "TABLE I", "TEST CASES AND ACTUAL RESULTS",
               ("Test Case", "Test Purpose", "Test Condition", "Expected Outcome", "Actual Result"), rows))
     p("The access rules held. A request without a session was rejected with 401 (T1), the fifth failed login was throttled (T3), and a role outside a route's allow-list received 403 (T4, T5). "
-      "In placement, the room-first rule (T11) and the hard blocks (T12, T13) held, and the contagion, critical-care and wrong-sex ward cases were each refused as hard blocks (T14 to T16), and an exact-code confirmation was accepted where a warning applied (T17). The removed warning code was not produced (T29). "
+      "In placement, the room-first rule (T11) and the hard blocks (T12, T13) held, and the contagion, critical-care and wrong-sex ward cases were each refused as hard blocks (T14 to T16), and an exact-code confirmation was accepted where a warning applied (T17). The removed warning code was not produced (T29). A registration with no condition, or with Stable and a flag, was rejected (T41, T42). A Kid Ward was open on the 18th birthday and closed on the 19th (T43, T44). A move without a condition gave 422, a reassessed move to a forbidden room gave 409, and a reassessed move to an allowed room kept the admission and recorded the condition on the new placement (T45 to T48). "
       "A move kept the history without adding an admission (T18, T19), and discharge time was recorded in Asia/Manila time (T20). Of two simultaneous assignments to one bed, exactly one succeeded in each of five rounds (T21). "
       "The lockout, its countdown, room sorting and room number uniqueness held (T30 to T33). The reset was refused for other roles and outside a demo environment (T34, T35), "
-      "a fresh database was blank (T40), the loaded sample had two admissions for the readmitted patient and valid placements (T36, T37), and a reset cleared it back to blank (T38). The in-browser store seeds 32 rooms and 68 beds (T39).")
+      "a fresh database was blank (T40), the loaded sample had two admissions for the readmitted patient and valid placements (T36, T37), and a reset cleared it back to blank (T38). The in-browser store seeds 32 rooms and 68 beds (T39). A four-bed or two-bed room under maintenance counted as one room (T49), an old database gained the placement condition columns without losing rows (T50), and the administrator role carried its new label under the same key (T51).")
     p("Limitations: the PHP tests ran on a local PHP server with SQLite, and the MySQL schema was never executed. Response times were not "
       "measured, and the browser script ran on a single desktop browser engine only. In the deployed site data lives per browser and is not shared across devices, and client-side login is not real security.")
 
     h1("VII. CONCLUSION")
     p("Occuaid combines a nine-table relational schema, a PHP backend, and a static browser application with an in-browser data layer to manage rooms, beds and patient placement for three roles. "
-      "All %d table-recorded checks passed: 457 on the PHP backend and its scripts on SQLite and 404 on the in-browser data layer, and the 92 browser checks passed in each of three modes. "
+      "All %d table-recorded checks passed: 589 on the PHP backend and its scripts on SQLite and 496 on the in-browser data layer, and the 137 browser checks passed in each of three modes. "
       "The checks include login, lockout and role rules, room-first assignment, hard blocks and warn-then-confirm placement, placement history, the blank default, the optional sample, the gated clearing reset and room administration. "
       "The MySQL schema was never run, and the deployed sites were not tested." % total)
     p("Future work includes running the PHP backend on MySQL 8, hosting it so that data is shared between users and sign-in is enforced on a server, "
@@ -361,7 +371,7 @@ FIGS = {
         [("1 patient has N admissions; 1 admission has N placements; 1 bed has N placements (one ACTIVE)", 2)],
         [("patients (PK id) | first_name, last_name, birth_date, sex, contact_number, is_contagious, is_critical, created_at", 2)],
         [("admissions (PK id, FK patient_id, FK created_by) | admitted_at, status, discharged_at", 2)],
-        [("placements (PK id, FK admission_id, FK bed_id, FK room_id, FK created_by) | status, placed_at, ended_at", 2)],
+        [("placements (PK id, FK admission_id, FK bed_id, FK room_id, FK created_by) | status, placed_at, ended_at, is_contagious, is_critical", 2)],
     ],
     "arch": [
         [("CLIENT: Browser application in docs/ (index.html, app.js, style.css, config.js, store.js)", 2)],
@@ -378,8 +388,8 @@ FIGS = {
         [("Admission Awaiting Placement? No: 409", 1)],
         [("Room exists? No: 404. Removed or under maintenance? Yes: 409 (hard block)", 1)],
         [("Bed in this room? No: 409. Bed occupied? Yes: 409 (hard block)", 1)],
-        [("Patient flags and ward sex rule allow this room type? No: 409 (hard block)", 1)],
-        [("Compute warnings: contagious and critical in ICU or Isolation, mixed occupants, ward age", 1)],
+        [("Condition, ward sex and Kid Ward age rules allow this room? No: 409 (hard block)", 1)],
+        [("Compute warnings: contagious and non-contagious occupants mixed in one room", 1)],
         [("Any warnings? Yes and not confirmed with the exact codes: 409 requires_confirmation", 1)],
         [("Nurse reviews warnings and confirms with the codes, request is repeated", 1)],
         [("Awaiting placement becomes Active; admission becomes Admitted", 1)],
