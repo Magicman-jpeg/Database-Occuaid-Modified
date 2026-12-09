@@ -36,10 +36,10 @@ ABSTRACT = (
     "an action, such as a wrong-sex ward or a room type that a contagious or critical patient may not use, or warn the nurse and ask for confirmation. "
     "The interface follows a calm clinical design system with role-aware navigation, room cards that show bed squares and amenity and status chips, "
     "a sign-in lockout countdown and a per-patient admission history. The deployed site is a static JavaScript application in which an "
-    "in-browser data layer keeps data in localStorage and starts with a simulated hospital of 32 rooms, 68 beds and 19 patients, so data is per browser and sign-in is not real security. The same "
+    "in-browser data layer keeps data in localStorage and starts blank with 32 rooms and 68 beds and no patients, with an optional Load Simulated Data button that adds a sample of 19 patients, so data is per browser and sign-in is not real security. The same "
     "routes and rules are also implemented in a PHP 8.4 and PDO backend with a nine-table schema for MySQL 8 and SQLite. "
-    "The PHP backend was tested on SQLite only; the MySQL schema was never executed. Six HTTP suites and two PHP scripts with 441 checks were run against the PHP backend, "
-    "and 348 checks were run against the in-browser data layer; all 789 passed. "
+    "The PHP backend was tested on SQLite only; the MySQL schema was never executed. Six HTTP suites and two PHP scripts with 457 checks were run against the PHP backend, "
+    "and 404 checks were run against the in-browser data layer; all 861 passed. A scripted headless-browser run of 92 checks passed in three modes. "
     "User acceptance testing has not been conducted."
 )
 KEYWORDS = ("hospital room management, bed allocation, role-based access, placement history, PHP, "
@@ -130,10 +130,11 @@ def table_rows(res):
         ("T33", "Room numbers unique", "policy: room number variants", "Rejected by the database", "policy", "database rejects room number variant 'RM-1'"),
         ("T34", "Reset gated by role", "reset: supervisor calls reset", "403", "reset", "supervisor nurse reset is 403"),
         ("T35", "Reset gated by environment", "reset: OCCUAID_ENV=production", "403, nothing changed", "reset", "OCCUAID_ENV=production: admin reset is refused with 403 and a clear message"),
-        ("T36", "Seeded dataset", "demo-seed: first boot readmission", "Two admissions", "demo-seed", "first boot: a readmitted patient has two admissions"),
-        ("T37", "Seeded placements valid", "demo-seed: every placement vs policy", "All satisfy the rules", "demo-seed", "first boot: every placement satisfies the sex, age, contagious, critical and routine rules"),
-        ("T38", "Reset restores dataset", "demo-seed: admin reset", "Seeded state restored", "demo-seed", "after reset: 8 to 12 active patients"),
+        ("T36", "Sample dataset", "demo-seed: Load Simulated Data, readmission", "Two admissions", "demo-seed", "after load: a readmitted patient has two admissions"),
+        ("T37", "Sample placements valid", "demo-seed: every placement vs policy", "All satisfy the rules", "demo-seed", "after load: every placement satisfies the sex, age, contagious, critical and routine rules"),
+        ("T38", "Reset clears to blank", "demo-seed: admin reset", "No patients, all beds free", "demo-seed", "after reset: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance"),
         ("T39", "Seed size in the store", "store: fresh store", "32 rooms and 68 beds", "store", "seed: 32 rooms and 68 beds"),
+        ("T40", "Blank default", "demo-seed: fresh database", "No patients, no maintenance", "demo-seed", "fresh database: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance"),
     ]
     rows = []
     for cid, purpose, cond, exp, suite, key in cases:
@@ -147,7 +148,7 @@ def count_checks(res):
 
 def build_content(res):
     total, passed = count_checks(res)
-    assert total == 789, "expected 23 policy and demo-reset + 131 + 41 + 106 + 62 + 23 + 55 PHP checks and 348 store checks"
+    assert total == 861, "expected 29 policy and demo-reset + 131 + 41 + 106 + 62 + 23 + 65 PHP checks and 404 store checks"
     rows = table_rows(res)
     B = []  # blocks
     h1 = lambda t: B.append(("h1", t))
@@ -169,7 +170,7 @@ def build_content(res):
     p("The design parameters of the system are JavaScript, HTML and CSS for the browser application, PHP 8.4 with PDO for the "
       "backend, MySQL 8 as the primary database, and SQLite for local development and tests. Allocation is room-first: the nurse picks a room, then a bed in that room. "
       "The deployed site is a single static application. An in-browser data layer provides the same routes and rules as the PHP backend, so the site "
-      "needs no server. The static site starts with a simulated hospital so that every screen has data to show. Only the PHP backend on SQLite and the in-browser data layer were executed and tested for this paper.")
+      "needs no server. The static site starts blank, with the rooms and the three staff accounts but no patients, and a button loads a simulated sample when a demonstration needs one. Only the PHP backend on SQLite and the in-browser data layer were executed and tested for this paper.")
 
     h1("II. BACKGROUND")
     p("A room in Occuaid belongs to a room type: ICU Single, ICU Three-Bed, Isolation, Private, Semi-Private, or one of four wards "
@@ -180,11 +181,12 @@ def build_content(res):
     p("A patient record holds first and last name, birth date, sex, contact number, and contagious and critical flags. An admission is one episode of care for a patient and is "
       "Awaiting Placement, Admitted or Discharged. A placement links an admission to a room and bed for a period of time and is Awaiting Placement, Active, Moved or Discharged. "
       "Readmitting a discharged patient creates a new admission under the same patient record. Business timestamps are written in Asia/Manila time.")
-    p("The simulated dataset is created on the first load of the static site and, only when both OCCUAID_ENV=demo and OCCUAID_SEED_DEMO=1 are set, by the PHP backend. "
-      "It holds 19 fictional patients: 10 Active, 4 Awaiting Placement and 5 discharged. Every row is created through the same registration, assignment, move and discharge rules as live use, so no seeded placement breaks the placement policy. "
+    p("The system starts blank: the rooms, beds and three staff accounts exist, no room is under maintenance, and there are no patients, admissions or placements. "
+      "In a demo environment every role sees a Load Simulated Data button on Home. After a confirmation it adds an optional sample of 19 fictional patients, but only while the system has no patients, and the load is written to the audit log. "
+      "The sample has 10 Active, 4 Awaiting Placement and 5 discharged patients. Every row is created through the same registration, assignment, move and discharge rules as live use, so no sample placement breaks the placement policy. "
       "The active patients are spread over ICU, Isolation, Private, Semi-Private and ward rooms, and one of them is a child in a kid ward. One patient was moved from a Private room to a ward. "
       "One awaiting patient is a readmission whose first admission was moved and then discharged, so that patient has two admissions. "
-      "Two rooms are under maintenance and empty, and the room cards show Available, Near Full, Full and Under Maintenance together. Timestamps are relative to the moment of seeding.")
+      "The room cards show Available, Near Full and Full together. The load never changes maintenance settings, and a sample patient whose room has been removed or put under maintenance is skipped. Timestamps are relative to the moment of loading.")
 
     h1("III. LITERATURE REVIEW")
     p("Web-based management systems replace manual record keeping with a shared database and a browser interface. "
@@ -248,9 +250,9 @@ def build_content(res):
       "On Admissions, View History lists every admission episode of a patient with its status, admitted and discharged times and placement trail, so repeat admissions can be told apart. "
       "The Supervisor Nurse chooses Assign Room, picks an eligible room first and then a vacant bed in that room, reviews any warnings, and confirms. The nurse can also move or discharge a patient. "
       "The Hospital Administrator can add a room (the type fills in beds and amenities), edit amenities, rename a room, toggle maintenance on an empty room, and remove a room. "
-      "A room with placement history is deactivated instead of deleted. The administrator also has a Reset Demo Data control that restores the seeded hospital. "
+      "A room with placement history is deactivated instead of deleted. The administrator also has a Reset Demo Data control that returns the system to blank. "
       "On the static site and in the PHP backend it is limited to the administrator role, and the PHP backend also refuses it unless OCCUAID_ENV is demo. "
-      "The reset replaces patients, admissions and placements with the seeded set and writes one audit row. Interface screenshots were taken in a headless browser during development and are not part of this paper.")
+      "The reset clears all patients, admissions and placements, keeps rooms, room types, capacities, amenities, maintenance settings, user accounts and the audit log, and writes one audit row. Interface screenshots were taken in a headless browser during development and are not part of this paper.")
 
     h2("D. Module Design")
     p("The central module is room-first assignment, implemented in POST /api/admissions/:id/assign in php/index.php and php/allocation.php, and in the same form in docs/store.js (Fig. 3). "
@@ -275,12 +277,12 @@ def build_content(res):
       "and warns once when a discharged match exists (possible_duplicate), after which a confirmed request creates a new admission under the same patient; move, which marks the old placement Moved with an end time and creates a new Active placement "
       "while the admission count stays the same; discharge, which records the time in Asia/Manila and frees the bed while keeping the history; and room administration (add, rename, edit amenities, maintenance, remove). "
       "Sign-in is locked for 30 seconds after five consecutive failures for one account, and a public status route returns the seconds left so the screen can show the countdown; "
-      "failures older than 15 minutes are ignored. The gated reset (POST /api/admin/reset-demo) clears patients, admissions and placements, restores the seeded set and the two seeded maintenance flags, and keeps rooms, beds and users. "
+      "failures older than 15 minutes are ignored. The gated reset (POST /api/admin/reset-demo) clears patients, admissions and placements and keeps rooms, beds, maintenance flags and users, and the load route (POST /api/demo/load-sample) adds the optional sample when no patient exists. "
       "Read endpoints give the summary, room types, rooms, beds, patients, admissions and placements.")
 
     h1("V. EVALUATION METHOD")
     p("The evaluation covers what was actually run. The PHP backend was tested on SQLite only. The deployed in-browser data layer was tested in Node.js. "
-      "The browser interface was only checked by hand in a headless browser, and the MySQL schema and the Vercel and GitHub Pages deployments were not tested. The test levels "
+      "The browser interface was checked with a scripted headless-browser run (tests/e2e.browser.cjs) against the static site at a root path and under a sub-path, and against the PHP backend on SQLite. The MySQL schema and the Vercel and GitHub Pages deployments were not tested. The test levels "
       "used here (static checks, integration tests and a policy script) follow the usual categories and levels of software testing [14], [15].")
     h2("A. Unit Testing")
     p("Testing follows the general guidance on software testing in [14]. Every PHP file in php/, api/ and tests/ is checked for syntax errors with php -l before any suite starts. "
@@ -290,12 +292,13 @@ def build_content(res):
     p("Six Node.js scripts send HTTP requests to the PHP backend and check status codes and response bodies. tests/rbac.test.mjs covers login, the lockout and its countdown, sessions and the role allow-list of every route. "
       "tests/validation.test.mjs covers patient fields, normalisation and duplicate handling. tests/workflow.test.mjs covers seed data, assignment, hard blocks by patient flags and sex, warnings, the removed warning codes, moves, readmission, discharge and concurrent assignment. "
       "tests/rooms-admin.test.mjs covers room administration, room sorting, unique room numbers and derived room status. tests/reset.test.mjs covers the gated reset on a server with an empty hospital, "
-      "and tests/demo-seed.test.mjs starts a server with both seeding variables set and checks the dataset composition, the validity of every seeded placement and the restore after reset. "
+      "and tests/demo-seed.test.mjs checks that a fresh server is blank and ignores the retired seeding variable, then checks the Load Simulated Data composition, the validity of every sample placement, the refusal of a second load and the clear after reset. "
       "The PHP code, PDO and SQLite are exercised together.")
     h2("C. System Testing")
     p("The script tests/run-php-tests.sh lints the PHP files, runs the policy script, creates a throwaway SQLite database for each suite with tests/prepare-db.php, starts php -S with php/router.php on each one, "
       "and runs the six suites, plus tests/demo-reset.test.php for the transactional reset. The in-browser data layer is tested separately with node tests/store.test.mjs, which runs the same kinds of checks against docs/store.js. "
-      "Both outputs are recorded in docs/paper/test-results.txt. The suites have 131, 41, 106, 62, 23 and 55 checks, the policy and demo reset scripts have 23 together, and the store suite has 348.")
+      "Both outputs are recorded in docs/paper/test-results.txt. The suites have 131, 41, 106, 62, 23 and 65 checks, the policy and demo reset scripts have 29 together, and the store suite has 404. "
+      "The script tests/e2e.browser.cjs drives headless Chromium through four scenarios: the blank start, admitting, assigning and resetting with each role then seeing zero occupied beds, loading the simulated data as a non-admin role and resetting again, and a regression pass over the lockout countdown, registration validation, duplicate detection, placement blocks, room-first selection, move, discharge, room sorting, duplicate room numbers and the occupied-room guards, plus a second-tab check after a reset. It made 92 checks and all passed with the static site at a root path, with the static site under a sub-path, and against the PHP backend with OCCUAID_ENV=demo on SQLite. Its output is not part of Table I.")
     h2("D. User Acceptance Testing")
     p("User acceptance testing has not been conducted. It is left as future work with hospital staff or a "
       "representative group of users.")
@@ -309,14 +312,14 @@ def build_content(res):
       "In placement, the room-first rule (T11) and the hard blocks (T12, T13) held, and the contagion, critical-care and wrong-sex ward cases were each refused as hard blocks (T14 to T16), and an exact-code confirmation was accepted where a warning applied (T17). The removed warning code was not produced (T29). "
       "A move kept the history without adding an admission (T18, T19), and discharge time was recorded in Asia/Manila time (T20). Of two simultaneous assignments to one bed, exactly one succeeded in each of five rounds (T21). "
       "The lockout, its countdown, room sorting and room number uniqueness held (T30 to T33). The reset was refused for other roles and outside a demo environment (T34, T35), "
-      "and the seeded dataset had two admissions for the readmitted patient, valid placements, and was restored after a reset (T36 to T38). The in-browser store seeds 32 rooms and 68 beds (T39).")
+      "a fresh database was blank (T40), the loaded sample had two admissions for the readmitted patient and valid placements (T36, T37), and a reset cleared it back to blank (T38). The in-browser store seeds 32 rooms and 68 beds (T39).")
     p("Limitations: the PHP tests ran on a local PHP server with SQLite, and the MySQL schema was never executed. Response times were not "
-      "measured, and the browser interface has no automated test suite. In the deployed site data lives per browser and is not shared across devices, and client-side login is not real security.")
+      "measured, and the browser script ran on a single desktop browser engine only. In the deployed site data lives per browser and is not shared across devices, and client-side login is not real security.")
 
     h1("VII. CONCLUSION")
     p("Occuaid combines a nine-table relational schema, a PHP backend, and a static browser application with an in-browser data layer to manage rooms, beds and patient placement for three roles. "
-      "All %d automated checks passed: 441 on the PHP backend and its scripts on SQLite and 348 on the in-browser data layer. "
-      "The checks include login, lockout and role rules, room-first assignment, hard blocks and warn-then-confirm placement, placement history, the seeded dataset, the gated reset and room administration. "
+      "All %d table-recorded checks passed: 457 on the PHP backend and its scripts on SQLite and 404 on the in-browser data layer, and the 92 browser checks passed in each of three modes. "
+      "The checks include login, lockout and role rules, room-first assignment, hard blocks and warn-then-confirm placement, placement history, the blank default, the optional sample, the gated clearing reset and room administration. "
       "The MySQL schema was never run, and the deployed sites were not tested." % total)
     p("Future work includes running the PHP backend on MySQL 8, hosting it so that data is shared between users and sign-in is enforced on a server, "
       "automated testing of the browser interface and the deployments, and user acceptance testing.")

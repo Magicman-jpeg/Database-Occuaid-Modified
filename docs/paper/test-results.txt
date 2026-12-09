@@ -26,6 +26,12 @@ PASS  refusals change nothing
 PASS  demo reset clears patients, admissions and placements
 PASS  and keeps rooms, beds and users
 PASS  and writes one audit row
+PASS  load with OCCUAID_ENV=(unset) is refused with 403
+PASS  load with OCCUAID_ENV=production is refused with 403
+PASS  a failing audit write makes the load throw and rolls every seeded row back
+PASS  load adds 19 patients, 20 admissions, 23 placements and one audit row
+PASS  a second load is refused with 409
+PASS  reset after load returns to blank and keeps rooms and users
 
 All demo reset checks passed
 --- tests/rbac.test.mjs
@@ -407,63 +413,73 @@ PASS  audit log keeps both entries
 
 23 passed, 0 failed (SQLite)
 --- tests/demo-seed.test.mjs
-PASS  database starts with the dataset on first boot
-PASS  first boot: 8 to 12 active patients
-PASS  first boot: 3 to 5 awaiting placement
-PASS  first boot: 4 to 6 discharged history patients
-PASS  first boot: names are unique and contact numbers are valid mobile numbers
-PASS  first boot: a readmitted patient has two admissions
-PASS  first boot: readmission history is Moved then Discharged, then a new open episode
-PASS  first boot: an active admission has been moved
-PASS  first boot: a child under 13 is in a kid ward
-PASS  first boot: Capacity shows Available, Near Full, Full and Under Maintenance
-PASS  first boot: 1 or 2 rooms under maintenance and they are empty
-PASS  first boot: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
-PASS  first boot: every placement satisfies the sex, age, contagious, critical and routine rules
-PASS  first boot: timestamps are Manila format, not in the future and chronological per admission
-PASS  first boot: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
-PASS  first boot: no room mixes contagious and non-contagious patients
-PASS  first boot: summary shows 10 occupied beds and 4 awaiting placement
-PASS  the admitting role sees the same 19 patients
-PASS  no audit rows are written by seeding
-PASS  booting again does not seed twice
-PASS  a seeded awaiting patient can be assigned to a ward bed
-PASS  a seeded maintenance room still refuses placements
-PASS  setup: an admin removes a seeded maintenance room
-PASS  setup: the dataset has drifted
+PASS  fresh database: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance
+PASS  fresh database: no room is under maintenance
+PASS  booting again over a blank database seeds nothing
+PASS  no audit rows on a fresh database
+PASS  OCCUAID_SEED_DEMO=1 is ignored: the server starts blank
+PASS  OCCUAID_ENV unset: load is refused with 403 and a clear message
+PASS  OCCUAID_ENV=production: load is refused with 403 and a clear message
+PASS  refused environments loaded nothing and wrote no audit row
+PASS  anonymous load is 401
+PASS  admitting staff can load the sample data
+PASS  after load: 8 to 12 active patients
+PASS  after load: 3 to 5 awaiting placement
+PASS  after load: 4 to 6 discharged history patients
+PASS  after load: names are unique and contact numbers are valid mobile numbers
+PASS  after load: a readmitted patient has two admissions
+PASS  after load: readmission history is Moved then Discharged, then a new open episode
+PASS  after load: an active admission has been moved
+PASS  after load: a child under 13 is in a kid ward
+PASS  after load: Capacity shows Available, Near Full and Full
+PASS  after load: no room is under maintenance
+PASS  after load: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  after load: every placement satisfies the sex, age, contagious, critical and routine rules
+PASS  after load: timestamps are Manila format, not in the future and chronological per admission
+PASS  after load: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  after load: no room mixes contagious and non-contagious patients
+PASS  after load: summary shows 10 occupied beds and 4 awaiting placement
+PASS  the supervisor nurse sees the same 19 patients
+PASS  one audit row for the load, naming the user and the counts
+PASS  admitting staff: a second load is 409 and tells the user to reset first
+PASS  supervisor nurse: a second load is 409 and tells the user to reset first
+PASS  hospital admin: a second load is 409 and tells the user to reset first
+PASS  the refused loads changed nothing
+PASS  a loaded awaiting patient can be assigned to a ward bed
 PASS  admitting staff reset is 403 and changes nothing
 PASS  supervisor nurse reset is 403 and changes nothing
-PASS  admin reset is 200 and reports cleared and restored counts
-PASS  after reset: 8 to 12 active patients
-PASS  after reset: 3 to 5 awaiting placement
-PASS  after reset: 4 to 6 discharged history patients
-PASS  after reset: names are unique and contact numbers are valid mobile numbers
-PASS  after reset: a readmitted patient has two admissions
-PASS  after reset: readmission history is Moved then Discharged, then a new open episode
-PASS  after reset: an active admission has been moved
-PASS  after reset: a child under 13 is in a kid ward
-PASS  after reset: Capacity shows Available, Near Full, Full and Under Maintenance
-PASS  after reset: 1 or 2 rooms under maintenance and they are empty
-PASS  after reset: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
-PASS  after reset: every placement satisfies the sex, age, contagious, critical and routine rules
-PASS  after reset: timestamps are Manila format, not in the future and chronological per admission
-PASS  after reset: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
-PASS  after reset: no room mixes contagious and non-contagious patients
-PASS  after reset: summary shows 10 occupied beds and 4 awaiting placement
-PASS  reset restores the same dataset, maintenance flags and removed room included
-PASS  one audit row for the reset, naming the admin and the restored counts
-PASS  users and the admin session survive the reset
-PASS  a second reset works and the audit log keeps both entries
-PASS  OCCUAID_ENV=demo without OCCUAID_SEED_DEMO: signs in and starts empty
-PASS  OCCUAID_ENV=demo without OCCUAID_SEED_DEMO: no patients and no maintenance flags
-PASS  OCCUAID_ENV=production with OCCUAID_SEED_DEMO=1: signs in and starts empty
-PASS  OCCUAID_ENV=production with OCCUAID_SEED_DEMO=1: no patients and no maintenance flags
-PASS  OCCUAID_SEED_DEMO=1 without OCCUAID_ENV: signs in and starts empty
-PASS  OCCUAID_SEED_DEMO=1 without OCCUAID_ENV: no patients and no maintenance flags
-PASS  demo env without opt-in: reset still just clears (no restored counts)
-PASS  production env with opt-in: reset is refused
+PASS  admin reset is 200 and reports what it cleared
+PASS  after reset: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance
+PASS  after reset: no room is under maintenance
+PASS  a reset database loads again; the supervisor nurse can load
+PASS  after second load: 8 to 12 active patients
+PASS  after second load: 3 to 5 awaiting placement
+PASS  after second load: 4 to 6 discharged history patients
+PASS  after second load: names are unique and contact numbers are valid mobile numbers
+PASS  after second load: a readmitted patient has two admissions
+PASS  after second load: readmission history is Moved then Discharged, then a new open episode
+PASS  after second load: an active admission has been moved
+PASS  after second load: a child under 13 is in a kid ward
+PASS  after second load: Capacity shows Available, Near Full and Full
+PASS  after second load: no room is under maintenance
+PASS  after second load: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  after second load: every placement satisfies the sex, age, contagious, critical and routine rules
+PASS  after second load: timestamps are Manila format, not in the future and chronological per admission
+PASS  after second load: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  after second load: no room mixes contagious and non-contagious patients
+PASS  after second load: summary shows 10 occupied beds and 4 awaiting placement
+PASS  the second load builds the same dataset
+PASS  the admin can reset again, then load as hospital admin
+PASS  audit log keeps every load and reset in order
+PASS  users and sessions survive the reset
+PASS  setup: an admin removes ICU-S1 and puts PVT-101 and PVT-110 under maintenance
+PASS  load skips the two stories that need PVT-101 or the removed ICU-S1
+PASS  the skipped patients (Jose, Ramon) are absent and the rest are present
+PASS  maintenance rooms stay under maintenance and empty, the removed room stays removed
+PASS  the skip is recorded in the audit detail
+PASS  reset keeps both maintenance flags and the removed room as they were
 
-55 passed, 0 failed (SQLite)
+65 passed, 0 failed (SQLite)
 ALL SUITES PASSED (SQLite)
 --- node tests/store.test.mjs
 PASS  health is public
@@ -476,25 +492,28 @@ PASS  login by email works
 PASS  /me returns the user after login
 PASS  passwords are stored as SHA-256 hex, not plain text
 PASS  after logout /me is 401
-PASS  fresh store: state version is 2
-PASS  fresh store: 8 to 12 active patients
-PASS  fresh store: 3 to 5 awaiting placement
-PASS  fresh store: 4 to 6 discharged history patients
-PASS  fresh store: a readmitted patient has two admissions
-PASS  fresh store: readmission history is Moved then Discharged, then a new open episode
-PASS  fresh store: an active admission has been moved
-PASS  fresh store: a child under 13 is in a kid ward
-PASS  fresh store: Capacity shows Available, Near Full, Full and Under Maintenance
-PASS  fresh store: 1 or 2 rooms under maintenance and they are empty
-PASS  fresh store: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
-PASS  fresh store: names are unique and contact numbers are valid mobile numbers
-PASS  fresh store: every seeded placement satisfies the sex, contagious, critical and routine rules
-PASS  fresh store: no room mixes contagious and non-contagious patients
-PASS  fresh store: one open placement per bed and per admission
-PASS  fresh store: timestamps are Manila format, not in the future and chronological per admission
-PASS  fresh store: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
-PASS  fresh store: a recent move happened about a day ago
-PASS  fresh store: summary counts match the dataset
+PASS  fresh store: state version is 3
+PASS  fresh store: blank, 0 patients, 0 admissions, 68 of 68 beds vacant, nothing awaiting
+PASS  fresh store: no room is under maintenance
+PASS  fresh store: the supervisor nurse can load the sample data
+PASS  loaded store: 8 to 12 active patients
+PASS  loaded store: 3 to 5 awaiting placement
+PASS  loaded store: 4 to 6 discharged history patients
+PASS  loaded store: a readmitted patient has two admissions
+PASS  loaded store: readmission history is Moved then Discharged, then a new open episode
+PASS  loaded store: an active admission has been moved
+PASS  loaded store: a child under 13 is in a kid ward
+PASS  loaded store: Capacity shows Available, Near Full and Full
+PASS  loaded store: no room is under maintenance
+PASS  loaded store: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  loaded store: names are unique and contact numbers are valid mobile numbers
+PASS  loaded store: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  loaded store: no room mixes contagious and non-contagious patients
+PASS  loaded store: one open placement per bed and per admission
+PASS  loaded store: timestamps are Manila format, not in the future and chronological per admission
+PASS  loaded store: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  loaded store: a recent move happened about a day ago
+PASS  loaded store: summary counts match the dataset
 PASS  GET /api/summary: signed out is 401
 PASS  GET /api/summary: admitting passes the gate
 PASS  GET /api/summary: supervisor passes the gate
@@ -744,7 +763,7 @@ PASS  a second session sees placements made by the first
 PASS  state persists as one localStorage document with a version
 PASS  reset clears session
 PASS  store re-seeds after reset
-PASS  store re-seeds the populated dataset after reset
+PASS  store re-seeds blank after reset
 PASS  failed login still answers 401
 PASS  successful login in a race still answers 200
 PASS  concurrent write survives failed and successful logins
@@ -783,36 +802,89 @@ PASS  reset: env "" is refused with 403 and a clear message
 PASS  reset: env "production" is refused with 403 and a clear message
 PASS  reset: refused environments change nothing
 PASS  reset: refused environments write no audit row
+PASS  load: env unset is refused with 403
+PASS  load: env "" is refused with 403
+PASS  load: env "production" is refused with 403
+PASS  load: signed out is 401
+PASS  load: refused while test patients exist (409, reset first) for every role
+PASS  load: refusals changed nothing
 PASS  reset: admin in a demo environment is 200
-PASS  reset: the sample dataset is back (10 beds occupied, 4 awaiting placement)
-PASS  reset: the test patients are gone and the sample patients are back
+PASS  reset: blank again, 0 occupied, 0 awaiting, every bed is free or in a maintenance room
+PASS  reset: every patient and admission is gone
 PASS  reset: rooms, capacities and amenities are kept
-PASS  reset: maintenance flags return to the seeded ones (admin change on ISO-1 is reverted)
-PASS  after reset: 8 to 12 active patients
-PASS  after reset: 3 to 5 awaiting placement
-PASS  after reset: 4 to 6 discharged history patients
-PASS  after reset: a readmitted patient has two admissions
-PASS  after reset: readmission history is Moved then Discharged, then a new open episode
-PASS  after reset: an active admission has been moved
-PASS  after reset: a child under 13 is in a kid ward
-PASS  after reset: Capacity shows Available, Near Full, Full and Under Maintenance
-PASS  after reset: 1 or 2 rooms under maintenance and they are empty
-PASS  after reset: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
-PASS  after reset: names are unique and contact numbers are valid mobile numbers
-PASS  after reset: every seeded placement satisfies the sex, contagious, critical and routine rules
-PASS  after reset: no room mixes contagious and non-contagious patients
-PASS  after reset: one open placement per bed and per admission
-PASS  after reset: timestamps are Manila format, not in the future and chronological per admission
-PASS  after reset: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
-PASS  after reset: a recent move happened about a day ago
-PASS  reset: restored dataset has the same shape as a fresh store
+PASS  reset: the maintenance flag set on ISO-1 is kept
 PASS  reset: users and sessions are kept
 PASS  reset: one audit row names the admin with an Asia/Manila time
 PASS  reset: registering works afterwards
 PASS  reset: a second reset keeps both audit rows
-PASS  reset: the renamed seeded room keeps its new name and is still the maintenance room
-PASS  reset: a seeded room that was removed is recreated
-PASS  version bump: an older empty state is replaced by the populated dataset
+PASS  load: admitting staff gets 200 with 19 patients, 20 admissions, 23 placements
+PASS  load by admitting staff: 8 to 12 active patients
+PASS  load by admitting staff: 3 to 5 awaiting placement
+PASS  load by admitting staff: 4 to 6 discharged history patients
+PASS  load by admitting staff: a readmitted patient has two admissions
+PASS  load by admitting staff: readmission history is Moved then Discharged, then a new open episode
+PASS  load by admitting staff: an active admission has been moved
+PASS  load by admitting staff: a child under 13 is in a kid ward
+PASS  load by admitting staff: Capacity shows Available, Near Full and Full
+PASS  load by admitting staff: no room is under maintenance
+PASS  load by admitting staff: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  load by admitting staff: names are unique and contact numbers are valid mobile numbers
+PASS  load by admitting staff: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  load by admitting staff: no room mixes contagious and non-contagious patients
+PASS  load by admitting staff: one open placement per bed and per admission
+PASS  load by admitting staff: timestamps are Manila format, not in the future and chronological per admission
+PASS  load by admitting staff: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  load by admitting staff: a recent move happened about a day ago
+PASS  load: admitting staff gets the same dataset as the first load
+PASS  load: admitting staff second load is 409 and nothing changes
+PASS  load: supervisor nurse gets 200 with 19 patients, 20 admissions, 23 placements
+PASS  load by supervisor nurse: 8 to 12 active patients
+PASS  load by supervisor nurse: 3 to 5 awaiting placement
+PASS  load by supervisor nurse: 4 to 6 discharged history patients
+PASS  load by supervisor nurse: a readmitted patient has two admissions
+PASS  load by supervisor nurse: readmission history is Moved then Discharged, then a new open episode
+PASS  load by supervisor nurse: an active admission has been moved
+PASS  load by supervisor nurse: a child under 13 is in a kid ward
+PASS  load by supervisor nurse: Capacity shows Available, Near Full and Full
+PASS  load by supervisor nurse: no room is under maintenance
+PASS  load by supervisor nurse: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  load by supervisor nurse: names are unique and contact numbers are valid mobile numbers
+PASS  load by supervisor nurse: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  load by supervisor nurse: no room mixes contagious and non-contagious patients
+PASS  load by supervisor nurse: one open placement per bed and per admission
+PASS  load by supervisor nurse: timestamps are Manila format, not in the future and chronological per admission
+PASS  load by supervisor nurse: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  load by supervisor nurse: a recent move happened about a day ago
+PASS  load: supervisor nurse gets the same dataset as the first load
+PASS  load: supervisor nurse second load is 409 and nothing changes
+PASS  load: hospital admin gets 200 with 19 patients, 20 admissions, 23 placements
+PASS  load by hospital admin: 8 to 12 active patients
+PASS  load by hospital admin: 3 to 5 awaiting placement
+PASS  load by hospital admin: 4 to 6 discharged history patients
+PASS  load by hospital admin: a readmitted patient has two admissions
+PASS  load by hospital admin: readmission history is Moved then Discharged, then a new open episode
+PASS  load by hospital admin: an active admission has been moved
+PASS  load by hospital admin: a child under 13 is in a kid ward
+PASS  load by hospital admin: Capacity shows Available, Near Full and Full
+PASS  load by hospital admin: no room is under maintenance
+PASS  load by hospital admin: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
+PASS  load by hospital admin: names are unique and contact numbers are valid mobile numbers
+PASS  load by hospital admin: every seeded placement satisfies the sex, contagious, critical and routine rules
+PASS  load by hospital admin: no room mixes contagious and non-contagious patients
+PASS  load by hospital admin: one open placement per bed and per admission
+PASS  load by hospital admin: timestamps are Manila format, not in the future and chronological per admission
+PASS  load by hospital admin: current admissions are 0 to 6 days old, discharges 1 to 5 days ago
+PASS  load by hospital admin: a recent move happened about a day ago
+PASS  load: hospital admin gets the same dataset as the first load
+PASS  load: hospital admin second load is 409 and nothing changes
+PASS  load: every load and reset is in the audit log in order
+PASS  load: stories needing PVT-101 (maintenance) or ICU-S1 (removed) are skipped, a renamed room still works
+PASS  load: the maintenance room stays under maintenance and empty, the removed room stays removed
+PASS  load: the renamed room holds its seeded history
+PASS  load: the skip is in the audit detail
+PASS  reset: keeps the maintenance flag, the removal and the rename
+PASS  load: registrations after a load are stamped with the current Manila time
+PASS  version bump: version 2 data (sample dataset) is discarded once and replaced by a blank state
 PASS  storage write failure is 507 with a clear message
 
-348 passed, 0 failed (in-browser store)
+404 passed, 0 failed (in-browser store)
