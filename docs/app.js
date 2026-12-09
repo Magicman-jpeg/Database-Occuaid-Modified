@@ -499,6 +499,8 @@ function wireCondition(root, onChange) {
   return api_;
 }
 
+const DUPLICATE_WARNING = 'A patient with the same name and date of birth already exists. Please verify whether this is an existing patient or a different individual.';
+
 function registerPatientDialog(onDone) {
   const dlg = openDialog({
     title: 'Register Patient',
@@ -517,6 +519,7 @@ function registerPatientDialog(onDone) {
         </div>
         <label class="field-label">Contact number<input class="field-control" name="contact_number" inputmode="tel" autocomplete="off" placeholder="09171234567" required />${errSlot('contact_number')}</label>
         ${conditionFieldset(null, 'Patient condition')}
+        <div id="dup-step" hidden></div>
         <div class="form-actions">
           <button type="button" class="button button--secondary" data-cancel>Cancel</button>
           <button type="submit" class="button button--primary" id="reg-submit">Register Patient</button>
@@ -526,14 +529,43 @@ function registerPatientDialog(onDone) {
   const form = $('#reg-form', dlg.panel);
   const cond = wireCondition(form);
   const submit = $('#reg-submit', dlg.panel);
-  let confirmDup = false;
-  const resetConfirm = () => {
-    if (!confirmDup) return;
-    confirmDup = false;
+  const step = $('#dup-step', dlg.panel);
+  let dupMatches = null; // set while the duplicate resolution step is shown
+  const hideDup = () => {
+    if (!dupMatches) return;
+    dupMatches = null;
+    step.hidden = true;
+    step.innerHTML = '';
     submit.textContent = 'Register Patient';
     setAlert(form, 'info', '');
   };
-  form.addEventListener('input', resetConfirm);
+  /** Resolution step: warning, the matching patients, then Select an Existing Patient or Register as a New Patient. */
+  const showDup = (data) => {
+    dupMatches = data.matches;
+    const pickable = data.matches.some((m) => !m.has_open_admission);
+    step.innerHTML = `
+      <fieldset class="form-fieldset dup-step">
+        <legend>Possible duplicate patient</legend>
+        <p class="alert alert--warn" role="status">${esc(data.warning || DUPLICATE_WARNING)}</p>
+        <div class="option-list" id="dup-matches" role="radiogroup" aria-label="Patients with the same name and date of birth">
+          ${data.matches.map((m) => `<label class="option${m.has_open_admission ? ' option--disabled' : ''}">
+            <input type="radio" name="dup_match" value="${esc(m.id)}"${m.has_open_admission ? ' disabled' : ''} />
+            <span><strong>${esc(m.patient_id)}: ${esc(m.first_name)} ${esc(m.last_name)}</strong><br>
+              <span class="subtle">Birthday ${esc(m.birth_date)}. Contact ${esc(m.contact_number)}.</span>
+              ${m.has_open_admission ? ' <span class="chip">Open Admission</span> <span class="subtle">Already admitted, cannot be selected.</span>' : ''}</span></label>`).join('')}
+        </div>
+        <div class="option-list dup-choices">
+          <label class="option${pickable ? '' : ' option--disabled'}"><input type="radio" name="dup_action" value="existing"${pickable ? '' : ' disabled'} />
+            <span><strong>Select an Existing Patient</strong><br><span class="subtle">Uses the patient ID chosen above and starts a new admission.</span></span></label>
+          <label class="option"><input type="radio" name="dup_action" value="new" />
+            <span><strong>Register as a New Patient</strong><br><span class="subtle">Creates a separate record with a new patient ID.</span></span></label>
+        </div>
+      </fieldset>`;
+    step.hidden = false;
+    submit.textContent = 'Confirm';
+    $('input[name=dup_action]:not(:disabled)', step).focus();
+  };
+  form.addEventListener('input', (e) => { if (!step.contains(e.target)) hideDup(); });
   $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -552,14 +584,23 @@ function registerPatientDialog(onDone) {
       first_name: values.first_name.trim(), last_name: values.last_name.trim(), contact_number: values.contact_number.trim(),
       ...cond.get(),
     };
-    if (confirmDup) body.confirm_duplicate = true;
+    if (dupMatches) {
+      const action = ($('input[name=dup_action]:checked', step) || {}).value;
+      const match = ($('input[name=dup_match]:checked', step) || {}).value;
+      const msg = !action ? 'Choose Select an Existing Patient or Register as a New Patient.'
+        : (action === 'existing' && !match ? 'Select the existing patient from the list.' : '');
+      if (msg) { setAlert(form, 'err', esc(msg)); return; }
+      setAlert(form, 'err', '');
+      body.resolution = action;
+      if (action === 'existing') body.existing_patient_id = Number(match);
+    }
+    const label = dupMatches ? 'Confirm' : 'Register Patient';
     setPending(submit, true, 'Registering...');
     const r = await api('POST', '/api/patients', body);
     if (r.handled) { dlg.close(false); return; }
-    const label = confirmDup ? 'Confirm and register' : 'Register Patient';
     if (r.status === 201) {
       dlg.close();
-      toast(`Registered ${fullName(r.data.patient)}. Awaiting placement.`);
+      toast(`Registered ${fullName(r.data.patient)} (${r.data.patient_code}). Awaiting placement.`);
       onDone();
       return;
     }
@@ -567,10 +608,8 @@ function registerPatientDialog(onDone) {
     if (r.status === 422 && r.data.errors) {
       const loose = setFieldErrors(form, r.data.errors);
       if (loose.length) setAlert(form, 'err', esc(loose.join(' ')));
-    } else if (r.status === 409 && r.data.error === 'possible_duplicate') {
-      confirmDup = true;
-      submit.textContent = 'Confirm and register';
-      setAlert(form, 'warn', `<strong>Possible duplicate.</strong> ${esc(r.data.message)}`);
+    } else if (r.status === 409 && r.data.code === 'duplicate_patient') {
+      showDup(r.data);
     } else if (r.status === 409 && r.data.error === 'duplicate_active') {
       setAlert(form, 'err', esc(r.data.message || 'This patient already has an open admission.'));
     } else {
@@ -767,7 +806,7 @@ async function historyDialog(patient) {
     title: 'Admission History',
     wide: true,
     html: `
-      <p class="modal-help">${esc(fullName(patient))}. Times are Asia/Manila (PHT).</p>
+      <p class="modal-help">${esc(fullName(patient))}, Patient ID ${esc(patient.patient_code)}. Times are Asia/Manila (PHT).</p>
       <div id="hx"><p class="empty-note">Loading history...</p></div>
       <div class="form-actions"><button type="button" class="button button--secondary" data-cancel>Close</button></div>`,
   });
@@ -797,6 +836,7 @@ async function detailsDialog(row) {
     wide: true,
     html: `
       <dl class="dl">
+        <dt>Patient ID</dt><dd>${esc(row.patient_code)}</dd>
         <dt>Full name</dt><dd>${esc(fullName(row))}</dd>
         <dt>Birth date</dt><dd>${esc(row.birth_date)} (age ${esc(row.age)})</dd>
         <dt>Sex</dt><dd>${esc(row.sex)}</dd>
@@ -947,9 +987,9 @@ VIEWS.patients = (main, token) => {
     </div>
     <div class="table-wrap" role="region" aria-label="Patients table" tabindex="0">
       <table class="data-table"><thead><tr>
-        <th scope="col">Full Name</th><th scope="col">Birth Date</th><th scope="col">Contact</th><th scope="col">Status</th>
+        <th scope="col">Patient ID</th><th scope="col">Full Name</th><th scope="col">Birth Date</th><th scope="col">Contact</th><th scope="col">Status</th>
         <th scope="col">Current Room</th><th scope="col">Current Bed</th><th scope="col">Admissions</th><th scope="col">Actions</th>
-      </tr></thead><tbody id="pt-body"><tr><td colspan="8" class="table-loading">Loading patients...</td></tr></tbody></table>
+      </tr></thead><tbody id="pt-body"><tr><td colspan="9" class="table-loading">Loading patients...</td></tr></tbody></table>
     </div>`;
   let rows = [];
   const paint = () => {
@@ -965,17 +1005,18 @@ VIEWS.patients = (main, token) => {
       }
       acts.push(`<button type="button" class="button button--quiet" data-act="details" data-i="${p.admission_id}">View Details</button>`);
       return `<tr>
+        <td class="nowrap">${esc(p.patient_code)}</td>
         <td><span class="pt-name">${esc(fullName(p))}</span>${p.is_contagious ? ' <span class="contagion-badge">Contagious</span>' : ''}${p.is_critical ? ' <span class="chip">Critical</span>' : ''}</td>
         <td class="nowrap">${esc(p.birth_date)}</td><td class="nowrap">${esc(p.contact_number)}</td><td>${patientStatusBadge(p.status)}</td>
         <td>${p.room_number ? esc(p.room_number) : 'Not Assigned'}</td><td>${p.bed_number ? esc(p.bed_number) : 'Not Assigned'}</td>
         <td>${esc(p.admissions_count)}</td><td><div class="table-actions">${acts.join('')}</div></td></tr>`;
-    }).join('') : '<tr><td colspan="8" class="table-loading">No patients match.</td></tr>';
+    }).join('') : '<tr><td colspan="9" class="table-loading">No patients match.</td></tr>';
   };
   const view = {
     async refresh() {
       const r = await api('GET', '/api/patients');
       if (stale(token) || r.handled) return;
-      if (r.status !== 200) { $('#pt-body', main).innerHTML = `<tr><td colspan="8" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
+      if (r.status !== 200) { $('#pt-body', main).innerHTML = `<tr><td colspan="9" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
       rows = r.data;
       paint();
     },

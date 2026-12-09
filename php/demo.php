@@ -112,13 +112,16 @@ function demo_seed_data(PDO $db, array $fallbackUser): int
                 'is_contagious' => !empty($flags['contagious']), 'is_critical' => !empty($flags['critical']),
             ];
             $admissionId = null;
+            $patientId = null;
             foreach ($steps as $step) {
                 [$days, $hours, $action] = $step;
                 $room = $step[3] ?? null;
                 $seconds = ($days * 24 + $hours) * 3600 - 17 * 60;
                 occuaid_clock_override(true, $base->modify('-' . $seconds . ' seconds'));
                 if ($action === 'register') {
-                    $admissionId = patients_register($db, $admitting, $room === 'again' ? $body + ['confirm_duplicate' => true] : $body)['admission_id'];
+                    $res = patients_register($db, $admitting, $room === 'again' ? $body + ['resolution' => 'existing', 'existing_patient_id' => $patientId] : $body);
+                    $admissionId = $res['admission_id'];
+                    $patientId = $res['patient_id'];
                 } elseif ($action === 'discharge') {
                     admissions_discharge($db, $admissionId);
                 } else {

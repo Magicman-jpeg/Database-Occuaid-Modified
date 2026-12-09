@@ -399,30 +399,82 @@ check('discharge on an awaiting admission is 409', (await nurse.post(`/api/admis
 check('bad id is 400', (await nurse.post('/api/admissions/abc/discharge')).status === 400);
 
 // ---------------------------------------------------------------- duplicates and episodes
-const dupBase = person();
-r = await adm.post('/api/patients', dupBase);
+{
+// ---- duplicate detection: trimmed, case-insensitive first name + last name + birth date. Contact number is ignored.
+const WARN = 'A patient with the same name and date of birth already exists. Please verify whether this is an existing patient or a different individual.';
+const base = person({ birth_date: '1985-03-02', contact_number: '09175550001' });
+r = await adm.post('/api/patients', base);
+check('first registration 201 with a Patient ID P-000123 style code (zero-padded numeric id)', r.status === 201 && /^P-\d{6}$/.test(r.data.patient_code) && r.data.patient_code === 'P-' + String(r.data.patient_id).padStart(6, '0') && r.data.patient.patient_code === r.data.patient_code, show(r));
 const first = r.data;
-check('first registration 201, count 1', r.status === 201 && first.admissions_count === 1, show(r));
-r = await adm.post('/api/patients', { ...dupBase, first_name: dupBase.first_name.toUpperCase() });
-check('open admission duplicate (case-insensitive): 409 duplicate_active', r.status === 409 && r.data.error === 'duplicate_active', show(r));
-r = await adm.post('/api/patients', { ...dupBase, confirm_duplicate: true });
-check('duplicate_active cannot be overridden', r.status === 409 && r.data.error === 'duplicate_active', show(r));
-r = await adm.post('/api/patients', { ...dupBase, birth_date: '1991-05-17' });
-check('same name, different birth date registers normally', r.status === 201 && r.data.patient_id !== first.patient_id);
+const nPatients = async () => (await nurse.get('/api/patients')).data.length;
+r = await adm.post('/api/patients', { ...base, first_name: base.first_name + 'x' });
+check('same surname and birth date, different first name: no warning, new patient', r.status === 201 && r.data.patient_id !== first.patient_id, show(r));
+r = await adm.post('/api/patients', { ...base, birth_date: '1985-03-03' });
+check('same first and last name, different birth date: no warning, new patient', r.status === 201 && r.data.patient_id !== first.patient_id, show(r));
+r = await adm.post('/api/patients', person({ birth_date: '1985-03-02', contact_number: '09175550001' }));
+check('contact number alone (same contact and birth date, different name) is not a duplicate', r.status === 201, show(r));
+let n0 = await nPatients();
+r = await adm.post('/api/patients', { ...base, first_name: base.first_name.toUpperCase(), last_name: base.last_name.toLowerCase(), contact_number: '09175550002' });
+check('exact name and birth date match (case differs, other contact): 409 duplicate_patient with the exact warning text', r.status === 409 && r.data.code === 'duplicate_patient' && r.data.error === WARN && r.data.warning === WARN, show(r));
+const m = (r.data.matches || [])[0] || {};
+check('the warning lists the match with Patient ID, name, birth date, contact and open-admission flag', r.data.matches.length === 1 && m.patient_id === first.patient_code && m.id === first.patient_id
+  && m.first_name === base.first_name && m.last_name === base.last_name && m.birth_date === '1985-03-02' && m.contact_number === base.contact_number && m.has_open_admission === true, JSON.stringify(r.data.matches));
+check('the warning creates nothing', (await nPatients()) === n0 && (await adm.get('/api/admissions')).data.filter((x) => x.patient.id === first.patient_id).length === 1);
+r = await adm.post('/api/patients', { ...base, first_name: ' ' + base.first_name + '  ' });
+check('surrounding spaces do not hide a match', r.status === 409 && r.data.code === 'duplicate_patient', show(r));
+r = await adm.post('/api/patients', { ...base, resolution: 'existing', existing_patient_id: first.patient_id });
+check('existing patient with an open admission: 409 duplicate_active, nothing added', r.status === 409 && r.data.error === 'duplicate_active' && /open admission/.test(r.data.message) && (await nPatients()) === n0, show(r));
+r = await adm.post('/api/patients', { ...base, resolution: 'existing', existing_patient_id: 999999 });
+check('forged existing_patient_id that does not exist is rejected (422)', r.status === 422 && !!r.data.errors.existing_patient_id, show(r));
+const other = (await adm.post('/api/patients', person())).data;
+n0 = await nPatients();
+r = await adm.post('/api/patients', { ...base, resolution: 'existing', existing_patient_id: other.patient_id });
+check('forged existing_patient_id of an unrelated patient is rejected (422), that patient is untouched', r.status === 422 && !!r.data.errors.existing_patient_id && (await nPatients()) === n0
+  && (await adm.get('/api/admissions')).data.filter((x) => x.patient.id === other.patient_id).length === 1, show(r));
+r = await adm.post('/api/patients', { ...base, resolution: 'existing' });
+check('resolution existing without an id is 422', r.status === 422 && !!r.data.errors.existing_patient_id, show(r));
+r = await adm.post('/api/patients', { ...base, resolution: 'merge' });
+check('an unknown resolution is 422', r.status === 422 && !!r.data.errors.resolution, show(r));
+r = await adm.post('/api/patients', { ...base, resolution: 'existing', existing_patient_id: 'abc' });
+check('a non-numeric existing_patient_id is 422', r.status === 422, show(r));
+r = await adm.post('/api/patients', { ...base, contact_number: '09175550003', resolution: 'new' });
+check('Register as a New Patient while the match is admitted: new, distinct patient id, new admission', r.status === 201 && r.data.patient_id !== first.patient_id && r.data.patient_code !== first.patient_code && r.data.existing_patient === false && r.data.admissions_count === 1, show(r));
+const second = r.data;
 r = await assignTo(nurse, first.admission_id, 'PVT-101');
-check('assign the first episode', r.status === 200 && r.data.status === 'ADMITTED', show(r));
-r = await adm.post('/api/patients', dupBase);
-check('still blocked while admitted', r.status === 409 && r.data.error === 'duplicate_active', show(r));
+check('assign the first episode', r.status === 200, show(r));
 r = await nurse.post(`/api/admissions/${first.admission_id}/discharge`);
-check('discharge the first episode', r.status === 200 && r.data.status === 'DISCHARGED' && r.data.discharged_at, show(r));
-r = await adm.post('/api/patients', dupBase);
-check('discharged match: 409 possible_duplicate warning', r.status === 409 && r.data.warning === 'possible_duplicate' && r.data.requires_confirmation === true, show(r));
-let list = (await adm.get('/api/admissions')).data.filter((x) => x.patient.id === first.patient_id);
-check('warning alone does not add an admission', list.length === 1 && list[0].admissions_count === 1);
-r = await adm.post('/api/patients', { ...dupBase, is_stable: false, is_critical: true, confirm_duplicate: true });
-check('confirmed: new admission under the same patient, count 2', r.status === 201 && r.data.patient_id === first.patient_id && r.data.admission_id !== first.admission_id && r.data.admissions_count === 2 && r.data.existing_patient === true && r.data.patient.is_critical === true, show(r));
-const pats = (await adm.get('/api/patients')).data.filter((x) => x.id === first.patient_id);
-check('patient row not duplicated, status Awaiting again', pats.length === 1 && pats[0].admissions_count === 2 && pats[0].status === 'AWAITING_PLACEMENT', JSON.stringify(pats));
+check('discharge the first episode', r.status === 200 && r.data.status === 'DISCHARGED', show(r));
+r = await adm.post('/api/patients', base);
+check('multiple matches are all listed, with and without an open admission', r.status === 409 && r.data.matches.length === 2
+  && r.data.matches.find((x) => x.id === first.patient_id).has_open_admission === false && r.data.matches.find((x) => x.id === second.patient_id).has_open_admission === true
+  && r.data.matches[0].id < r.data.matches[1].id, show(r));
+r = await adm.post('/api/patients', { ...base, resolution: 'existing', existing_patient_id: second.patient_id });
+check('choosing a listed patient who has an open admission is rejected (409)', r.status === 409 && r.data.error === 'duplicate_active', show(r));
+n0 = await nPatients();
+r = await adm.post('/api/patients', { ...base, contact_number: '09175550009', sex: 'Female', first_name: base.first_name.toUpperCase(), is_stable: false, is_critical: true, resolution: 'existing', existing_patient_id: first.patient_id });
+check('Select an Existing Patient: same patient id, a new admission, count 2', r.status === 201 && r.data.patient_id === first.patient_id && r.data.patient_code === first.patient_code && r.data.admission_id !== first.admission_id
+  && r.data.admissions_count === 2 && r.data.existing_patient === true && (await nPatients()) === n0, show(r));
+check('existing: contact, sex and condition flags come from the form; name and birth date are never changed', r.data.patient.contact_number === '09175550009' && r.data.patient.sex === 'Female' && r.data.patient.is_critical === true
+  && r.data.patient.first_name === base.first_name && r.data.patient.last_name === base.last_name && r.data.patient.birth_date === '1985-03-02', show(r));
+const eps = (await nurse.get(`/api/patients/${first.patient_id}/history`)).data;
+check('the first episode is kept: two episodes, the first Discharged', eps.length === 2 && eps[0].status === 'DISCHARGED' && eps[0].admission_id === first.admission_id && eps[1].status === 'AWAITING_PLACEMENT', JSON.stringify(eps.map((e) => e.status)));
+const rows = (await nurse.get('/api/patients')).data;
+check('Patients list carries the Patient ID, one row per patient', rows.filter((x) => x.id === first.patient_id).length === 1 && rows.find((x) => x.id === first.patient_id).patient_code === first.patient_code);
+const idsBefore = rows.map((x) => x.id);
+r = await adm.post('/api/patients', { ...base, contact_number: base.contact_number, sex: base.sex, resolution: 'new' });
+check('Register as a New Patient with every field identical: a separate record, no merge or overwrite', r.status === 201 && !idsBefore.includes(r.data.patient_id) && r.data.admissions_count === 1, show(r));
+const third = r.data;
+const rows2 = (await nurse.get('/api/patients')).data;
+check('the earlier patients keep their own data after the identical new registration', rows2.length === idsBefore.length + 1 && rows2.find((x) => x.id === first.patient_id).contact_number === '09175550009' && rows2.find((x) => x.id === second.patient_id).contact_number === '09175550003');
+r = await adm.post('/api/patients', { ...base, resolution: 'new', first_name: base.first_name.toUpperCase() });
+check('new resolution always creates a patient, even while open matches exist', r.status === 201 && ![first.patient_id, second.patient_id, third.patient_id].includes(r.data.patient_id), show(r));
+r = await adm.post('/api/patients', base);
+check('three or more matches are all listed', r.status === 409 && r.data.matches.length === 4 && r.data.matches.map((x) => x.id).join() === [...r.data.matches.map((x) => x.id)].sort((a, b) => a - b).join(), show(r));
+r = await adm.post('/api/patients', person({ resolution: 'existing', existing_patient_id: first.patient_id }));
+check('resolution existing with no matching name is 422 (cannot attach a new name to an old id)', r.status === 422, show(r));
+r = await adm.post('/api/patients', person({ resolution: 'new' }));
+check('resolution new with no duplicate registers normally', r.status === 201, show(r));
+}
 
 // ---------------------------------------------------------------- placement
 const reg1 = await register(adm);
@@ -786,7 +838,7 @@ r = await nurse.get(`/api/patients/${h1.patient_id}/history`);
 check('history of a moved patient: one episode, move_count 1, previous placement listed', r.status === 200 && r.data.length === 1 && r.data[0].move_count === 1
   && r.data[0].previous_placements.length === 1 && r.data[0].previous_placements[0].room_number === 'SP-4' && r.data[0].room_number === 'SP-5', show(r));
 await nurse.post(`/api/admissions/${h1.admission_id}/discharge`);
-const rd = await adm.post('/api/patients', { ...hBody, confirm_duplicate: true });
+const rd = await adm.post('/api/patients', { ...hBody, resolution: 'existing', existing_patient_id: h1.patient_id });
 check('readmission creates a second admission and the count rises by exactly 1', rd.status === 201 && rd.data.admissions_count === 2 && rd.data.admission_id !== h1.admission_id, show(rd));
 await assignTo(nurse, rd.data.admission_id, 'SP-6');
 const hist3 = (await nurse.get(`/api/patients/${h1.patient_id}/history`)).data;

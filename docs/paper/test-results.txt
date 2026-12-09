@@ -13,20 +13,28 @@ PASS  database rejects room number variant 'RM-1'
 PASS  database rejects room number variant ' Rm-1 '
 PASS  stable adult male: Male Ward, Private, Semi-Private
 PASS  stable adult female: Female Ward, Private, Semi-Private
-PASS  stable boy of 10 adds the Boy Kid Ward
-PASS  stable girl of 10 adds the Girl Kid Ward
+PASS  stable boy of 10 adds the Male Pediatric Ward
+PASS  stable girl of 10 adds the Female Pediatric Ward
 PASS  critical only: ICU Three-Bed and Private
 PASS  contagious only: Isolation and Private
 PASS  contagious and critical: ICU Single and Private
-PASS  flagged children never get a kid ward
+PASS  flagged children never get a pediatric ward
 PASS  a single-bed ICU type stays single-bed whatever the room capacity says
 PASS  an ICU type that is neither 1 nor 3 beds is closed to everyone
-PASS  age 17 boy and girl may use their kid ward
+PASS  age 17 boy and girl may use their pediatric ward
 PASS  18th birthday today: still eligible
 PASS  day before the 19th birthday: still 18 and eligible
 PASS  19th birthday today: ineligible
-PASS  age 40 is ineligible for a kid ward
-PASS  wrong-sex kid ward stays blocked for a child
+PASS  age 40 is ineligible for a pediatric ward
+PASS  wrong-sex pediatric ward stays blocked for a child
+PASS  stable male aged 17 and 18: adult Male Ward blocked, Male Pediatric Ward allowed
+PASS  stable female aged 17 and 18: adult Female Ward blocked, Female Pediatric Ward allowed
+PASS  stable aged 19: adult ward of own sex allowed, no pediatric ward
+PASS  stable minor: the wrong-sex adult ward and wrong-sex pediatric ward are blocked
+PASS  stable minor keeps Private and Semi-Private
+PASS  the blocking reason names the pediatric ward
+PASS  non-stable minors are never offered a pediatric or adult ward
+PASS  the rule keys on ward_kind, not on the type name
 PASS  with a fixed clock, a patient born 2011-03-01 turns 19 on 2030-03-01 (ineligible) but is 18 on 2030-02-28
 PASS  condition: Stable accepted
 PASS  condition: Contagious, Critical and both accepted
@@ -38,7 +46,7 @@ PASS  contagious patient next to a non-contagious one warns
 PASS  no warning in an empty room, whatever the ward and age
 PASS  both-flag patient in an ICU or Isolation room raises no ICU or isolation warning
 
-Warning: Undefined variable $w in /projects/sandbox/Database-Medicap-Modified/tests/policy.test.php on line 131
+Warning: Undefined variable $w in /projects/sandbox/Database-Medicap-Modified/tests/policy.test.php on line 151
 PASS  confirmation: exact codes accepted, missing, extra or absent codes rejected
 PASS  setup: the old placements table has no condition columns
 PASS  migration adds is_contagious and is_critical
@@ -46,6 +54,10 @@ PASS  migration keeps existing rows with NULL conditions
 PASS  migration relabels the hospital_admin account only
 PASS  migration is idempotent
 PASS  the migrated column keeps its 0/1 check
+PASS  migration renames the pediatric room types in place
+PASS  rename keeps ids, ward_kind keys, room numbers, capacities, amenities, maintenance flags, beds and placements
+PASS  rename migration is idempotent
+PASS  rename is skipped when the new name is already taken, with no error
 PASS  bootstrap seeds the Administrative Officer label
 PASS  schema.mysql.sql declares the placement condition columns
 PASS  unset DB_SSL_CA gives null
@@ -250,21 +262,37 @@ PASS  sex is case-insensitive, flags kept
 PASS  registration returns AWAITING_PLACEMENT admission
 PASS  awaiting admission has no room or bed
 PASS  timestamp is Y-m-d H:i:s
-PASS  first registration 201
-PASS  same person with open admission: 409 duplicate_active
-PASS  duplicate_active cannot be overridden
-PASS  same name, different birth date registers normally
-PASS  same name, different contact registers normally
+PASS  first registration 201 with a Patient ID P-000123 style code (zero-padded numeric id)
+PASS  same surname and birth date, different first name: no warning, new patient
+PASS  same first and last name, different birth date: no warning, new patient
+PASS  contact number alone (same contact and birth date, different name) is not a duplicate
+PASS  exact name and birth date match (case differs, other contact): 409 duplicate_patient with the exact warning text
+PASS  the warning lists the match with Patient ID, name, birth date, contact and open-admission flag
+PASS  the warning creates nothing
+PASS  surrounding spaces do not hide a match
+PASS  existing patient with an open admission: 409 duplicate_active, nothing added
+PASS  forged existing_patient_id that does not exist is rejected (422)
+PASS  forged existing_patient_id of an unrelated patient is rejected (422), that patient is untouched
+PASS  resolution existing without an id is 422
+PASS  an unknown resolution is 422
+PASS  a non-numeric existing_patient_id is 422
+PASS  Register as a New Patient while the match is admitted: new, distinct patient id, new admission
 PASS  assign the first episode
-PASS  still blocked while admitted
 PASS  discharge the first episode
-PASS  discharged match: 409 possible_duplicate warning
-PASS  confirmed: new admission under the same patient id
-PASS  admissions count for that patient is 2
-PASS  flags were updated on the patient
-PASS  patient row not duplicated
+PASS  multiple matches are all listed, with and without an open admission
+PASS  choosing a listed patient who has an open admission is rejected (409)
+PASS  Select an Existing Patient: same patient id, a new admission, count 2
+PASS  existing: contact, sex and condition flags come from the form; name and birth date are never changed
+PASS  the first episode is kept: two episodes, the first Discharged
+PASS  Patients list carries the Patient ID, one row per patient
+PASS  Register as a New Patient with every field identical: a separate record, no merge or overwrite
+PASS  the earlier patients keep their own data after the identical new registration
+PASS  new resolution always creates a patient, even while open matches exist
+PASS  three or more matches are all listed
+PASS  resolution existing with no matching name is 422 (cannot attach a new name to an old id)
+PASS  resolution new with no duplicate registers normally
 
-55 passed, 0 failed (SQLite)
+71 passed, 0 failed (SQLite)
 --- tests/workflow.test.mjs
 PASS  seed: 32 rooms
 PASS  seed: 68 beds
@@ -274,8 +302,8 @@ PASS  seed: 2 Isolation rooms with 1 bed(s) and default amenities
 PASS  seed: 10 Private rooms with 1 bed(s) and default amenities
 PASS  seed: 2 Male Ward rooms with 4 bed(s) and default amenities
 PASS  seed: 2 Female Ward rooms with 4 bed(s) and default amenities
-PASS  seed: 2 Girl Kid Ward rooms with 4 bed(s) and default amenities
-PASS  seed: 2 Boy Kid Ward rooms with 4 bed(s) and default amenities
+PASS  seed: 2 Female Pediatric Ward rooms with 4 bed(s) and default amenities
+PASS  seed: 2 Male Pediatric Ward rooms with 4 bed(s) and default amenities
 PASS  seed: 6 Semi-Private rooms with 2 bed(s) and default amenities
 PASS  summary at start
 PASS  awaiting count rises after registration
@@ -297,7 +325,7 @@ PASS  restoring the room brings the maintenance count back to 0
 PASS  bed from another room is a hard block
 PASS  unknown room is 404
 PASS  normal patient is offered only Private, Semi-Private and Ward rooms
-PASS  normal adult male is offered the Male Ward only, never female, girl or boy kid wards
+PASS  normal adult male is offered the Male Ward only, never female or pediatric wards
 PASS  eligible rooms exclude maintenance and full rooms
 PASS  eligible rooms carry warnings and recommended flag
 PASS  normal male cannot be placed in FW-1, even with confirmation
@@ -346,13 +374,13 @@ PASS  matrix: stable adult female is offered exactly Female Ward,Private,Semi-Pr
 PASS  matrix: stable adult female is never offered a full or maintenance room
 PASS  matrix: stable adult female, bypassed assign to every other room type is 409 placement_blocked (6 types)
 PASS  matrix: stable adult female stayed unplaced after the bypass attempts
-PASS  matrix: stable boy aged 10 is offered exactly Boy Kid Ward,Male Ward,Private,Semi-Private
+PASS  matrix: stable boy aged 10 is offered exactly Male Pediatric Ward,Private,Semi-Private
 PASS  matrix: stable boy aged 10 is never offered a full or maintenance room
-PASS  matrix: stable boy aged 10, bypassed assign to every other room type is 409 placement_blocked (5 types)
+PASS  matrix: stable boy aged 10, bypassed assign to every other room type is 409 placement_blocked (6 types)
 PASS  matrix: stable boy aged 10 stayed unplaced after the bypass attempts
-PASS  matrix: stable girl aged 18 is offered exactly Female Ward,Girl Kid Ward,Private,Semi-Private
+PASS  matrix: stable girl aged 18 is offered exactly Female Pediatric Ward,Private,Semi-Private
 PASS  matrix: stable girl aged 18 is never offered a full or maintenance room
-PASS  matrix: stable girl aged 18, bypassed assign to every other room type is 409 placement_blocked (5 types)
+PASS  matrix: stable girl aged 18, bypassed assign to every other room type is 409 placement_blocked (6 types)
 PASS  matrix: stable girl aged 18 stayed unplaced after the bypass attempts
 PASS  matrix: critical only is offered exactly ICU Three-Bed,Private
 PASS  matrix: critical only is never offered a full or maintenance room
@@ -366,10 +394,10 @@ PASS  matrix: contagious and critical is offered exactly ICU Single,Private
 PASS  matrix: contagious and critical is never offered a full or maintenance room
 PASS  matrix: contagious and critical, bypassed assign to every other room type is 409 placement_blocked (7 types)
 PASS  matrix: contagious and critical stayed unplaced after the bypass attempts
-PASS  matrix: critical child (kid ward still closed) is offered exactly ICU Three-Bed,Private
-PASS  matrix: critical child (kid ward still closed) is never offered a full or maintenance room
-PASS  matrix: critical child (kid ward still closed), bypassed assign to every other room type is 409 placement_blocked (7 types)
-PASS  matrix: critical child (kid ward still closed) stayed unplaced after the bypass attempts
+PASS  matrix: critical child (no pediatric ward) is offered exactly ICU Three-Bed,Private
+PASS  matrix: critical child (no pediatric ward) is never offered a full or maintenance room
+PASS  matrix: critical child (no pediatric ward), bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: critical child (no pediatric ward) stayed unplaced after the bypass attempts
 PASS  boy aged 17: BW-1 offered
 PASS  boy aged 17: assign to BW-1 accepted
 PASS  girl aged 17: GW-1 offered
@@ -388,9 +416,60 @@ PASS  adult man aged 40: BW-2 not offered
 PASS  adult man aged 40: assign to BW-2 is 409 placement_blocked
 PASS  adult woman aged 40: GW-2 not offered
 PASS  adult woman aged 40: assign to GW-2 is 409 placement_blocked
-PASS  girl in the Boy Kid Ward is blocked by the sex rule
-PASS  a girl may also use the sex-matched general ward
-PASS  boy in the Girl Kid Ward is blocked by the sex rule
+PASS  girl in the Male Pediatric Ward is blocked by the sex rule
+PASS  a stable girl aged 10 may not use the adult Female Ward (round 6 rule)
+PASS  boy in the Female Pediatric Ward is blocked by the sex rule
+PASS  pediatric rule: stable male aged 17 is offered only the BW- pediatric ward, no adult or other-sex ward
+PASS  pediatric rule: forged assign of stable male aged 17 to the adult ward MW-2 is 409 placement_blocked with a clear reason
+PASS  pediatric rule: forged assign of stable male aged 17 to FW-2 is 409 placement_blocked
+PASS  pediatric rule: forged assign of stable male aged 17 to the wrong-sex pediatric ward GW-2 is 409 placement_blocked
+PASS  pediatric rule: male aged 17 stayed unplaced after the forged attempts
+PASS  pediatric rule: stable male aged 17 is accepted in BW-2
+PASS  pediatric rule: stable male aged 18 is offered only the BW- pediatric ward, no adult or other-sex ward
+PASS  pediatric rule: forged assign of stable male aged 18 to the adult ward MW-2 is 409 placement_blocked with a clear reason
+PASS  pediatric rule: forged assign of stable male aged 18 to FW-2 is 409 placement_blocked
+PASS  pediatric rule: forged assign of stable male aged 18 to the wrong-sex pediatric ward GW-2 is 409 placement_blocked
+PASS  pediatric rule: male aged 18 stayed unplaced after the forged attempts
+PASS  pediatric rule: stable male aged 18 is accepted in BW-2
+PASS  pediatric rule: stable female aged 17 is offered only the GW- pediatric ward, no adult or other-sex ward
+PASS  pediatric rule: forged assign of stable female aged 17 to the adult ward FW-2 is 409 placement_blocked with a clear reason
+PASS  pediatric rule: forged assign of stable female aged 17 to MW-2 is 409 placement_blocked
+PASS  pediatric rule: forged assign of stable female aged 17 to the wrong-sex pediatric ward BW-2 is 409 placement_blocked
+PASS  pediatric rule: female aged 17 stayed unplaced after the forged attempts
+PASS  pediatric rule: stable female aged 17 is accepted in GW-2
+PASS  pediatric rule: stable female aged 18 is offered only the GW- pediatric ward, no adult or other-sex ward
+PASS  pediatric rule: forged assign of stable female aged 18 to the adult ward FW-2 is 409 placement_blocked with a clear reason
+PASS  pediatric rule: forged assign of stable female aged 18 to MW-2 is 409 placement_blocked
+PASS  pediatric rule: forged assign of stable female aged 18 to the wrong-sex pediatric ward BW-2 is 409 placement_blocked
+PASS  pediatric rule: female aged 18 stayed unplaced after the forged attempts
+PASS  pediatric rule: stable female aged 18 is accepted in GW-2
+PASS  pediatric rule: stable male aged 19 is offered the MW- adult ward and no pediatric ward
+PASS  pediatric rule: forged assign of male aged 19 to a pediatric ward is 409 placement_blocked
+PASS  pediatric rule: stable female aged 19 is offered the FW- adult ward and no pediatric ward
+PASS  pediatric rule: forged assign of female aged 19 to a pediatric ward is 409 placement_blocked
+PASS  pediatric rule: stable male aged 40 is offered the MW- adult ward and no pediatric ward
+PASS  pediatric rule: forged assign of male aged 40 to a pediatric ward is 409 placement_blocked
+PASS  pediatric rule: contagious boy aged 10 is offered no ward at all
+PASS  pediatric rule: forged assign of contagious boy aged 10 to BW-2 is 409 placement_blocked
+PASS  pediatric rule: critical girl aged 17 is offered no ward at all
+PASS  pediatric rule: forged assign of critical girl aged 17 to GW-2 is 409 placement_blocked
+PASS  pediatric rule: contagious and critical boy aged 18 is offered no ward at all
+PASS  pediatric rule: forged assign of contagious and critical boy aged 18 to BW-2 is 409 placement_blocked
+PASS  pediatric rule: critical boy aged 12 is offered no ward at all
+PASS  pediatric rule: forged assign of critical boy aged 12 to MW-2 is 409 placement_blocked
+PASS  pediatric rule setup: stable boy aged 17 placed in a Private room
+PASS  pediatric rule: move list for a stable boy aged 17 holds only BW- wards
+PASS  pediatric rule: move of a stable boy aged 17 to the adult Male Ward is 409 placement_blocked
+PASS  pediatric rule: move of a stable boy aged 17 to the Female Pediatric Ward is 409 placement_blocked
+PASS  pediatric rule: blocked moves left the boy in his Private room
+PASS  pediatric rule: move of a stable boy aged 17 to the Male Pediatric Ward succeeds
+PASS  pediatric rule setup: critical girl aged 18 placed in the three-bed ICU
+PASS  pediatric rule: reassessed Stable girl aged 18 is offered only GW- wards, reassessed Critical none
+PASS  pediatric rule: reassessed move of a girl aged 18 to the adult Female Ward is 409 placement_blocked
+PASS  pediatric rule: Critical move of a minor to a pediatric ward is 409 placement_blocked
+PASS  pediatric rule: reassessed Stable move of a girl aged 18 to the Female Pediatric Ward succeeds
+PASS  pediatric rule: a girl one day past her 19th birthday cannot be placed in the Female Pediatric Ward
+PASS  pediatric rule: the same girl is accepted in the adult Female Ward
 PASS  mover placed in PVT-103
 PASS  move to a vacant bed succeeds
 PASS  moving to the bed it is already in is 409
@@ -449,8 +528,11 @@ PASS  move did not change the admissions count
 PASS  history for an unknown patient is 404
 PASS  administrator cannot read patient history
 PASS  two simultaneous assigns to one bed: exactly one succeeds (5 rounds)
+PASS  rename: pediatric room types are Female Pediatric Ward and Male Pediatric Ward, keyed by ward_kind GIRL_KID and BOY_KID
+PASS  rename: room numbers stay GW-1, GW-2, BW-1, BW-2
+PASS  rename: no room type, room or eligible list in the API carries Kid, Girl or Boy
 
-183 passed, 0 failed (SQLite)
+237 passed, 0 failed (SQLite)
 --- tests/rooms-admin.test.mjs
 PASS  admin adds a room with 3 beds
 PASS  summary reflects the new room (33 rooms, 71 beds)
@@ -562,8 +644,8 @@ PASS  after load: names are unique and contact numbers are valid mobile numbers
 PASS  after load: a readmitted patient has two admissions
 PASS  after load: readmission history is Moved then Discharged, then a new open episode
 PASS  after load: an active admission has been moved
-PASS  after load: a child under 13 is in a kid ward
-PASS  after load: the stable 17-year-old stayed in a Girl Kid Ward and the both-flag patient in an ICU Single room
+PASS  after load: a child under 13 is in a pediatric ward
+PASS  after load: the stable 17-year-old stayed in a Female Pediatric Ward and the both-flag patient in an ICU Single room
 PASS  after load: Capacity shows Available, Near Full and Full
 PASS  after load: no room is under maintenance
 PASS  after load: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
@@ -592,8 +674,8 @@ PASS  after second load: names are unique and contact numbers are valid mobile n
 PASS  after second load: a readmitted patient has two admissions
 PASS  after second load: readmission history is Moved then Discharged, then a new open episode
 PASS  after second load: an active admission has been moved
-PASS  after second load: a child under 13 is in a kid ward
-PASS  after second load: the stable 17-year-old stayed in a Girl Kid Ward and the both-flag patient in an ICU Single room
+PASS  after second load: a child under 13 is in a pediatric ward
+PASS  after second load: the stable 17-year-old stayed in a Female Pediatric Ward and the both-flag patient in an ICU Single room
 PASS  after second load: Capacity shows Available, Near Full and Full
 PASS  after second load: no room is under maintenance
 PASS  after second load: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
@@ -636,7 +718,7 @@ PASS  loaded store: 4 to 6 discharged history patients
 PASS  loaded store: a readmitted patient has two admissions
 PASS  loaded store: readmission history is Moved then Discharged, then a new open episode
 PASS  loaded store: an active admission has been moved
-PASS  loaded store: a child under 13 is in a kid ward
+PASS  loaded store: a child under 13 is in a pediatric ward
 PASS  loaded store: Capacity shows Available, Near Full and Full
 PASS  loaded store: no room is under maintenance
 PASS  loaded store: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
@@ -778,17 +860,35 @@ PASS  assign without room is 422 (room first)
 PASS  move on an awaiting admission is 409
 PASS  discharge on an awaiting admission is 409
 PASS  bad id is 400
-PASS  first registration 201, count 1
-PASS  open admission duplicate (case-insensitive): 409 duplicate_active
-PASS  duplicate_active cannot be overridden
-PASS  same name, different birth date registers normally
+PASS  first registration 201 with a Patient ID P-000123 style code (zero-padded numeric id)
+PASS  same surname and birth date, different first name: no warning, new patient
+PASS  same first and last name, different birth date: no warning, new patient
+PASS  contact number alone (same contact and birth date, different name) is not a duplicate
+PASS  exact name and birth date match (case differs, other contact): 409 duplicate_patient with the exact warning text
+PASS  the warning lists the match with Patient ID, name, birth date, contact and open-admission flag
+PASS  the warning creates nothing
+PASS  surrounding spaces do not hide a match
+PASS  existing patient with an open admission: 409 duplicate_active, nothing added
+PASS  forged existing_patient_id that does not exist is rejected (422)
+PASS  forged existing_patient_id of an unrelated patient is rejected (422), that patient is untouched
+PASS  resolution existing without an id is 422
+PASS  an unknown resolution is 422
+PASS  a non-numeric existing_patient_id is 422
+PASS  Register as a New Patient while the match is admitted: new, distinct patient id, new admission
 PASS  assign the first episode
-PASS  still blocked while admitted
 PASS  discharge the first episode
-PASS  discharged match: 409 possible_duplicate warning
-PASS  warning alone does not add an admission
-PASS  confirmed: new admission under the same patient, count 2
-PASS  patient row not duplicated, status Awaiting again
+PASS  multiple matches are all listed, with and without an open admission
+PASS  choosing a listed patient who has an open admission is rejected (409)
+PASS  Select an Existing Patient: same patient id, a new admission, count 2
+PASS  existing: contact, sex and condition flags come from the form; name and birth date are never changed
+PASS  the first episode is kept: two episodes, the first Discharged
+PASS  Patients list carries the Patient ID, one row per patient
+PASS  Register as a New Patient with every field identical: a separate record, no merge or overwrite
+PASS  the earlier patients keep their own data after the identical new registration
+PASS  new resolution always creates a patient, even while open matches exist
+PASS  three or more matches are all listed
+PASS  resolution existing with no matching name is 422 (cannot attach a new name to an old id)
+PASS  resolution new with no duplicate registers normally
 PASS  assign to a vacant private bed succeeds, no warnings
 PASS  room status derives to Full
 PASS  occupied bed is a hard block (409)
@@ -852,13 +952,13 @@ PASS  matrix: stable adult female is offered exactly Female Ward,Private,Semi-Pr
 PASS  matrix: stable adult female is never offered a full or maintenance room
 PASS  matrix: stable adult female, bypassed assign to every other room type is 409 placement_blocked (6 types)
 PASS  matrix: stable adult female stayed unplaced after the bypass attempts
-PASS  matrix: stable boy aged 10 is offered exactly Boy Kid Ward,Male Ward,Private,Semi-Private
+PASS  matrix: stable boy aged 10 is offered exactly Male Pediatric Ward,Private,Semi-Private
 PASS  matrix: stable boy aged 10 is never offered a full or maintenance room
-PASS  matrix: stable boy aged 10, bypassed assign to every other room type is 409 placement_blocked (5 types)
+PASS  matrix: stable boy aged 10, bypassed assign to every other room type is 409 placement_blocked (6 types)
 PASS  matrix: stable boy aged 10 stayed unplaced after the bypass attempts
-PASS  matrix: stable girl aged 18 is offered exactly Female Ward,Girl Kid Ward,Private,Semi-Private
+PASS  matrix: stable girl aged 18 is offered exactly Female Pediatric Ward,Private,Semi-Private
 PASS  matrix: stable girl aged 18 is never offered a full or maintenance room
-PASS  matrix: stable girl aged 18, bypassed assign to every other room type is 409 placement_blocked (5 types)
+PASS  matrix: stable girl aged 18, bypassed assign to every other room type is 409 placement_blocked (6 types)
 PASS  matrix: stable girl aged 18 stayed unplaced after the bypass attempts
 PASS  matrix: critical only is offered exactly ICU Three-Bed,Private
 PASS  matrix: critical only is never offered a full or maintenance room
@@ -872,10 +972,10 @@ PASS  matrix: contagious and critical is offered exactly ICU Single,Private
 PASS  matrix: contagious and critical is never offered a full or maintenance room
 PASS  matrix: contagious and critical, bypassed assign to every other room type is 409 placement_blocked (7 types)
 PASS  matrix: contagious and critical stayed unplaced after the bypass attempts
-PASS  matrix: critical child (kid ward still closed) is offered exactly ICU Three-Bed,Private
-PASS  matrix: critical child (kid ward still closed) is never offered a full or maintenance room
-PASS  matrix: critical child (kid ward still closed), bypassed assign to every other room type is 409 placement_blocked (7 types)
-PASS  matrix: critical child (kid ward still closed) stayed unplaced after the bypass attempts
+PASS  matrix: critical child (no pediatric ward) is offered exactly ICU Three-Bed,Private
+PASS  matrix: critical child (no pediatric ward) is never offered a full or maintenance room
+PASS  matrix: critical child (no pediatric ward), bypassed assign to every other room type is 409 placement_blocked (7 types)
+PASS  matrix: critical child (no pediatric ward) stayed unplaced after the bypass attempts
 PASS  boy aged 17: BW-1 offered
 PASS  boy aged 17: assign to BW-1 accepted
 PASS  girl aged 17: GW-1 offered
@@ -894,9 +994,60 @@ PASS  adult man aged 40: BW-2 not offered
 PASS  adult man aged 40: assign to BW-2 is 409 placement_blocked
 PASS  adult woman aged 40: GW-2 not offered
 PASS  adult woman aged 40: assign to GW-2 is 409 placement_blocked
-PASS  girl in the Boy Kid Ward is blocked by the sex rule
-PASS  a girl may also use the sex-matched general ward
-PASS  boy in the Girl Kid Ward is blocked by the sex rule
+PASS  girl in the Male Pediatric Ward is blocked by the sex rule
+PASS  a stable girl aged 10 may not use the adult Female Ward (round 6 rule)
+PASS  boy in the Female Pediatric Ward is blocked by the sex rule
+PASS  pediatric rule: stable male aged 17 is offered only the BW- pediatric ward, no adult or other-sex ward
+PASS  pediatric rule: forged assign of stable male aged 17 to the adult ward MW-2 is 409 placement_blocked with a clear reason
+PASS  pediatric rule: forged assign of stable male aged 17 to FW-2 is 409 placement_blocked
+PASS  pediatric rule: forged assign of stable male aged 17 to the wrong-sex pediatric ward GW-2 is 409 placement_blocked
+PASS  pediatric rule: male aged 17 stayed unplaced after the forged attempts
+PASS  pediatric rule: stable male aged 17 is accepted in BW-2
+PASS  pediatric rule: stable male aged 18 is offered only the BW- pediatric ward, no adult or other-sex ward
+PASS  pediatric rule: forged assign of stable male aged 18 to the adult ward MW-2 is 409 placement_blocked with a clear reason
+PASS  pediatric rule: forged assign of stable male aged 18 to FW-2 is 409 placement_blocked
+PASS  pediatric rule: forged assign of stable male aged 18 to the wrong-sex pediatric ward GW-2 is 409 placement_blocked
+PASS  pediatric rule: male aged 18 stayed unplaced after the forged attempts
+PASS  pediatric rule: stable male aged 18 is accepted in BW-2
+PASS  pediatric rule: stable female aged 17 is offered only the GW- pediatric ward, no adult or other-sex ward
+PASS  pediatric rule: forged assign of stable female aged 17 to the adult ward FW-2 is 409 placement_blocked with a clear reason
+PASS  pediatric rule: forged assign of stable female aged 17 to MW-2 is 409 placement_blocked
+PASS  pediatric rule: forged assign of stable female aged 17 to the wrong-sex pediatric ward BW-2 is 409 placement_blocked
+PASS  pediatric rule: female aged 17 stayed unplaced after the forged attempts
+PASS  pediatric rule: stable female aged 17 is accepted in GW-2
+PASS  pediatric rule: stable female aged 18 is offered only the GW- pediatric ward, no adult or other-sex ward
+PASS  pediatric rule: forged assign of stable female aged 18 to the adult ward FW-2 is 409 placement_blocked with a clear reason
+PASS  pediatric rule: forged assign of stable female aged 18 to MW-2 is 409 placement_blocked
+PASS  pediatric rule: forged assign of stable female aged 18 to the wrong-sex pediatric ward BW-2 is 409 placement_blocked
+PASS  pediatric rule: female aged 18 stayed unplaced after the forged attempts
+PASS  pediatric rule: stable female aged 18 is accepted in GW-2
+PASS  pediatric rule: stable male aged 19 is offered the MW- adult ward and no pediatric ward
+PASS  pediatric rule: forged assign of male aged 19 to a pediatric ward is 409 placement_blocked
+PASS  pediatric rule: stable female aged 19 is offered the FW- adult ward and no pediatric ward
+PASS  pediatric rule: forged assign of female aged 19 to a pediatric ward is 409 placement_blocked
+PASS  pediatric rule: stable male aged 40 is offered the MW- adult ward and no pediatric ward
+PASS  pediatric rule: forged assign of male aged 40 to a pediatric ward is 409 placement_blocked
+PASS  pediatric rule: contagious boy aged 10 is offered no ward at all
+PASS  pediatric rule: forged assign of contagious boy aged 10 to BW-2 is 409 placement_blocked
+PASS  pediatric rule: critical girl aged 17 is offered no ward at all
+PASS  pediatric rule: forged assign of critical girl aged 17 to GW-2 is 409 placement_blocked
+PASS  pediatric rule: contagious and critical boy aged 18 is offered no ward at all
+PASS  pediatric rule: forged assign of contagious and critical boy aged 18 to BW-2 is 409 placement_blocked
+PASS  pediatric rule: critical boy aged 12 is offered no ward at all
+PASS  pediatric rule: forged assign of critical boy aged 12 to MW-2 is 409 placement_blocked
+PASS  pediatric rule setup: stable boy aged 17 placed in a Private room
+PASS  pediatric rule: move list for a stable boy aged 17 holds only BW- wards
+PASS  pediatric rule: move of a stable boy aged 17 to the adult Male Ward is 409 placement_blocked
+PASS  pediatric rule: move of a stable boy aged 17 to the Female Pediatric Ward is 409 placement_blocked
+PASS  pediatric rule: blocked moves left the boy in his Private room
+PASS  pediatric rule: move of a stable boy aged 17 to the Male Pediatric Ward succeeds
+PASS  pediatric rule setup: critical girl aged 18 placed in the three-bed ICU
+PASS  pediatric rule: reassessed Stable girl aged 18 is offered only GW- wards, reassessed Critical none
+PASS  pediatric rule: reassessed move of a girl aged 18 to the adult Female Ward is 409 placement_blocked
+PASS  pediatric rule: Critical move of a minor to a pediatric ward is 409 placement_blocked
+PASS  pediatric rule: reassessed Stable move of a girl aged 18 to the Female Pediatric Ward succeeds
+PASS  pediatric rule: a girl one day past her 19th birthday cannot be placed in the Female Pediatric Ward
+PASS  pediatric rule: the same girl is accepted in the adult Female Ward
 PASS  move to a vacant bed succeeds
 PASS  move lands in PVT-104, no new admission, moved_count 1
 PASS  moving to the bed it is already in is 409
@@ -1043,7 +1194,7 @@ PASS  load by admitting staff: 4 to 6 discharged history patients
 PASS  load by admitting staff: a readmitted patient has two admissions
 PASS  load by admitting staff: readmission history is Moved then Discharged, then a new open episode
 PASS  load by admitting staff: an active admission has been moved
-PASS  load by admitting staff: a child under 13 is in a kid ward
+PASS  load by admitting staff: a child under 13 is in a pediatric ward
 PASS  load by admitting staff: Capacity shows Available, Near Full and Full
 PASS  load by admitting staff: no room is under maintenance
 PASS  load by admitting staff: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
@@ -1063,7 +1214,7 @@ PASS  load by supervisor nurse: 4 to 6 discharged history patients
 PASS  load by supervisor nurse: a readmitted patient has two admissions
 PASS  load by supervisor nurse: readmission history is Moved then Discharged, then a new open episode
 PASS  load by supervisor nurse: an active admission has been moved
-PASS  load by supervisor nurse: a child under 13 is in a kid ward
+PASS  load by supervisor nurse: a child under 13 is in a pediatric ward
 PASS  load by supervisor nurse: Capacity shows Available, Near Full and Full
 PASS  load by supervisor nurse: no room is under maintenance
 PASS  load by supervisor nurse: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
@@ -1083,7 +1234,7 @@ PASS  load by hospital admin: 4 to 6 discharged history patients
 PASS  load by hospital admin: a readmitted patient has two admissions
 PASS  load by hospital admin: readmission history is Moved then Discharged, then a new open episode
 PASS  load by hospital admin: an active admission has been moved
-PASS  load by hospital admin: a child under 13 is in a kid ward
+PASS  load by hospital admin: a child under 13 is in a pediatric ward
 PASS  load by hospital admin: Capacity shows Available, Near Full and Full
 PASS  load by hospital admin: no room is under maintenance
 PASS  load by hospital admin: active patients spread across ICU, Private, Isolation, Semi-Private and Wards
@@ -1111,6 +1262,12 @@ PASS  migration: the old label becomes Administrative Officer on the next reques
 PASS  migration: the data version is not bumped and no patient or placement was lost
 PASS  migration: an older placement shows an unknown condition (null), not a wrong one
 PASS  migration: a move on older data works and records the condition on the new placement
+PASS  rename: no API label contains Kid, Girl or Boy
+PASS  rename migration: old localStorage names become Female Pediatric Ward and Male Pediatric Ward on the next request
+PASS  rename migration: room ids, numbers, beds, capacities, amenities, maintenance and placements are unchanged, no data wiped
+PASS  rename migration: SP-6 is still under maintenance and the girl is still in GW-2
+PASS  rename migration is idempotent
+PASS  rename migration: skipped when the new name is already taken
 PASS  storage write failure is 507 with a clear message
 
-496 passed, 0 failed (in-browser store)
+571 passed, 0 failed (in-browser store)

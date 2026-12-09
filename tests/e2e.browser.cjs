@@ -303,8 +303,9 @@ async function assertBlank(role, label) {
     await adm.fill('[name=birth_date]', P.anna.birth); await adm.selectOption('[name=sex]', 'Female'); await adm.fill('[name=contact_number]', P.anna.contact);
     await adm.check('#reg-form [name=is_stable]');
     await adm.click('#reg-submit');
-    await adm.waitForSelector('.alert--err');
-    check('registering a patient with an open admission is blocked', /open admission/.test(await adm.textContent('.alert--err')));
+    await adm.waitForSelector('#dup-step:not([hidden])');
+    check('registering a patient who matches an open admission shows the resolution step: Open Admission badge, match not selectable, Select an Existing Patient disabled',
+      /Open Admission/.test(await adm.textContent('#dup-step')) && (await adm.locator('input[name=dup_match]:disabled').count()) === 1 && await adm.locator('input[name=dup_action][value=existing]').isDisabled());
     await adm.keyboard.press('Escape');
     await registerOk(adm, P.ben);
     await registerOk(adm, P.carl);
@@ -390,12 +391,18 @@ async function assertBlank(role, label) {
     await adm.fill('[name=birth_date]', P.ben.birth); await adm.selectOption('[name=sex]', 'Male'); await adm.fill('[name=contact_number]', P.ben.contact);
     await adm.check('#reg-form [name=is_stable]');
     await adm.click('#reg-submit');
-    await adm.waitForSelector('.alert--warn');
-    check('duplicate detection: discharged patient re-registered shows the possible duplicate warning', /Possible duplicate/.test(await adm.textContent('.alert--warn')) && /Confirm and register/.test(await adm.textContent('#reg-submit')));
+    await adm.waitForSelector('#dup-step:not([hidden])');
+    const dupText = await adm.textContent('#dup-step');
+    check('duplicate detection: discharged patient re-registered shows the exact warning, the match with its Patient ID and both choices', /A patient with the same name and date of birth already exists\. Please verify whether this is an existing patient or a different individual\./.test(dupText)
+      && /P-\d{6}/.test(dupText) && /Ben Tester/.test(dupText) && /Select an Existing Patient/.test(dupText) && /Register as a New Patient/.test(dupText) && /Confirm/.test(await adm.textContent('#reg-submit')), dupText.replace(/\s+/g, ' ').slice(0, 300));
+    await adm.click('#reg-submit');
+    check('confirming without a choice is refused with a message', /Choose Select an Existing Patient/.test(await adm.textContent('.alert--err')));
+    await adm.check('input[name=dup_match]');
+    await adm.check('input[name=dup_action][value=existing]');
     await adm.click('#reg-submit');
     await adm.waitForSelector('#reg-form', { state: 'detached' });
     const pr2 = await patientRows(adm);
-    check('duplicate detection: confirmed readmission keeps one patient row with 2 admissions', pr2.filter((r) => /Ben Tester/.test(r)).length === 1 && cnt(pr2.find((r) => /Ben Tester/.test(r))) === 2 && /Awaiting Placement/.test(pr2.find((r) => /Ben Tester/.test(r))), JSON.stringify(pr2.filter((r) => /Ben/.test(r))));
+    check('duplicate detection: Select an Existing Patient keeps one patient row with 2 admissions', pr2.filter((r) => /Ben Tester/.test(r)).length === 1 && cnt(pr2.find((r) => /Ben Tester/.test(r))) === 2 && /Awaiting Placement/.test(pr2.find((r) => /Ben Tester/.test(r))), JSON.stringify(pr2.filter((r) => /Ben/.test(r))));
     await adm.close(); await nurse.close();
   });
 
@@ -690,6 +697,59 @@ async function assertBlank(role, label) {
     await assignTo(nurse, 'Max Seventeen', 'BW-2', 'move');
     check('the boy moved to the Male Pediatric Ward', (await admissionRows(nurse)).some((x) => /Max Seventeen/.test(x) && /BW-2/.test(x)));
     await adm.close(); await nurse.close();
+  });
+
+  await group('S6 duplicate patient resolution', async () => {
+    const adm = await session('admitting');
+    await go(adm, 'patients');
+    const base = { first: 'Dora', last: 'Duplicate', birth: '1992-04-04', sex: 'Female', contact: '09171110040' };
+    const has = (x, name) => x.toLowerCase().includes(name.toLowerCase());
+    const count = async (name) => (await patientRows(adm)).filter((x) => has(x, name)).length;
+    await registerOk(adm, base);
+    await registerOk(adm, { ...base, first: 'Dina', contact: '09171110041' });
+    check('same surname and birth date, different first name: registered with no warning', await count('Dina Duplicate') === 1);
+    await registerOk(adm, { ...base, birth: '1992-04-05', contact: '09171110042' });
+    check('same name, different birth date: registered with no warning', await count('Dora Duplicate') === 2);
+    await registerOk(adm, { first: 'Nora', last: 'Nodup', birth: '1992-04-04', sex: 'Female', contact: '09171110040' });
+    check('same contact number only: registered with no warning', await count('Nora Nodup') === 1);
+    const idOf = async (name, birth) => (await patientRows(adm)).find((x) => x.includes(name) && x.includes(birth)).match(/P-\d{6}/)[0];
+    const doraId = await idOf('Dora Duplicate', '1992-04-04');
+    // exact match with other case and another contact: warning, then Register as a New Patient (double click must create one record)
+    await register(adm, { ...base, first: 'DORA ', last: 'duplicate', contact: '09171110043' });
+    await adm.waitForSelector('#dup-step:not([hidden])');
+    const t = await adm.textContent('#dup-step');
+    check('exact match (case and spacing differ): warning with the open match shown as Open Admission and disabled', /already exists/.test(t) && t.includes(doraId) && /Open Admission/.test(t) && (await adm.locator('input[name=dup_match]:disabled').count()) === 1);
+    await shot(adm, 'duplicate-step');
+    await adm.check('input[name=dup_action][value=new]');
+    await adm.dblclick('#reg-submit');
+    await adm.waitForSelector('#reg-form', { state: 'detached' });
+    check('Register as a New Patient: a second Dora Duplicate record with a different Patient ID, none merged, one record despite a double click',
+      await count('Dora Duplicate') === 3 && (await patientRows(adm)).filter((x) => has(x, 'Dora Duplicate') && x.includes('1992-04-04')).length === 2
+      && new Set((await patientRows(adm)).filter((x) => has(x, 'Dora Duplicate') && x.includes('1992-04-04')).map((x) => x.match(/P-\d{6}/)[0])).size === 2);
+    // cancel leaves nothing behind
+    await register(adm, { ...base, contact: '09171110044' });
+    await adm.waitForSelector('#dup-step:not([hidden])');
+    const lists = await adm.locator('input[name=dup_match]').count();
+    check('two matches are both listed', lists === 2, String(lists));
+    await adm.click('#reg-form [data-cancel]');
+    await adm.waitForSelector('#reg-form', { state: 'detached' });
+    check('Cancel creates nothing', await count('Dora Duplicate') === 3);
+    // forged requests through the page session
+    const rows = (await apiCall(adm, 'GET', '/api/patients')).data;
+    const dina = rows.find((x) => x.first_name === 'Dina' && x.last_name === 'Duplicate');
+    const body = { first_name: 'Dora', last_name: 'Duplicate', birth_date: '1992-04-04', sex: 'Female', contact_number: '09171110045', is_stable: true, is_contagious: false, is_critical: false };
+    const forged = await apiCall(adm, 'POST', '/api/patients', { ...body, resolution: 'existing', existing_patient_id: dina.id });
+    check('forged existing_patient_id of an unrelated patient is rejected (422)', forged.status === 422, JSON.stringify(forged));
+    const plain = await apiCall(adm, 'POST', '/api/patients', body);
+    check('API without a resolution returns 409 duplicate_patient with the matches', plain.status === 409 && plain.data.code === 'duplicate_patient' && plain.data.matches.length === 2, JSON.stringify(plain).slice(0, 300));
+    await go(adm, 'patients');
+    const hdr = await adm.$$eval('.data-table thead th', (ths) => ths.map((x) => x.textContent.trim()));
+    check('Patients tab shows a Patient ID column', hdr[0] === 'Patient ID', hdr.join(','));
+    await adm.locator('#pt-body tr', { hasText: 'Dina Duplicate' }).locator('button[data-act="details"]').click();
+    await adm.waitForSelector('.modal-panel');
+    check('details show the Patient ID', /Patient ID\s*P-\d{6}/.test(await adm.textContent('.modal-panel')));
+    await adm.keyboard.press('Escape');
+    await adm.close();
   });
 
   await group('S5 rename, cards and maintenance room count', async () => {

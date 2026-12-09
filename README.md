@@ -68,6 +68,21 @@ Every route checks the role: a missing session is rejected as 401 and a wrong ro
 
 The nurse picks a room, then a vacant bed. Rooms a patient may never use are blocked and cannot be overridden. Judgment calls are warnings that need a confirmation naming the exact warning codes.
 
+**Duplicate patients and Patient ID.** Every patient has a Patient ID shown as `P-` plus the numeric database id zero-padded to six digits (id 123 is `P-000123`). It appears in the duplicate list, the Patients tab, Patient Details and Admission History, and the API returns it as `patient_code`. Registration looks for patients with the same first name, last name and birth date, compared trimmed and case-insensitive. The contact number is ignored: a different contact does not hide a match and a shared contact alone is not a match. A same surname and birth date with a different first name, or the same name with a different birth date, registers with no warning. There is no unique constraint on (`first_name`, `last_name`, `birth_date`) in either schema, because two different people can share all three.
+
+`POST /api/patients` takes an optional `resolution`:
+
+| Request | Result |
+|---|---|
+| no `resolution`, no match | 201, a new patient |
+| no `resolution`, one or more matches | 409 `code: duplicate_patient` with `warning` "A patient with the same name and date of birth already exists. Please verify whether this is an existing patient or a different individual." and `matches[]` (`patient_id` such as `P-000123`, `id`, `first_name`, `last_name`, `birth_date`, `contact_number`, `has_open_admission`). Nothing is created |
+| `resolution: "existing"`, `existing_patient_id` | The id must be one of the matches for this name and birth date, otherwise 422 (a forged or stale id is refused). If that patient has an open admission: 409 `duplicate_active` with a clear message. Otherwise 201: a new admission episode under the same patient id; contact number, sex and condition flags are taken from the form (placement needs the current values), name and birth date are never changed |
+| `resolution: "new"` | 201, always a new patient row with a new id, even when every field is identical. Nothing is merged or overwritten |
+
+The older `confirm_duplicate` flag and the `possible_duplicate` warning were removed. In the form the 409 opens a resolution step: the warning, a radio list of the matches (a match with an open admission carries an Open Admission badge and cannot be picked), the choices Select an Existing Patient and Register as a New Patient, then Confirm or Cancel. The submit button is disabled while a request is in flight, so a double click creates one record.
+
+ID counters: the static store keeps its own counters in `localStorage`, so after Reset Demo Data the next patient is `P-000001` again. The PHP backend uses database auto-increment, which a reset does not rewind, so ids keep counting up. Both are expected.
+
 **Condition.** Registration and every move carry the patient's condition: Stable, Contagious/Infectious, Critical. Stable excludes the other two and the two flags may be combined. Sending nothing, or Stable together with a flag, is rejected with 422 (`errors.condition`). Stable is not stored; it is the absence of both flags. The condition at each placement is recorded in `placements.is_contagious` and `placements.is_critical` (NULL on rows created before this change) and returned as `is_contagious`, `is_critical` and `condition` by the placement and history endpoints.
 
 **Hard blocks by room type** (the saved condition applies to an assignment, the reassessed condition to a move):
@@ -90,7 +105,6 @@ The ICU kind comes from the room type configuration (category ICU with `room_typ
 
 | Situation | Code |
 |---|---|
-| Patient discharged earlier is admitted again | confirm to start a new admission |
 | Contagious patient into a room holding a non-contagious patient | `CONTAGIOUS_WITH_NON_CONTAGIOUS` |
 | Non-contagious patient into a room holding a contagious patient | `NON_CONTAGIOUS_WITH_CONTAGIOUS` |
 
@@ -144,7 +158,7 @@ The static site declares itself a demo in `docs/config.js` (`env: 'demo'`). Set 
 1. Open the site signed out (a fresh browser profile or cleared site data). Only the login page shows. Enter a wrong password and see the error. Submit empty fields and see inline messages.
 2. Sign in as `admitting`. The nav shows Home, Capacity, Patients, Admissions. Home shows six totals. Capacity shows no occupant names.
 3. Register a patient: submit empty and see each field error. Enter an invalid contact number and see the error. Leave every condition box unchecked and see the condition error. Register a valid contagious patient (Contagious / Infectious checked). The patient appears on Patients as Awaiting Placement, room and bed Not Assigned. The Home Awaiting Placement count rises.
-4. Register the same patient again. The app blocks it because of the open admission.
+4. Register the same patient again (try upper case or extra spaces in the name and another contact number). The duplicate step shows the warning and the patient with its Patient ID, birthday, contact and an Open Admission badge; it cannot be selected. Choose Register as a New Patient and confirm: a second patient with a new Patient ID appears. Register the same surname and birth date with another first name, and the same name with another birth date: neither shows a warning. Discharge the first patient, register the name again, pick that patient under Select an Existing Patient and confirm: the Patients row keeps its Patient ID and Admissions rises to 2.
 5. Open a second tab of the same browser and sign in as `supervisor`. Each tab keeps its own session, and both share the data. The patient is in Patients. Choose Assign Room, pick an ICU room and a bed. Warnings appear. Cancel and confirm nothing changed. Repeat and confirm with the warning button. The patient is Admitted.
 6. Assign a second patient to a vacant Private room and see no warning. Place a patient in a ward and watch its status go to Near Full while a bed is open, and Full when the last bed is taken.
 7. Move a patient to another room. The old bed is free, Admissions shows the Moved badge, and View Details lists the placement history.

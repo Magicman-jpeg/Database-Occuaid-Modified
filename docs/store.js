@@ -214,10 +214,13 @@
           is_stable: !flags.contagious && !flags.critical, is_contagious: !!flags.contagious, is_critical: !!flags.critical,
         };
         let admissionId = null;
+        let patientId = null;
         for (const [days, hours, action, roomKey, bed] of steps) {
           seedClock = () => base - ((days * 24 + hours) * 3600 - 17 * 60) * 1000;
           if (action === 'register') {
-            admissionId = patientsRegister(s, admitting, roomKey === 'again' ? { ...body, confirm_duplicate: true } : body).admission_id;
+            const res = patientsRegister(s, admitting, roomKey === 'again' ? { ...body, resolution: 'existing', existing_patient_id: patientId } : body);
+            admissionId = res.admission_id;
+            patientId = res.patient_id;
           } else if (action === 'discharge') {
             admissionsDischarge(s, admissionId);
           } else {
@@ -419,7 +422,7 @@
 
   function patientPublic(p) {
     return {
-      id: p.id, first_name: p.first_name, last_name: p.last_name, birth_date: p.birth_date,
+      id: p.id, patient_code: patientCode(p.id), first_name: p.first_name, last_name: p.last_name, birth_date: p.birth_date,
       age: ageOf(p.birth_date), sex: sexLabel(p), contact_number: p.contact_number,
       is_contagious: p.is_contagious === 1, is_critical: p.is_critical === 1,
     };
@@ -716,30 +719,54 @@
     }).sort(newestFirst);
   }
 
+  /** Display Patient ID: the numeric id, zero-padded to six digits ("P-000123"). */
+  const patientCode = (id) => `P-${String(id).padStart(6, '0')}`;
+  const DUPLICATE_WARNING = 'A patient with the same name and date of birth already exists. Please verify whether this is an existing patient or a different individual.';
+
   function patientsRegister(s, user, body) {
     const [c, errors] = validateRegistration(body);
+    const resolution = body.resolution === undefined ? null : body.resolution;
+    let existingId = null;
+    if (resolution !== null && resolution !== 'existing' && resolution !== 'new') {
+      errors.resolution = 'Resolution must be "existing" or "new".';
+    } else if (resolution === 'existing') {
+      existingId = vPositiveInt(body.existing_patient_id);
+      if (!existingId) errors.existing_patient_id = 'Select the existing patient.';
+    }
     if (Object.keys(errors).length) throw invalid(errors);
-    const confirm = body.confirm_duplicate === true;
     const now = nowManila();
-    const match = s.patients.find((p) => p.birth_date === c.birth_date && p.contact_number === c.contact_number
-      && p.first_name.toLowerCase() === c.first_name.toLowerCase() && p.last_name.toLowerCase() === c.last_name.toLowerCase());
+    // Same first name, last name and birth date (trimmed, case-insensitive). The contact number is ignored.
+    const first = c.first_name.trim().toLowerCase();
+    const last = c.last_name.trim().toLowerCase();
+    const matches = s.patients.filter((p) => p.birth_date === c.birth_date
+      && p.first_name.trim().toLowerCase() === first && p.last_name.trim().toLowerCase() === last);
+    const hasOpen = (id) => s.admissions.some((a) => a.patient_id === id && a.status !== 'DISCHARGED');
+    if (matches.length && resolution === null) {
+      throw new HttpError(409, DUPLICATE_WARNING, {
+        code: 'duplicate_patient', requires_resolution: true, warning: DUPLICATE_WARNING,
+        matches: matches.map((m) => ({
+          patient_id: patientCode(m.id), id: m.id, first_name: m.first_name, last_name: m.last_name,
+          birth_date: m.birth_date, contact_number: m.contact_number, has_open_admission: hasOpen(m.id),
+        })),
+      });
+    }
     let patient;
     let existing = false;
-    if (match) {
+    if (resolution === 'existing') {
+      // The id must be one of the matches for this exact name and birth date. Anything else is a forged request.
+      const match = matches.find((m) => m.id === existingId);
+      if (!match) throw new HttpError(422, 'The selected patient does not match this name and date of birth.', { errors: { existing_patient_id: 'Select one of the listed patients.' } });
       const open = s.admissions.find((a) => a.patient_id === match.id && a.status !== 'DISCHARGED');
       if (open) {
         throw new HttpError(409, 'duplicate_active', {
-          message: `${match.first_name} ${match.last_name} is already registered with an open admission.`,
+          code: 'duplicate_active',
+          message: `${match.first_name} ${match.last_name} (${patientCode(match.id)}) already has an open admission. Discharge it before admitting this patient again.`,
           patient: patientPublic(match), admission_id: open.id,
         });
       }
-      if (!confirm) {
-        throw new HttpError(409, 'possible_duplicate', {
-          warning: 'possible_duplicate', requires_confirmation: true,
-          message: `${match.first_name} ${match.last_name} was discharged earlier. Confirm to start a new admission for the same patient.`,
-          patient: patientPublic(match),
-        });
-      }
+      // Name and birth date never change. Contact, sex and the condition flags come from this form.
+      match.contact_number = c.contact_number;
+      match.sex = c.sex;
       match.is_contagious = c.is_contagious;
       match.is_critical = c.is_critical;
       patient = match;
@@ -758,7 +785,7 @@
       placed_at: now, ended_at: null, created_by: user.id,
     });
     return {
-      patient: patientPublic(patient), patient_id: patient.id, admission_id: adm.id, status: 'AWAITING_PLACEMENT',
+      patient: patientPublic(patient), patient_id: patient.id, patient_code: patientCode(patient.id), admission_id: adm.id, status: 'AWAITING_PLACEMENT',
       admitted_at: now, admissions_count: s.admissions.filter((a) => a.patient_id === patient.id).length, existing_patient: existing,
     };
   }

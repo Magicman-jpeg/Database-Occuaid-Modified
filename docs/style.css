@@ -755,3 +755,8 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 .cond[aria-invalid="true"] { outline: 2px solid var(--red); outline-offset: 4px; border-radius: var(--r-md); }
 .metric__unit { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0; color: var(--muted); }
 @media (min-width: 640px) { .cond-grid { grid-template-columns: repeat(3, 1fr); } }
+
+/* Duplicate patient resolution step in the registration form */
+.dup-step { display: grid; gap: .75rem; }
+.dup-step .dup-choices { max-height: none; }
+.option--disabled { cursor: not-allowed; background: var(--surface-sunk); color: var(--ink); }

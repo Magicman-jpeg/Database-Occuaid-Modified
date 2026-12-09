@@ -6,6 +6,7 @@ function patient_public(array $p): array
 {
     return [
         'id' => (int)$p['id'],
+        'patient_code' => patient_code((int)$p['id']),
         'first_name' => $p['first_name'],
         'last_name' => $p['last_name'],
         'birth_date' => $p['birth_date'],
@@ -17,65 +18,106 @@ function patient_public(array $p): array
     ];
 }
 
+/** Display Patient ID: the numeric id, zero-padded to six digits ("P-000123"). */
+function patient_code(int $id): string
+{
+    return 'P-' . str_pad((string)$id, 6, '0', STR_PAD_LEFT);
+}
+
+const DUPLICATE_WARNING = 'A patient with the same name and date of birth already exists. Please verify whether this is an existing patient or a different individual.';
+
 function patients_register(PDO $db, array $user, array $body): array
 {
     [$c, $errors] = validate_registration($body);
+    $resolution = $body['resolution'] ?? null;
+    $existingId = null;
+    if ($resolution !== null && $resolution !== 'existing' && $resolution !== 'new') {
+        $errors['resolution'] = 'Resolution must be "existing" or "new".';
+    } elseif ($resolution === 'existing') {
+        $existingId = v_positive_int($body['existing_patient_id'] ?? null);
+        if (!$existingId) $errors['existing_patient_id'] = 'Select the existing patient.';
+    }
     if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
-    $confirm = ($body['confirm_duplicate'] ?? false) === true;
     $lock = occuaid_lock_clause();
 
     // A brand-new patient has no row to lock, so serialise registrations of the same
-    // identity with a named lock on MySQL (SQLite writers are already serialised).
-    $name = 'occuaid-reg-' . sha1(mb_strtolower($c['first_name'] . '|' . $c['last_name']) . '|' . $c['birth_date'] . '|' . $c['contact_number']);
+    // identity (first name, last name, birth date) with a named lock on MySQL (SQLite writers are already serialised).
+    $name = 'occuaid-reg-' . sha1(mb_strtolower($c['first_name'] . '|' . $c['last_name']) . '|' . $c['birth_date']);
     $locked = false;
     if (occuaid_driver() === 'mysql') {
         $locked = (int)q($db, 'SELECT GET_LOCK(?, 10)', [$name])->fetchColumn() === 1;
         if (!$locked) throw new HttpError(503, 'Registration is busy. Try again.');
     }
     try {
-        return patients_register_locked($db, $user, $c, $confirm, $lock);
+        return patients_register_locked($db, $user, $c, $resolution, $existingId, $lock);
     } finally {
         if ($locked) q($db, 'SELECT RELEASE_LOCK(?)', [$name])->fetch();
     }
 }
 
-function patients_register_locked(PDO $db, array $user, array $c, bool $confirm, string $lock): array
+/** Patients with the same first name, last name and birth date (trimmed, case-insensitive). Contact number is ignored. */
+function patients_find_matches(PDO $db, array $c): array
 {
-    return occuaid_tx($db, function () use ($db, $user, $c, $confirm, $lock) {
+    $first = mb_strtolower(trim($c['first_name']));
+    $last = mb_strtolower(trim($c['last_name']));
+    $out = [];
+    foreach (q($db, 'SELECT * FROM patients WHERE birth_date = ? ORDER BY id', [$c['birth_date']])->fetchAll() as $cand) {
+        if (mb_strtolower(trim($cand['first_name'])) === $first && mb_strtolower(trim($cand['last_name'])) === $last) $out[] = $cand;
+    }
+    return $out;
+}
+
+function patients_match_public(PDO $db, array $p): array
+{
+    $open = q($db, "SELECT COUNT(*) FROM admissions WHERE patient_id = ? AND status <> 'DISCHARGED'", [(int)$p['id']])->fetchColumn();
+    return [
+        'patient_id' => patient_code((int)$p['id']),
+        'id' => (int)$p['id'],
+        'first_name' => $p['first_name'],
+        'last_name' => $p['last_name'],
+        'birth_date' => $p['birth_date'],
+        'contact_number' => $p['contact_number'],
+        'has_open_admission' => (int)$open > 0,
+    ];
+}
+
+function patients_register_locked(PDO $db, array $user, array $c, ?string $resolution, ?int $existingId, string $lock): array
+{
+    return occuaid_tx($db, function () use ($db, $user, $c, $resolution, $existingId, $lock) {
         $now = occuaid_now();
-        $match = null;
-        $cands = q($db, 'SELECT * FROM patients WHERE birth_date = ? AND contact_number = ? ORDER BY id',
-            [$c['birth_date'], $c['contact_number']])->fetchAll();
-        foreach ($cands as $cand) {
-            if (mb_strtolower($cand['first_name']) === mb_strtolower($c['first_name'])
-                && mb_strtolower($cand['last_name']) === mb_strtolower($c['last_name'])) {
-                $match = $cand;
-                break;
-            }
+        $matches = patients_find_matches($db, $c);
+
+        if ($matches && $resolution === null) {
+            throw new HttpError(409, DUPLICATE_WARNING, [
+                'code' => 'duplicate_patient',
+                'requires_resolution' => true,
+                'warning' => DUPLICATE_WARNING,
+                'matches' => array_map(fn($m) => patients_match_public($db, $m), $matches),
+            ]);
         }
 
         $existing = false;
-        if ($match) {
+        if ($resolution === 'existing') {
+            // The id must be one of the matches for this exact name and birth date. Anything else is a forged request.
+            $match = null;
+            foreach ($matches as $m) if ((int)$m['id'] === $existingId) $match = $m;
+            if (!$match) {
+                throw new HttpError(422, 'The selected patient does not match this name and date of birth.', ['errors' => ['existing_patient_id' => 'Select one of the listed patients.']]);
+            }
             $patientId = (int)$match['id'];
             q($db, 'SELECT id FROM patients WHERE id = ?' . $lock, [$patientId])->fetch();
             $open = q($db, "SELECT id FROM admissions WHERE patient_id = ? AND status <> 'DISCHARGED'" . $lock, [$patientId])->fetch();
             if ($open) {
                 throw new HttpError(409, 'duplicate_active', [
-                    'message' => $match['first_name'] . ' ' . $match['last_name'] . ' is already registered with an open admission.',
+                    'code' => 'duplicate_active',
+                    'message' => $match['first_name'] . ' ' . $match['last_name'] . ' (' . patient_code($patientId) . ') already has an open admission. Discharge it before admitting this patient again.',
                     'patient' => patient_public($match),
                     'admission_id' => (int)$open['id'],
                 ]);
             }
-            if (!$confirm) {
-                throw new HttpError(409, 'possible_duplicate', [
-                    'warning' => 'possible_duplicate',
-                    'requires_confirmation' => true,
-                    'message' => $match['first_name'] . ' ' . $match['last_name'] . ' was discharged earlier. Confirm to start a new admission for the same patient.',
-                    'patient' => patient_public($match),
-                ]);
-            }
-            q($db, 'UPDATE patients SET is_contagious = ?, is_critical = ? WHERE id = ?',
-                [$c['is_contagious'], $c['is_critical'], $patientId]);
+            // Name and birth date never change. Contact, sex and the condition flags come from this form.
+            q($db, 'UPDATE patients SET contact_number = ?, sex = ?, is_contagious = ?, is_critical = ? WHERE id = ?',
+                [$c['contact_number'], $c['sex'], $c['is_contagious'], $c['is_critical'], $patientId]);
             $existing = true;
         } else {
             q($db, 'INSERT INTO patients (first_name, last_name, birth_date, sex, contact_number, is_contagious, is_critical, created_at)
@@ -93,7 +135,7 @@ function patients_register_locked(PDO $db, array $user, array $c, bool $confirm,
                     VALUES (?, NULL, NULL, 'AWAITING_PLACEMENT', ?, NULL, ?)", [$admissionId, $now, $user['id']]);
         } catch (PDOException $e) {
             if (occuaid_is_duplicate($e)) {
-                throw new HttpError(409, 'duplicate_active', ['message' => 'This patient already has an open admission.']);
+                throw new HttpError(409, 'duplicate_active', ['code' => 'duplicate_active', 'message' => 'This patient already has an open admission.']);
             }
             throw $e;
         }
@@ -101,6 +143,7 @@ function patients_register_locked(PDO $db, array $user, array $c, bool $confirm,
         return [
             'patient' => patient_public($patient),
             'patient_id' => $patientId,
+            'patient_code' => patient_code($patientId),
             'admission_id' => $admissionId,
             'status' => 'AWAITING_PLACEMENT',
             'admitted_at' => $now,

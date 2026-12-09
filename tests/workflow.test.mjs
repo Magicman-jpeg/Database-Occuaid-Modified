@@ -426,7 +426,7 @@ r = await nurse.get(`/api/patients/${h1.patient_id}/history`);
 check('history of a moved patient: one episode, move_count 1, previous placement listed', r.status === 200 && r.data.length === 1 && r.data[0].move_count === 1
   && r.data[0].previous_placements.length === 1 && r.data[0].previous_placements[0].room_number === 'SP-4' && r.data[0].room_number === 'SP-5', show(r));
 await nurse.post(`/api/admissions/${h1.admission_id}/discharge`);
-const rd = await admit.post('/api/patients', { ...hBody, confirm_duplicate: true });
+const rd = await admit.post('/api/patients', { ...hBody, resolution: 'existing', existing_patient_id: h1.patient_id });
 check('readmission creates a second admission and the count rises by exactly 1', rd.status === 201 && rd.data.admissions_count === 2 && rd.data.admission_id !== h1.admission_id, show(rd));
 await assignTo(nurse, rd.data.admission_id, 'SP-6');
 const hist3 = (await nurse.get(`/api/patients/${h1.patient_id}/history`)).data;
