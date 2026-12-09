@@ -25,6 +25,7 @@ Calm clinical interface for hospital staff. Operate mode: scanability and precis
 | `--blue`, `--blue-dark`, `--blue-soft` | `#005ea8`, `#004477`, `#e8f2fa` | Primary action, links, focus |
 | `--green`, `--green-dark`, `--green-soft` | `#147d64`, `#0c5c49`, `#e8f5f0` | Available, success |
 | `--amber`, `--amber-dark`, `--amber-soft` | `#8a5700`, `#674100`, `#fff3d6` | Near full |
+| `--orange`, `--orange-dark`, `--orange-soft` | `#b54708`, `#7a2e0e`, `#fff0e0` | Contagious / Infectious condition |
 | `--red`, `--red-dark`, `--red-soft` | `#b42318`, `#861c14`, `#fcebea` | Full, isolation, contagion, errors |
 
 Text on tinted badges uses the `-dark` variant on the `-soft` background (all above 7:1).
@@ -56,6 +57,7 @@ All numbers use `font-variant-numeric: tabular-nums` (set on `body`).
 - **Status badge**: pill with icon and word: Available, Near full, Full, Maintenance, Admitted, Discharged, Active.
 - **Contagion badge**: red pill with virus icon and the word Contagious.
 - **Admit modal**: solid panel, solid dimmed backdrop (no blur). Stepper: numbered circles for Step 1 (room) and Step 2 (bed) with a connector. `#bed_id` stays disabled until a room is chosen. `#modal-error` is an alert with a warning glyph and text. The contagious checkbox sits in a red-soft panel.
+- **Condition fieldset** (`.cond`, built by `conditionFieldset` and `wireCondition` in `docs/app.js`, shared by Register Patient and Move Patient): three checkbox cards, each with a round icon and a text label: Stable Condition (green, check), Contagious / Infectious Condition (orange, biohazard), Critical Condition (red, cross). Tokens `--cond-main`, `--cond-dark`, `--cond-soft`, `--cond-border` per variant; label text is the `-dark` color on the `-soft` fill (all above 7:1), icon glyph is white on the main color. Checked cards gain a 2px inner ring. Disabled cards use the dashed hatch of locked fields. Stable excludes the other two; Contagious and Critical combine; nothing is preselected. Error: `field-error` text and `aria-invalid` on the fieldset.
 - **Toast**: glass chrome, left border and glyph per kind (check for ok, warning for error), plus text.
 - **Hero**: static CSS radial gradient mesh (three radial gradients, masked to fade at the edges) behind the landing hero only. The snapshot card stays solid.
 

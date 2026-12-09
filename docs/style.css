@@ -16,6 +16,9 @@
   --green: #147d64;
   --green-dark: #0c5c49;
   --green-soft: #e8f5f0;
+  --orange: #b54708;
+  --orange-dark: #7a2e0e;
+  --orange-soft: #fff0e0;
   --red: #b42318;
   --red-dark: #861c14;
   --red-soft: #fcebea;
@@ -732,3 +735,23 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
   .filter-row .push { margin-left: 0; width: 100%; }
   .user-box { width: 100%; justify-content: space-between; }
 }
+
+/* Condition component: Stable (green), Contagious / Infectious (orange), Critical (red). Icon and text, never color alone. */
+.cond { margin: 0; padding: 0; border: 0; min-width: 0; }
+.cond legend { padding: 0; margin-bottom: .5rem; color: var(--ink); font-size: var(--fs-sm); font-weight: 600; }
+.cond-grid { display: grid; gap: .6rem; }
+.cond-option { display: flex; align-items: flex-start; gap: .65rem; min-height: var(--touch); padding: .65rem .8rem; border: 2px solid var(--cond-border); border-radius: var(--r-md); background: var(--cond-soft); color: var(--cond-dark); cursor: pointer; }
+.cond-option input { flex: 0 0 auto; width: 1.25rem; height: 1.25rem; margin: .15rem 0 0; accent-color: var(--cond-main); }
+.cond-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: 999px; background: var(--cond-main); color: #fff; font-size: .85rem; font-weight: 700; line-height: 1; }
+.cond-text { display: flex; flex-direction: column; font-weight: 600; font-size: var(--fs-sm); }
+.cond-text small { color: var(--cond-dark); font-weight: 400; font-size: .8rem; }
+.cond-option--stable { --cond-main: var(--green); --cond-dark: var(--green-dark); --cond-soft: var(--green-soft); --cond-border: #8fc4b2; }
+.cond-option--contagious { --cond-main: var(--orange); --cond-dark: var(--orange-dark); --cond-soft: var(--orange-soft); --cond-border: #e0a56b; }
+.cond-option--critical { --cond-main: var(--red); --cond-dark: var(--red-dark); --cond-soft: var(--red-soft); --cond-border: #dc9690; }
+.cond-option:has(input:checked) { box-shadow: inset 0 0 0 2px var(--cond-main); border-color: var(--cond-main); }
+.cond-option:has(input:disabled) { background: repeating-linear-gradient(135deg, #eef2f0, #eef2f0 6px, #e6ebe8 6px, #e6ebe8 12px); border-style: dashed; border-color: var(--line-strong); color: #4a5852; cursor: not-allowed; }
+.cond-option:has(input:disabled) .cond-icon { background: #5d6b65; }
+.cond-option:has(input:disabled) small { color: #4a5852; }
+.cond[aria-invalid="true"] { outline: 2px solid var(--red); outline-offset: 4px; border-radius: var(--r-md); }
+.metric__unit { font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0; color: var(--muted); }
+@media (min-width: 640px) { .cond-grid { grid-template-columns: repeat(3, 1fr); } }

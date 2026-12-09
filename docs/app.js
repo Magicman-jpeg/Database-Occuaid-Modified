@@ -8,12 +8,12 @@
 const ROLES = {
   admitting_staff: 'Admitting Staff',
   supervisor_nurse: 'Supervisor Nurse',
-  hospital_admin: 'Hospital Admin',
+  hospital_admin: 'Admin Officer',
 };
 const WELCOME = {
   admitting_staff: 'Admitting Staff',
   supervisor_nurse: 'Supervisor Nurse',
-  hospital_admin: 'Hospital Administrator',
+  hospital_admin: 'Administrative Officer',
 };
 const LOCK_USER_KEY = 'occuaid_lock_user';
 const ROUTES = {
@@ -448,6 +448,57 @@ function validateRegistration(v) {
   return e;
 }
 
+// ------------------------------------------------------------------ condition component
+
+/** The one condition control used by Register Patient and Move Patient. Three checkboxes with icon and text:
+    Stable (green), Contagious / Infectious (orange), Critical (red). Rules live in wireCondition. */
+function conditionFieldset(flags, legend) {
+  const f = flags || {};
+  const opt = (key, cls, icon, title, hint) => `
+    <label class="cond-option cond-option--${cls}">
+      <input type="checkbox" name="${key}" data-cond-input="${key}" ${f[key] ? 'checked' : ''} />
+      <span class="cond-icon" aria-hidden="true">${icon}</span>
+      <span class="cond-text"><span class="cond-title">${title}</span><small>${hint}</small></span>
+    </label>`;
+  return `<fieldset class="cond" name="condition" tabindex="-1" data-condition>
+    <legend>${esc(legend || 'Patient condition')}</legend>
+    <div class="cond-grid">
+      ${opt('is_stable', 'stable', '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>', 'Stable Condition', 'Routine care. Clears the other two.')}
+      ${opt('is_contagious', 'contagious', '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="9"/><path d="M12 3v6M12 15v6M3 12h6M15 12h6"/></svg>', 'Contagious / Infectious Condition', 'Can be combined with Critical.')}
+      ${opt('is_critical', 'critical', '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M12 4v16M4 12h16"/></svg>', 'Critical Condition', 'Can be combined with Contagious.')}
+    </div>
+    ${errSlot('condition')}
+  </fieldset>`;
+}
+
+/** Applies the exclusion rules. Stable checked: the two flags are cleared and disabled. Either flag checked: Stable is
+    cleared and disabled. Both flags can be on together. Nothing checked: all three are enabled and none is chosen. */
+function wireCondition(root, onChange) {
+  const set = $('[data-condition]', root);
+  const st = $('[name="is_stable"]', set);
+  const co = $('[name="is_contagious"]', set);
+  const cr = $('[name="is_critical"]', set);
+  const apply = (changed) => {
+    if (changed === st && st.checked) { co.checked = false; cr.checked = false; }
+    if ((changed === co || changed === cr) && (co.checked || cr.checked)) st.checked = false;
+    st.disabled = co.checked || cr.checked;
+    co.disabled = st.checked;
+    cr.disabled = st.checked;
+    set.removeAttribute('aria-invalid');
+  };
+  set.addEventListener('change', (e) => {
+    apply(e.target);
+    $('[data-err="condition"]', set).hidden = true;
+    if (onChange) onChange(api_.get());
+  });
+  const api_ = {
+    get: () => ({ is_stable: st.checked, is_contagious: co.checked, is_critical: cr.checked }),
+    chosen: () => st.checked || co.checked || cr.checked,
+  };
+  apply(null);
+  return api_;
+}
+
 function registerPatientDialog(onDone) {
   const dlg = openDialog({
     title: 'Register Patient',
@@ -465,10 +516,7 @@ function registerPatientDialog(onDone) {
           </label>
         </div>
         <label class="field-label">Contact number<input class="field-control" name="contact_number" inputmode="tel" autocomplete="off" placeholder="09171234567" required />${errSlot('contact_number')}</label>
-        <div class="contagion-panel">
-          <label class="checkbox-row"><input type="checkbox" name="is_contagious" /><span>Contagious or infectious<span class="field-hint">Isolation or Private rooms are advised.</span></span></label>
-        </div>
-        <label class="check-line"><input type="checkbox" name="is_critical" /><span>Critical condition<small>An ICU room is advised.</small></span></label>
+        ${conditionFieldset(null, 'Patient condition')}
         <div class="form-actions">
           <button type="button" class="button button--secondary" data-cancel>Cancel</button>
           <button type="submit" class="button button--primary" id="reg-submit">Register Patient</button>
@@ -476,6 +524,7 @@ function registerPatientDialog(onDone) {
       </form>`,
   });
   const form = $('#reg-form', dlg.panel);
+  const cond = wireCondition(form);
   const submit = $('#reg-submit', dlg.panel);
   let confirmDup = false;
   const resetConfirm = () => {
@@ -494,13 +543,14 @@ function registerPatientDialog(onDone) {
       sex: form.sex.value, contact_number: form.contact_number.value,
     };
     const errors = validateRegistration(values);
+    if (!cond.chosen()) errors.condition = 'Select Stable, Contagious / Infectious, Critical, or both of the last two.';
     setAlert(form, 'err', '');
     setFieldErrors(form, errors);
     if (Object.keys(errors).length) return;
     const body = {
       ...values,
       first_name: values.first_name.trim(), last_name: values.last_name.trim(), contact_number: values.contact_number.trim(),
-      is_contagious: form.is_contagious.checked, is_critical: form.is_critical.checked,
+      ...cond.get(),
     };
     if (confirmDup) body.confirm_duplicate = true;
     setPending(submit, true, 'Registering...');
@@ -541,17 +591,18 @@ function placementDialog(row, mode, onDone) {
       <dl class="dl">
         <dt>Patient</dt><dd>${esc(fullName(row))}</dd>
         <dt>Age and sex</dt><dd>${esc(row.age)}, ${esc(row.sex)}</dd>
-        <dt>Flags</dt><dd>${row.is_contagious ? 'Contagious' : 'Not contagious'}, ${row.is_critical ? 'Critical' : 'Not critical'}</dd>
+        <dt>${moving ? 'Saved condition' : 'Condition'}</dt><dd>${esc(conditionLabel(row))}</dd>
         ${moving ? `<dt>Current</dt><dd>Room ${esc(row.room_number)}, Bed ${esc(row.bed_number)}</dd>` : ''}
       </dl>
       <form id="place-form" class="form-stack" novalidate>
         <div data-alert></div>
+        ${moving ? conditionFieldset({ is_stable: !row.is_contagious && !row.is_critical, is_contagious: !!row.is_contagious, is_critical: !!row.is_critical }, 'Step 1. Reassess condition') : ''}
         <fieldset class="form-fieldset">
-          <legend>Step 1. Choose a room</legend>
+          <legend>${moving ? 'Step 2. Choose a room' : 'Step 1. Choose a room'}</legend>
           <div class="option-list" id="room-options"><p class="empty-note">Loading rooms...</p></div>
           ${errSlot('room_id')}
         </fieldset>
-        <label class="field-label">Step 2. Choose a vacant bed
+        <label class="field-label">${moving ? 'Step 3' : 'Step 2'}. Choose a vacant bed
           <select class="field-control" name="bed_id" id="bed-select" disabled><option value="">Select a room first</option></select>
           ${errSlot('bed_id')}
         </label>
@@ -569,6 +620,8 @@ function placementDialog(row, mode, onDone) {
   const idleLabel = moving ? 'Move Patient' : 'Assign Room';
   let rooms = [];
   let confirmCodes = null;
+  let loadSeq = 0;
+  const cond = moving ? wireCondition(form, () => { resetConfirm(); setAlert(form, 'err', ''); loadRooms(selectedRoom() && selectedRoom().id); }) : null;
   $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
 
   const selectedRoom = () => {
@@ -591,12 +644,26 @@ function placementDialog(row, mode, onDone) {
       ? `<p class="alert alert--warn"><strong>Heads up for this room.</strong> You will be asked to confirm.</p>` : '';
   };
   async function loadRooms(keepChoice) {
-    const r = await api('GET', `/api/rooms/eligible?admission_id=${row.admission_id}`);
-    if (r.handled) { dlg.close(false); return; }
     const box = $('#room-options', dlg.panel);
+    const seq = ++loadSeq;
+    let q = `admission_id=${row.admission_id}`;
+    if (moving) {
+      if (!cond.chosen()) {
+        rooms = [];
+        box.innerHTML = '<p class="empty-note">Select the patient\'s current condition to see eligible rooms.</p>';
+        $('#room-policy', dlg.panel).innerHTML = '';
+        syncBeds();
+        return;
+      }
+      const c = cond.get();
+      q += `&is_stable=${c.is_stable}&is_contagious=${c.is_contagious}&is_critical=${c.is_critical}`;
+    }
+    const r = await api('GET', `/api/rooms/eligible?${q}`);
+    if (seq !== loadSeq) return;
+    if (r.handled) { dlg.close(false); return; }
     if (r.status !== 200) { box.innerHTML = ''; setAlert(form, 'err', esc(errMsg(r))); return; }
     rooms = r.data;
-    $('#room-policy', dlg.panel).innerHTML = `<p class="modal-help">${esc(policyNote(row))}</p>`;
+    $('#room-policy', dlg.panel).innerHTML = `<p class="modal-help">${esc(policyNote({ ...row, ...(moving ? cond.get() : {}) }))}</p>`;
     if (!rooms.length) { box.innerHTML = '<p class="empty-note">No room has a vacant bed right now.</p>'; syncBeds(); return; }
     const prev = keepChoice;
     box.innerHTML = rooms.map((room) => `
@@ -616,10 +683,11 @@ function placementDialog(row, mode, onDone) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (submit.disabled) return;
+    if (moving && !cond.chosen()) { setFieldErrors(form, { condition: 'Select the patient\'s current condition first.' }); return; }
     const room = selectedRoom();
     if (!room) { setFieldErrors(form, { room_id: 'Select a room first.' }); return; }
     if (!bedSel.value) { setFieldErrors(form, { bed_id: 'Select a vacant bed in the room.' }); return; }
-    const body = { room_id: room.id, bed_id: Number(bedSel.value) };
+    const body = { room_id: room.id, bed_id: Number(bedSel.value), ...(moving ? cond.get() : {}) };
     if (confirmCodes) { body.confirm_warnings = true; body.warning_codes = confirmCodes; }
     setPending(submit, true, 'Saving...');
     const r = await api('POST', `/api/admissions/${row.admission_id}/${moving ? 'move' : 'assign'}`, body);
@@ -675,12 +743,19 @@ function dischargeDialog(row, onDone) {
 
 /** Plain-language list of the room groups a patient may and may not be placed in. Mirrors the backend policy. */
 function policyNote(p) {
-  if (p.is_contagious && p.is_critical) {
-    return 'Contagious and critical: only Isolation, ICU and Private rooms are listed. Nothing is chosen for you, and ICU or Isolation will ask you to confirm. Wards and Semi-Private rooms are not allowed.';
-  }
-  if (p.is_contagious) return 'Contagious: only Isolation and Private rooms are listed. ICU, Semi-Private and ward rooms are not allowed.';
-  if (p.is_critical) return 'Critical: only ICU and Private rooms are listed. Isolation, Semi-Private and ward rooms are not allowed.';
-  return `Not contagious or critical: Private, Semi-Private and ${p.sex === 'Female' ? 'female' : 'male'} ward rooms are listed. ICU, Isolation and the ${p.sex === 'Female' ? 'male' : 'female'} wards are not allowed.`;
+  if (p.is_contagious && p.is_critical) return 'Contagious and critical: only single ICU and Private rooms are listed. Nothing is chosen for you.';
+  if (p.is_contagious) return 'Contagious: only Isolation and Private rooms are listed.';
+  if (p.is_critical) return 'Critical: only three-bed ICU and Private rooms are listed.';
+  const sex = p.sex === 'Female' ? 'female' : 'male';
+  return `Stable: Private, Semi-Private and ${sex} ward rooms are listed${Number(p.age) <= 18 ? ` (${sex} kids ward included)` : ''}. ICU, Isolation and the ${p.sex === 'Female' ? 'male' : 'female'} wards are not allowed.`;
+}
+
+/** Text for a saved condition: Stable, Contagious / Infectious, Critical, or both flags. */
+function conditionLabel(x) {
+  if (x.is_contagious && x.is_critical) return 'Contagious / Infectious and Critical';
+  if (x.is_contagious) return 'Contagious / Infectious';
+  if (x.is_critical) return 'Critical';
+  return 'Stable';
 }
 
 const HISTORY_STATUS = { AWAITING_PLACEMENT: 'Awaiting placement', ADMITTED: 'Active', DISCHARGED: 'Discharged' };
@@ -709,7 +784,7 @@ async function historyDialog(patient) {
       <dt>Room number</dt><dd>${dash(e.room_number)}</dd>
       <dt>Bed number</dt><dd>${dash(e.bed_number)}</dd>
       <dt>Placed</dt><dd>${dash(e.placed_at)}</dd>
-      <dt>Previous placements</dt><dd>${e.previous_placements.length ? e.previous_placements.map((x) => `Room ${esc(x.room_number)} (${esc(x.room_type)}), Bed ${esc(x.bed_number)}, ${esc(x.placed_at)} to ${dash(x.ended_at)}`).join('<br>') : 'None'}</dd>
+      <dt>Previous placements</dt><dd>${e.previous_placements.length ? e.previous_placements.map((x) => `Room ${esc(x.room_number)} (${esc(x.room_type)}), Bed ${esc(x.bed_number)}${x.condition ? ', ' + esc(x.condition) : ''}, ${esc(x.placed_at)} to ${dash(x.ended_at)}`).join('<br>') : 'None'}</dd>
       <dt>Times moved</dt><dd>${esc(e.move_count)}</dd>
       <dt>Discharged</dt><dd>${dash(e.discharged_at)}</dd>
     </dl></li>`).join('')}</ol>`;
@@ -725,8 +800,7 @@ async function detailsDialog(row) {
         <dt>Birth date</dt><dd>${esc(row.birth_date)} (age ${esc(row.age)})</dd>
         <dt>Sex</dt><dd>${esc(row.sex)}</dd>
         <dt>Contact</dt><dd>${esc(row.contact_number)}</dd>
-        <dt>Contagious</dt><dd>${yesNo(row.is_contagious)}</dd>
-        <dt>Critical</dt><dd>${yesNo(row.is_critical)}</dd>
+        <dt>Condition</dt><dd>${esc(conditionLabel(row))}</dd>
         <dt>Status</dt><dd>${patientStatusBadge(row.status)}</dd>
         <dt>Current room</dt><dd>${row.room_number ? esc(row.room_number) : 'Not Assigned'}</dd>
         <dt>Current bed</dt><dd>${row.bed_number ? esc(row.bed_number) : 'Not Assigned'}</dd>
@@ -743,7 +817,7 @@ async function detailsDialog(row) {
   if (!list) return;
   if (r.status !== 200) { list.innerHTML = `<li>${esc(errMsg(r))}</li>`; return; }
   const label = { AWAITING_PLACEMENT: 'Awaiting placement', ACTIVE: 'Active', MOVED: 'Moved', DISCHARGED: 'Discharged' };
-  list.innerHTML = r.data.map((p) => `<li><strong>${esc(label[p.status] || p.status)}</strong>${p.room_number ? ` in Room ${esc(p.room_number)}, Bed ${esc(p.bed_number)}` : ''}<br>
+  list.innerHTML = r.data.map((p) => `<li><strong>${esc(label[p.status] || p.status)}</strong>${p.room_number ? ` in Room ${esc(p.room_number)}, Bed ${esc(p.bed_number)}` : ''}${p.condition ? `, condition: ${esc(p.condition)}` : ''}<br>
     <span class="subtle">${esc(p.placed_at)}${p.ended_at ? ' to ' + esc(p.ended_at) : ''}</span></li>`).join('') || '<li>No placements yet.</li>';
 }
 
@@ -777,6 +851,7 @@ VIEWS.home = (main, token) => {
     ['Total Rooms', 'total_rooms', 'blue'], ['Total Beds', 'total_beds', 'blue'], ['Occupied', 'occupied_beds', 'red'],
     ['Available', 'available_beds', 'green'], ['Under Maintenance', 'maintenance_rooms', ''], ['Awaiting Placement', 'awaiting_placement', 'amber'],
   ];
+  if (state.user.role === 'admitting_staff') [tiles[3], tiles[4]] = [tiles[4], tiles[3]];
   const view = {
     async refresh() {
       const r = await api('GET', '/api/summary');
@@ -786,7 +861,7 @@ VIEWS.home = (main, token) => {
       box.innerHTML = tiles.map(([label, key, tone], i) => `
         <div class="metric-card metric--${tone === 'amber' ? 'blue' : tone} ${tone === 'amber' ? 'metric-card--amber' : ''}">
           <div class="metric__top"><p class="metric__label">${esc(label)}</p><span class="metric__index" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span></div>
-          <p class="metric__value">${esc(r.data[key])}</p>
+          <p class="metric__value">${esc(r.data[key])}${key === 'maintenance_rooms' ? ` <span class="metric__unit">${Number(r.data[key]) === 1 ? 'Room' : 'Rooms'}</span>` : ''}</p>
         </div>`).join('');
     },
   };

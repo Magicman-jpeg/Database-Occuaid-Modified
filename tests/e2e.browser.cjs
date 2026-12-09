@@ -16,7 +16,7 @@ const { chromium } = require(CORE);
 
 const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
 const ACCOUNTS = {};
-for (const m of readme.matchAll(/\|\s*([A-Za-z ]+?)\s*\|\s*`(admitting|supervisor|admin)`\s*\|\s*`([^`]+)`\s*\|/g)) ACCOUNTS[m[2]] = m[3];
+for (const m of readme.matchAll(/\|\s*([^|]+?)\s*\|\s*`(admitting|supervisor|admin)`\s*\|\s*`([^`]+)`\s*\|/g)) ACCOUNTS[m[2]] = m[3];
 const USERS = { admitting: 'admitting', nurse: 'supervisor', admin: 'admin' };
 
 const results = [];
@@ -66,8 +66,10 @@ const go = async (page, route) => {
 async function metrics(page) {
   await go(page, 'home');
   await page.waitForSelector('.metric-card .metric__value');
-  return page.$$eval('.metric-card', (cs) => Object.fromEntries(cs.map((c) => [c.querySelector('.metric__label').textContent.trim(), c.querySelector('.metric__value').textContent.trim()])));
+  return page.$$eval('.metric-card', (cs) => Object.fromEntries(cs.map((c) => [c.querySelector('.metric__label').textContent.trim(), c.querySelector('.metric__value').textContent.replace(/\s*Rooms?$/, '').trim()])));
 }
+const cardOrder = (page) => page.$$eval('.metric-card .metric__label', (ls) => ls.map((l) => l.textContent.trim()));
+const cardValueText = (page, label) => page.$$eval('.metric-card', (cs, l) => (cs.find((c) => c.querySelector('.metric__label').textContent.trim() === l) || { querySelector: () => ({ textContent: '' }) }).querySelector('.metric__value').textContent.replace(/\s+/g, ' ').trim(), label);
 async function capacity(page) {
   await go(page, 'capacity');
   await page.waitForSelector('.room-card');
@@ -99,8 +101,9 @@ async function register(page, p) {
   await page.fill('[name=birth_date]', p.birth);
   await page.selectOption('[name=sex]', p.sex);
   await page.fill('[name=contact_number]', p.contact);
-  if (p.contagious) await page.check('[name=is_contagious]');
-  if (p.critical) await page.check('[name=is_critical]');
+  if (p.contagious) await page.check('#reg-form [name=is_contagious]');
+  if (p.critical) await page.check('#reg-form [name=is_critical]');
+  if (!p.contagious && !p.critical && !p.noCondition) await page.check('#reg-form [name=is_stable]');
   await page.click('#reg-submit');
 }
 async function registerOk(page, p) {
@@ -277,7 +280,7 @@ async function assertBlank(role, label) {
     await adm.click('#reg-btn');
     await adm.click('#reg-submit');
     const errs = await adm.$$eval('.field-error:not([hidden])', (e) => e.map((x) => x.textContent));
-    check('empty registration shows field errors', errs.length >= 5, JSON.stringify(errs));
+    check('empty registration shows field errors, including the condition', errs.length >= 6 && errs.some((x) => /Stable/.test(x)), JSON.stringify(errs));
     await adm.fill('[name=first_name]', 'Ok');
     await adm.fill('[name=last_name]', 'Name9');
     await adm.fill('[name=birth_date]', '2090-01-01');
@@ -298,6 +301,7 @@ async function assertBlank(role, label) {
     await adm.click('#reg-btn');
     await adm.fill('[name=first_name]', P.anna.first); await adm.fill('[name=last_name]', P.anna.last);
     await adm.fill('[name=birth_date]', P.anna.birth); await adm.selectOption('[name=sex]', 'Female'); await adm.fill('[name=contact_number]', P.anna.contact);
+    await adm.check('#reg-form [name=is_stable]');
     await adm.click('#reg-submit');
     await adm.waitForSelector('.alert--err');
     check('registering a patient with an open admission is blocked', /open admission/.test(await adm.textContent('.alert--err')));
@@ -342,23 +346,16 @@ async function assertBlank(role, label) {
     await nurse.keyboard.press('Escape');
     await openAssign(nurse, 'Dina Both');
     const dRooms = await roomOptions(nurse);
-    check('contagious and critical: Isolation, ICU and Private only, none preselected', dRooms.every((r) => /^(ISO|ICU|PVT)-/.test(r)) && dRooms.some((r) => /^ISO-/.test(r)) && dRooms.some((r) => /^ICU-/.test(r)) && (await nurse.locator('#room-options input:checked').count()) === 0, dRooms.join(','));
+    check('contagious and critical: single ICU and Private only, none preselected', dRooms.every((r) => /^(ICU-S|PVT)/.test(r)) && dRooms.some((r) => /^ICU-S/.test(r)) && !dRooms.some((r) => /^(ISO|ICU-T)/.test(r)) && (await nurse.locator('#room-options input:checked').count()) === 0, dRooms.join(','));
     await pickRoomBed(nurse, 'ICU-S1');
     await nurse.click('#place-submit');
-    await nurse.waitForSelector('#room-warn .alert--warn strong');
-    const warn = await nurse.textContent('#room-warn');
-    check('contagious and critical in ICU asks to confirm with a warning', /review/i.test(warn), warn);
-    check('confirm button reads Confirm and place anyway', /Confirm and place anyway/.test(await nurse.textContent('#place-submit')));
-    await nurse.click('#place-submit');
     await nurse.waitForSelector('#place-form', { state: 'detached' });
-    check('after confirmation the patient is Admitted in ICU-S1', (await patientRows(nurse)).some((r) => /Dina Both/.test(r) && /Admitted/.test(r) && /ICU-S1/.test(r)));
+    check('both flags are placed in ICU-S1 without a warning', (await patientRows(nurse)).some((r) => /Dina Both/.test(r) && /Admitted/.test(r) && /ICU-S1/.test(r)));
 
-    // child to the adult ward shows a warning
+    // stable child: general and kid wards, never a warning for the adult ward
     await openAssign(nurse, 'Kiko Younger');
-    await pickRoomBed(nurse, 'MW-1');
-    await nurse.click('#place-submit');
-    await nurse.waitForSelector('#room-warn .alert--warn strong');
-    check('a 8 year old boy in the Male Ward needs confirmation (age warning)', /Boy Kid Ward/.test(await nurse.textContent('#room-warn')) || /age/i.test(await nurse.textContent('#room-warn')));
+    const kidRooms = await roomOptions(nurse);
+    check('stable 8 year old boy: Boy Kid Ward and Male Ward listed, girl wards blocked', kidRooms.some((r) => /^BW-/.test(r)) && kidRooms.some((r) => /^MW-/.test(r)) && !kidRooms.some((r) => /^(GW|FW)-/.test(r)), kidRooms.join(','));
     await nurse.keyboard.press('Escape');
 
     // move and discharge
@@ -391,6 +388,7 @@ async function assertBlank(role, label) {
     await adm.click('#reg-btn');
     await adm.fill('[name=first_name]', P.ben.first); await adm.fill('[name=last_name]', P.ben.last);
     await adm.fill('[name=birth_date]', P.ben.birth); await adm.selectOption('[name=sex]', 'Male'); await adm.fill('[name=contact_number]', P.ben.contact);
+    await adm.check('#reg-form [name=is_stable]');
     await adm.click('#reg-submit');
     await adm.waitForSelector('.alert--warn');
     check('duplicate detection: discharged patient re-registered shows the possible duplicate warning', /Possible duplicate/.test(await adm.textContent('.alert--warn')) && /Confirm and register/.test(await adm.textContent('#reg-submit')));
@@ -473,6 +471,240 @@ async function assertBlank(role, label) {
     check('second tab stayed signed in', (await nurseTab.locator('#user-name').count()) === 1);
     await shot(nurseTab, 'two-tab-after-reset');
     await nurseTab.close(); await adminTab.close();
+  });
+
+  // ---------------------------------------------------------------- 5. three-state condition component, transfer reassessment, kid wards, rename, cards
+  const condStates = (page, scope) => page.$$eval(`${scope} [data-cond-input]`, (is) => Object.fromEntries(is.map((i) => [i.name, { c: i.checked, d: i.disabled }])));
+  const lum = (rgb) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]); };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  const rgbOf = (c) => (c.match(/[\d.]+/g) || []).slice(0, 3).map(Number);
+  const same = (st, want) => ['is_stable', 'is_contagious', 'is_critical'].every((k, i) => st[k].c === want[i][0] && st[k].d === want[i][1]);
+  const yearsAgo = (n) => { const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()).split('-').map(Number); return new Date(Date.UTC(y - n, m - 1, d - 1)).toISOString().slice(0, 10); };
+  const apiCall = (page, method, url, body) => page.evaluate(([m, u, b]) => api(m, u, b).then((r) => ({ status: r.status, data: r.data })), [method, url, body]);
+  const idsFor = async (page, first) => {
+    const r = await apiCall(page, 'GET', '/api/patients');
+    const row = r.data.find((x) => x.first_name === first);
+    return row ? row.admission_id : null;
+  };
+  const roomsWait = (page, pred) => page.waitForFunction((src) => {
+    const names = Array.from(document.querySelectorAll('#room-options label.option strong')).map((x) => x.textContent.replace('Room ', '').trim());
+    return new Function('names', 'return ' + src)(names);
+  }, pred);
+
+  await group('S5 condition component', async () => {
+    const adm = await session('admitting');
+    await go(adm, 'patients');
+    await adm.click('#reg-btn');
+    await adm.waitForSelector('#reg-form');
+    const S = '#reg-form';
+    check('register: three checkboxes, none selected, none disabled', same(await condStates(adm, S), [[false, false], [false, false], [false, false]]));
+    const labels = await adm.$$eval(`${S} .cond-option`, (os) => os.map((o) => ({ text: o.textContent.replace(/\s+/g, ' ').trim(), icon: o.querySelector('.cond-icon svg path, .cond-icon svg circle') ? 'svg' : '', bg: getComputedStyle(o.querySelector('.cond-icon')).backgroundColor, fg: getComputedStyle(o.querySelector('.cond-title')).color, fill: getComputedStyle(o).backgroundColor })));
+    check('labels read Stable Condition, Contagious / Infectious Condition, Critical Condition with an icon each', /Stable Condition/.test(labels[0].text) && /Contagious \/ Infectious Condition/.test(labels[1].text) && /Critical Condition/.test(labels[2].text) && labels.every((l) => l.icon.length > 0), JSON.stringify(labels));
+    const [g, o, r] = labels.map((l) => rgbOf(l.bg));
+    check('computed colors: Stable green, Contagious orange, Critical red', g[1] > g[0] && g[1] > g[2] && o[0] > o[1] && o[1] > o[2] && o[0] - o[2] > 100 && o[1] > 50 && r[0] > 150 && r[1] < 60 && r[2] < 60, JSON.stringify([g, o, r]));
+    check('label text has AA contrast on every option fill (4.5:1)', labels.every((l) => ratio(rgbOf(l.fg), rgbOf(l.fill)) >= 4.5), JSON.stringify(labels.map((l) => ratio(rgbOf(l.fg), rgbOf(l.fill)).toFixed(1))));
+    check('icon glyph has AA contrast on its badge (white on color)', labels.every((l) => ratio([255, 255, 255], rgbOf(l.bg)) >= 4.5), JSON.stringify(labels.map((l) => ratio([255, 255, 255], rgbOf(l.bg)).toFixed(1))));
+    await shot(adm, 'condition-default');
+    await adm.check(`${S} [name=is_stable]`);
+    check('Stable checked: Contagious and Critical are unchecked and disabled', same(await condStates(adm, S), [[true, false], [false, true], [false, true]]));
+    await shot(adm, 'condition-stable');
+    await adm.uncheck(`${S} [name=is_stable]`);
+    check('Stable unchecked: all enabled, nothing auto-selected', same(await condStates(adm, S), [[false, false], [false, false], [false, false]]));
+    await adm.check(`${S} [name=is_contagious]`);
+    check('Contagious checked: Stable unchecked and disabled, Critical enabled', same(await condStates(adm, S), [[false, true], [true, false], [false, false]]));
+    await adm.check(`${S} [name=is_critical]`);
+    check('Contagious and Critical together: both stay checked, Stable disabled', same(await condStates(adm, S), [[false, true], [true, false], [true, false]]));
+    await shot(adm, 'condition-both');
+    await adm.uncheck(`${S} [name=is_contagious]`);
+    check('unchecking Contagious keeps Critical checked and Stable disabled', same(await condStates(adm, S), [[false, true], [false, false], [true, false]]));
+    await adm.uncheck(`${S} [name=is_critical]`);
+    check('both flags unchecked: Stable enabled again and not auto-selected', same(await condStates(adm, S), [[false, false], [false, false], [false, false]]));
+    await adm.check(`${S} [name=is_critical]`);
+    await adm.uncheck(`${S} [name=is_critical]`);
+
+    await adm.fill('[name=first_name]', 'Eve'); await adm.fill('[name=last_name]', 'Both');
+    await adm.fill('[name=birth_date]', '1991-01-01'); await adm.selectOption('[name=sex]', 'Female'); await adm.fill('[name=contact_number]', '09171110010');
+    await adm.click('#reg-submit');
+    const cerr = await adm.$eval(`${S} [data-err="condition"]`, (e) => ({ hidden: e.hidden, text: e.textContent }));
+    check('nothing selected blocks submit with an inline error and aria-invalid', !cerr.hidden && /Stable/.test(cerr.text) && (await adm.getAttribute(`${S} [data-condition]`, 'aria-invalid')) === 'true' && (await adm.locator('#reg-form').count()) === 1, JSON.stringify(cerr));
+    await shot(adm, 'condition-error');
+    await adm.check(`${S} [name=is_contagious]`);
+    await adm.check(`${S} [name=is_critical]`);
+    await adm.click('#reg-submit');
+    await adm.waitForSelector('#reg-form', { state: 'detached' });
+    await adm.reload();
+    await adm.waitForSelector('#user-name');
+    await go(adm, 'patients');
+    await adm.locator('#pt-body tr', { hasText: 'Eve Both' }).locator('button[data-act="details"]').click();
+    await adm.waitForSelector('.modal-panel .dl');
+    check('both flags persist after a reload (details show the saved condition)', /Contagious \/ Infectious and Critical/.test(await adm.textContent('.modal-panel')));
+    await adm.keyboard.press('Escape');
+    // backend rejection through the same api layer the UI uses
+    const reg = { first_name: 'Forged', last_name: 'Body', birth_date: '1990-01-01', sex: 'Male', contact_number: '09171110011' };
+    const f1 = await apiCall(adm, 'POST', '/api/patients', { ...reg, is_stable: true, is_contagious: true, is_critical: false });
+    const f2 = await apiCall(adm, 'POST', '/api/patients', { ...reg, is_stable: false, is_contagious: false, is_critical: false });
+    check('backend rejects Stable together with a flag (422)', f1.status === 422 && f1.data.errors && f1.data.errors.condition, JSON.stringify(f1));
+    check('backend rejects nothing selected (422)', f2.status === 422 && f2.data.errors && f2.data.errors.condition, JSON.stringify(f2));
+    await adm.close();
+  });
+
+  await group('S5 transfer reassessment', async () => {
+    const adm = await session('admitting');
+    const nurse = await session('nurse');
+    const admin = await session('admin');
+    await go(adm, 'patients');
+    await registerOk(adm, { first: 'Stan', last: 'Stable', birth: '1990-04-04', sex: 'Male', contact: '09171110020' });
+    await registerOk(adm, { first: 'Fay', last: 'Filler', birth: '1990-04-05', sex: 'Female', contact: '09171110021' });
+    await assignTo(nurse, 'Stan Stable', 'SP-1');
+    await assignTo(nurse, 'Fay Filler', 'PVT-102');
+    await go(admin, 'rooms');
+    await admin.waitForSelector('#rm-body th');
+    const pvt103 = admin.locator('#rm-body tr', { has: admin.locator('th', { hasText: /^PVT-103$/ }) });
+    await pvt103.locator('button[data-act="maint"]').click();
+    await admin.waitForFunction(() => Array.from(document.querySelectorAll('#rm-body tr')).some((r) => /PVT-103/.test(r.textContent) && /Mark Available/.test(r.textContent)));
+
+    await openAssign(nurse, 'Stan Stable', 'move');
+    const M = '#place-form';
+    check('move: condition is asked first and prefilled Stable from the saved condition', same(await condStates(nurse, M), [[true, false], [false, true], [false, true]]));
+    check('move: the dialog uses the same component as registration', (await nurse.locator(`${M} fieldset.cond .cond-option`).count()) === 3 && /Reassess condition/.test(await nurse.textContent(`${M} legend`)));
+    const r1 = await roomOptions(nurse);
+    check('move, Stable: Private, Semi-Private and male ward only, no ICU or Isolation', r1.length > 0 && r1.every((x) => /^(PVT|SP|MW|BW)/.test(x)) && r1.some((x) => /^MW-/.test(x)), r1.join(','));
+    check('move: Full (PVT-102) and Under Maintenance (PVT-103) rooms are never listed', !r1.includes('PVT-102') && !r1.includes('PVT-103'), r1.join(','));
+    await shot(nurse, 'move-stable');
+    await nurse.uncheck(`${M} [name=is_stable]`);
+    await nurse.check(`${M} [name=is_critical]`);
+    await roomsWait(nurse, 'names.length > 0 && names.every((x) => /^(ICU-T|PVT)/.test(x))');
+    const r2 = await roomOptions(nurse);
+    check('move reassessed Critical: three-bed ICU and Private only', r2.some((x) => /^ICU-T/.test(x)) && r2.every((x) => /^(ICU-T|PVT)/.test(x)) && !r2.includes('PVT-102') && !r2.includes('PVT-103'), r2.join(','));
+    check('move Critical: Stable is unchecked and disabled', same(await condStates(nurse, M), [[false, true], [false, false], [true, false]]));
+    await shot(nurse, 'move-critical');
+    await nurse.check(`${M} [name=is_contagious]`);
+    await roomsWait(nurse, 'names.length > 0 && names.every((x) => /^(ICU-S|PVT)/.test(x))');
+    const r3 = await roomOptions(nurse);
+    check('move reassessed Contagious and Critical: single ICU and Private only', r3.some((x) => /^ICU-S/.test(x)) && r3.every((x) => /^(ICU-S|PVT)/.test(x)), r3.join(','));
+    check('move: both flags stay checked together', same(await condStates(nurse, M), [[false, true], [true, false], [true, false]]));
+    await nurse.uncheck(`${M} [name=is_critical]`);
+    await roomsWait(nurse, 'names.length > 0 && names.every((x) => /^(ISO|PVT)/.test(x))');
+    const r4 = await roomOptions(nurse);
+    check('move reassessed Contagious only: Isolation and Private only', r4.some((x) => /^ISO-/.test(x)) && r4.every((x) => /^(ISO|PVT)/.test(x)), r4.join(','));
+    await nurse.uncheck(`${M} [name=is_contagious]`);
+    await nurse.waitForFunction(() => !document.querySelector('#room-options label.option'));
+    check('move, nothing selected: Stable enabled and not selected, no rooms shown, submit disabled', same(await condStates(nurse, M), [[false, false], [false, false], [false, false]]) && (await nurse.$eval('#place-submit', (b) => b.disabled)) && (await nurse.$eval('#bed-select', (b) => b.disabled)) && /Select the patient/.test(await nurse.textContent('#room-options')));
+    await nurse.check(`${M} [name=is_contagious]`);
+    await roomsWait(nurse, 'names.length > 0 && names.every((x) => /^(ISO|PVT)/.test(x))');
+    await pickRoomBed(nurse, 'ISO-1');
+    await nurse.click('#place-submit');
+    await nurse.waitForSelector('#place-form', { state: 'detached' });
+    const rows = (await admissionRows(nurse)).filter((x) => /Stan Stable/.test(x));
+    check('move saved: one admission, Moved and Active, now in ISO-1', rows.length === 1 && /Moved/.test(rows[0]) && /Active/.test(rows[0]) && /ISO-1/.test(rows[0]), JSON.stringify(rows));
+    const pr = (await patientRows(nurse)).find((x) => /Stan Stable/.test(x)) || '';
+    check('move saved: admissions count stays 1 and the new condition shows (Contagious)', / 1(?:Move|View)/.test(pr) && /Contagious/.test(pr), pr);
+    await nurse.locator('#pt-body tr', { hasText: 'Stan Stable' }).locator('button[data-act="details"]').click();
+    await nurse.waitForFunction(() => /Moved/.test((document.querySelector('#hist') || {}).textContent || ''));
+    const det = await nurse.textContent('.modal-panel');
+    check('details: saved condition updated and placement history preserved with condition at each placement', /Condition\s*Contagious \/ Infectious/.test(det) && /Moved in Room SP-1/.test(det) && /Active in Room ISO-1/.test(det) && /condition: Contagious/.test(det) && /condition: Stable/.test(det), det.replace(/\s+/g, ' ').slice(0, 600));
+    await shot(nurse, 'details-history');
+    await nurse.keyboard.press('Escape');
+    await openAssign(nurse, 'Stan Stable', 'move');
+    check('move again: prefilled from the saved Contagious condition', same(await condStates(nurse, M), [[false, true], [true, false], [false, false]]));
+    await nurse.keyboard.press('Escape');
+
+    const adId = await idsFor(nurse, 'Stan');
+    const el = await apiCall(nurse, 'GET', `/api/rooms/eligible?admission_id=${adId}&is_stable=false&is_contagious=false&is_critical=true`);
+    const icu = el.data.find((x) => /^ICU-T/.test(x.room_number));
+    const bed = icu.beds.find((b) => !b.occupied);
+    const bad = await apiCall(nurse, 'POST', `/api/admissions/${adId}/move`, { room_id: icu.id, bed_id: bed.id, is_stable: false, is_contagious: true, is_critical: false });
+    check('forged move of a Contagious patient into an ICU is rejected (409 placement_blocked)', bad.status === 409 && bad.data.code === 'placement_blocked', JSON.stringify(bad));
+    const forged = await apiCall(nurse, 'POST', `/api/admissions/${adId}/move`, { room_id: icu.id, bed_id: bed.id, is_stable: true, is_contagious: true, is_critical: false });
+    check('forged move with Stable plus a flag is rejected (422)', forged.status === 422, JSON.stringify(forged));
+    const still = (await admissionRows(nurse)).find((x) => /Stan Stable/.test(x)) || '';
+    check('rejected moves leave the patient where they were', /ISO-1/.test(still), still);
+    await adm.close(); await nurse.close(); await admin.close();
+  });
+
+  await group('S5 kid ward age 18 versus 19 and sex', async () => {
+    const adm = await session('admitting');
+    const nurse = await session('nurse');
+    await go(adm, 'patients');
+    await registerOk(adm, { first: 'Kim', last: 'Eighteen', birth: yearsAgo(18), sex: 'Male', contact: '09171110030' });
+    await registerOk(adm, { first: 'Ken', last: 'Nineteen', birth: yearsAgo(19), sex: 'Male', contact: '09171110031' });
+    await registerOk(adm, { first: 'Gia', last: 'Eighteen', birth: yearsAgo(18), sex: 'Female', contact: '09171110032' });
+    await openAssign(nurse, 'Kim Eighteen');
+    const k18 = await roomOptions(nurse);
+    check('age 18 male: Boy Kid Ward listed, Girl Kid Ward and female ward blocked', k18.some((x) => /^BW-/.test(x)) && !k18.some((x) => /^(GW|FW)-/.test(x)), k18.join(','));
+    await nurse.keyboard.press('Escape');
+    await openAssign(nurse, 'Ken Nineteen');
+    const k19 = await roomOptions(nurse);
+    check('age 19 male: no kid ward listed, adult male ward still listed', !k19.some((x) => /^(BW|GW)-/.test(x)) && k19.some((x) => /^MW-/.test(x)), k19.join(','));
+    await nurse.keyboard.press('Escape');
+    await openAssign(nurse, 'Gia Eighteen');
+    const g18 = await roomOptions(nurse);
+    check('age 18 female: Girl Kid Ward listed, Boy Kid Ward and male ward blocked', g18.some((x) => /^GW-/.test(x)) && !g18.some((x) => /^(BW|MW)-/.test(x)), g18.join(','));
+    await nurse.keyboard.press('Escape');
+    const id18 = await idsFor(nurse, 'Kim');
+    const id19 = await idsFor(nurse, 'Ken');
+    const el = await apiCall(nurse, 'GET', `/api/rooms/eligible?admission_id=${id18}`);
+    const bw = el.data.find((x) => /^BW-/.test(x.room_number));
+    const forged = await apiCall(nurse, 'POST', `/api/admissions/${id19}/assign`, { room_id: bw.id, bed_id: bw.beds.find((b) => !b.occupied).id });
+    check('forged assignment of a 19 year old to the Boy Kid Ward is rejected (409 placement_blocked)', forged.status === 409 && forged.data.code === 'placement_blocked', JSON.stringify(forged));
+    await adm.close(); await nurse.close();
+  });
+
+  await group('S5 rename, cards and maintenance room count', async () => {
+    const texts = {};
+    for (const role of ['admitting', 'nurse', 'admin']) {
+      const page = await session(role);
+      await go(page, 'home');
+      texts[role] = { order: await cardOrder(page), body: await page.innerText('body'), badge: await page.textContent('#role-badge'), name: await page.textContent('#user-name') };
+      if (role === 'admin') {
+        await go(page, 'capacity');
+        texts.adminCap = await page.innerText('body');
+        await go(page, 'rooms');
+        texts.adminRooms = await page.innerText('body');
+        await shot(page, 'admin-officer-home');
+      }
+      if (role === 'admitting') await shot(page, 'admitting-cards');
+      await page.close();
+    }
+    const base = ['Total Rooms', 'Total Beds', 'Occupied', 'Available', 'Under Maintenance', 'Awaiting Placement'];
+    check('Admitting Staff cards: Under Maintenance and Available are swapped', JSON.stringify(texts.admitting.order) === JSON.stringify(['Total Rooms', 'Total Beds', 'Occupied', 'Under Maintenance', 'Available', 'Awaiting Placement']), texts.admitting.order.join(','));
+    check('Supervisor Nurse and Administrative Officer card order is unchanged', JSON.stringify(texts.nurse.order) === JSON.stringify(base) && JSON.stringify(texts.admin.order) === JSON.stringify(base), texts.nurse.order.join(',') + ' / ' + texts.admin.order.join(','));
+    check('welcome text reads "Welcome, Administrative Officer!"', /Welcome, Administrative Officer!/.test(texts.admin.body), texts.admin.body.slice(0, 120));
+    check('badge and profile show Administrative Officer (no Hospital Admin text anywhere)', /Admin(istrative)? Officer/.test(texts.admin.badge) && /Administrative Officer/.test(texts.admin.name + texts.admin.badge) && ![texts.admin.body, texts.adminCap, texts.adminRooms, texts.nurse.body, texts.admitting.body].some((t) => /Hospital Admin/i.test(t)), texts.admin.badge + '|' + texts.admin.name);
+    check('the Administrative Officer account still signs in with the same credentials (role badge present)', /Officer/.test(texts.admin.badge));
+    const login = await (await (MODE === 'static' ? sharedCtx : await newContext()).newPage());
+    await login.goto(BASE);
+    check('login page has no Hospital Admin text', !/Hospital Admin(istrator)?\b/.test(await login.innerText('body')));
+    await login.close();
+
+    const admin = await session('admin');
+    await go(admin, 'rooms');
+    await admin.waitForSelector('#rm-body th');
+    const toggle = async (room, expect) => {
+      await go(admin, 'rooms');
+      await admin.waitForSelector('#rm-body th');
+      await admin.locator('#rm-body tr', { has: admin.locator('th', { hasText: new RegExp(`^${room}$`) }) }).locator('button[data-act="maint"]').click();
+      await admin.waitForFunction(([r, t]) => Array.from(document.querySelectorAll('#rm-body tr')).some((x) => x.textContent.includes(r) && x.textContent.includes(t)), [room, expect]);
+    };
+    await toggle('PVT-103', 'Set Under Maintenance');
+    await go(admin, 'home');
+    const before = await metrics(admin);
+    check('no room Under Maintenance: card shows "0 Rooms"', await cardValueText(admin, 'Under Maintenance') === '0 Rooms', await cardValueText(admin, 'Under Maintenance'));
+    await toggle('GW-2', 'Mark Available');
+    await go(admin, 'home');
+    const during = await metrics(admin);
+    check('one 4-bed room Under Maintenance: card shows "1 Room" (rooms, not beds)', await cardValueText(admin, 'Under Maintenance') === '1 Room' && during['Under Maintenance'] === '1', await cardValueText(admin, 'Under Maintenance'));
+    check('Available beds drop by the 4 beds of that room and Total Beds is unchanged', Number(before.Available) - Number(during.Available) === 4 && before['Total Beds'] === during['Total Beds'], JSON.stringify([before, during]));
+    await shot(admin, 'maintenance-room-count');
+    await toggle('PVT-103', 'Mark Available');
+    await go(admin, 'home');
+    check('two rooms Under Maintenance: card shows "2 Rooms"', await cardValueText(admin, 'Under Maintenance') === '2 Rooms', await cardValueText(admin, 'Under Maintenance'));
+    await toggle('GW-2', 'Set Under Maintenance');
+    await toggle('PVT-103', 'Set Under Maintenance');
+    await go(admin, 'home');
+    const after = await metrics(admin);
+    check('restored: back to "0 Rooms" with the original Available count', await cardValueText(admin, 'Under Maintenance') === '0 Rooms' && after.Available === before.Available, JSON.stringify(after));
+    await admin.close();
   });
 
   // lockout last: it locks the admitting account for 30 seconds
