@@ -747,7 +747,8 @@ function policyNote(p) {
   if (p.is_contagious) return 'Contagious: only Isolation and Private rooms are listed.';
   if (p.is_critical) return 'Critical: only three-bed ICU and Private rooms are listed.';
   const sex = p.sex === 'Female' ? 'female' : 'male';
-  return `Stable: Private, Semi-Private and ${sex} ward rooms are listed${Number(p.age) <= 18 ? ` (${sex} kids ward included)` : ''}. ICU, Isolation and the ${p.sex === 'Female' ? 'male' : 'female'} wards are not allowed.`;
+  if (Number(p.age) <= 18) return `Stable, aged 18 or younger: Private, Semi-Private and the ${sex} pediatric ward are listed. Adult wards, ICU and Isolation are not allowed.`;
+  return `Stable: Private, Semi-Private and the ${sex} ward are listed. Pediatric wards, ICU, Isolation and the ${p.sex === 'Female' ? 'male' : 'female'} ward are not allowed.`;
 }
 
 /** Text for a saved condition: Stable, Contagious / Infectious, Critical, or both flags. */
@@ -849,9 +850,8 @@ VIEWS.home = (main, token) => {
     </section>`;
   const tiles = [
     ['Total Rooms', 'total_rooms', 'blue'], ['Total Beds', 'total_beds', 'blue'], ['Occupied', 'occupied_beds', 'red'],
-    ['Available', 'available_beds', 'green'], ['Under Maintenance', 'maintenance_rooms', ''], ['Awaiting Placement', 'awaiting_placement', 'amber'],
+    ['Under Maintenance', 'maintenance_rooms', ''], ['Available', 'available_beds', 'green'], ['Awaiting Placement', 'awaiting_placement', 'amber'],
   ];
-  if (state.user.role === 'admitting_staff') [tiles[3], tiles[4]] = [tiles[4], tiles[3]];
   const view = {
     async refresh() {
       const r = await api('GET', '/api/summary');

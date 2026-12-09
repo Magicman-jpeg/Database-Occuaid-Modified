@@ -39,11 +39,11 @@ async function datasetChecks(label, c) {
   check(`${label}: readmission history is Moved then Discharged, then a new open episode`,
     h.length === 2 && h[0].status === 'DISCHARGED' && h[1].status !== 'DISCHARGED' && firstPl.join() === 'MOVED,DISCHARGED', JSON.stringify([h.map((x) => x.status), firstPl]));
   check(`${label}: an active admission has been moved`, by('ADMITTED').some((a) => a.moved_count >= 1));
-  check(`${label}: a child under 13 is in a kid ward`, by('ADMITTED').some((a) => a.patient.age < 13 && /Kid Ward/.test(a.room_type)));
+  check(`${label}: a child under 13 is in a pediatric ward`, by('ADMITTED').some((a) => a.patient.age < 13 && /Pediatric Ward/.test(a.room_type)));
   const special = adms.filter((a) => a.patient.age === 17 || (a.patient.is_contagious && a.patient.is_critical));
   const firstRooms = await Promise.all(special.map(async (a) => (await c.get(`/api/admissions/${a.id}/placements`)).data[0].room_type));
-  check(`${label}: the stable 17-year-old stayed in a Girl Kid Ward and the both-flag patient in an ICU Single room`,
-    special.length === 2 && firstRooms.sort().join() === 'Girl Kid Ward,ICU Single', firstRooms.join());
+  check(`${label}: the stable 17-year-old stayed in a Female Pediatric Ward and the both-flag patient in an ICU Single room`,
+    special.length === 2 && firstRooms.sort().join() === 'Female Pediatric Ward,ICU Single', firstRooms.join());
 
   const rooms = (await c.get('/api/rooms')).data;
   const statuses = new Set(rooms.map((x) => x.status));
@@ -70,7 +70,8 @@ async function datasetChecks(label, c) {
       if (pl.is_contagious !== p.is_contagious || pl.is_critical !== p.is_critical || pl.condition === null) bad.push(`${p.last_name}@${pl.room_number} lacks its condition flags`);
       if (ty.category === 'WARD') {
         ok = ok && (['FEMALE', 'GIRL_KID'].includes(ty.ward_kind) ? 'Female' : 'Male') === p.sex;
-        if (p.age > 18 && ['GIRL_KID', 'BOY_KID'].includes(ty.ward_kind)) ok = false; // adult in a kid ward
+        if (p.age > 18 && ['GIRL_KID', 'BOY_KID'].includes(ty.ward_kind)) ok = false; // adult in a pediatric ward
+        if (p.age <= 18 && ['MALE', 'FEMALE'].includes(ty.ward_kind)) ok = false; // stable minor in an adult ward
       }
       if (!ok) bad.push(`${p.last_name}@${pl.room_number}`);
     }

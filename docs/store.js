@@ -22,7 +22,7 @@
   const LOGIN_MAX_FAILURES = 5;
   const LOGIN_LOCK_SECONDS = 30;
   const LOGIN_WINDOW_SECONDS = 900;
-  // A patient aged 18 or younger may use the sex-matched Kid Ward; 19 and older may not.
+  // A stable patient aged 18 or younger uses only the sex-matched Pediatric Ward (or Private/Semi-Private); 19 and older never use a pediatric ward.
   const KID_MAX_AGE = 18;
 
   class HttpError extends Error {
@@ -92,8 +92,8 @@
     ['Private', 'PRIVATE', null, 1, AMEN_PRIV, 0, 'PVT-', 101, 10],
     ['Male Ward', 'WARD', 'MALE', 4, AMEN_WARD, 0, 'MW-', 1, 2],
     ['Female Ward', 'WARD', 'FEMALE', 4, AMEN_WARD, 0, 'FW-', 1, 2],
-    ['Girl Kid Ward', 'WARD', 'GIRL_KID', 4, AMEN_WARD, 0, 'GW-', 1, 2],
-    ['Boy Kid Ward', 'WARD', 'BOY_KID', 4, AMEN_WARD, 0, 'BW-', 1, 2],
+    ['Female Pediatric Ward', 'WARD', 'GIRL_KID', 4, AMEN_WARD, 0, 'GW-', 1, 2],
+    ['Male Pediatric Ward', 'WARD', 'BOY_KID', 4, AMEN_WARD, 0, 'BW-', 1, 2],
     ['Semi-Private', 'SEMI_PRIVATE', null, 2, AMEN_SEMI, 0, 'SP-', 1, 6],
   ];
 
@@ -267,6 +267,14 @@
     for (const u of s.users) {
       if (u.role === ROLE_ADMIN && u.full_name === 'Hospital Administrator') {
         u.full_name = 'Administrative Officer';
+        changed = true;
+      }
+    }
+    // Pediatric ward rename: only the name changes (ids, ward_kind keys, room numbers, beds and placements stay).
+    for (const [oldName, newName, kind] of [['Girl Kid Ward', 'Female Pediatric Ward', 'GIRL_KID'], ['Boy Kid Ward', 'Male Pediatric Ward', 'BOY_KID']]) {
+      const t = s.room_types.find((x) => x.name === oldName && x.ward_kind === kind);
+      if (t && !s.room_types.some((x) => x.name === newName)) {
+        t.name = newName;
         changed = true;
       }
     }
@@ -500,7 +508,7 @@
 
   // ------------------------------------------------------------------ placement rules
 
-  const WARD_NAMES = { MALE: 'Male Ward', FEMALE: 'Female Ward', GIRL_KID: 'Girl Kid Ward', BOY_KID: 'Boy Kid Ward' };
+  const WARD_NAMES = { MALE: 'Male Ward', FEMALE: 'Female Ward', GIRL_KID: 'Female Pediatric Ward', BOY_KID: 'Male Pediatric Ward' };
 
   /**
    * ICU kind from the room type configuration, never from the room's own bed count: category ICU with
@@ -513,7 +521,8 @@
 
   /**
    * Hard blocks: reasons this patient may never be placed in room. Empty means permitted. Mirrors alloc_blocks.
-   *   Stable (neither flag): Private, Semi-Private, the sex-matched ward, and the sex-matched Kid Ward only up to age 18.
+   *   Stable (neither flag): Private, Semi-Private, and the sex-matched ward: the sex-matched Pediatric Ward up to age 18,
+   *   the adult ward of that sex from age 19. The rule keys on room_types.ward_kind, never on display names.
    *   Critical only: ICU three-bed and Private. Contagious only: Isolation and Private. Both: ICU single-bed and Private.
    * Wards must always match the patient's sex.
    */
@@ -548,8 +557,15 @@
       const wardSex = ['FEMALE', 'GIRL_KID'].includes(room.ward_kind) ? 'F' : 'M';
       if (wardSex !== patient.sex) {
         b.push(`${label} is a ${WARD_NAMES[room.ward_kind].toLowerCase()} and this patient is ${patient.sex === 'F' ? 'female' : 'male'}. Wards must match the patient's sex.`);
-      } else if (['GIRL_KID', 'BOY_KID'].includes(room.ward_kind) && ageOf(patient.birth_date) > KID_MAX_AGE) {
-        b.push(`${label} is a kid ward for patients aged ${KID_MAX_AGE} and under, and this patient is ${ageOf(patient.birth_date)}.`);
+      } else {
+        const age = ageOf(patient.birth_date);
+        const pediatricWard = ['GIRL_KID', 'BOY_KID'].includes(room.ward_kind);
+        if (pediatricWard && age > KID_MAX_AGE) {
+          b.push(`${label} is a pediatric ward for patients aged ${KID_MAX_AGE} and under, and this patient is ${age}.`);
+        } else if (!pediatricWard && !contagious && !critical && age <= KID_MAX_AGE) {
+          const own = patient.sex === 'F' ? WARD_NAMES.GIRL_KID : WARD_NAMES.BOY_KID;
+          b.push(`${label} is an adult ward. Patients aged ${KID_MAX_AGE} and under use the ${own}, Private or Semi-Private rooms, and this patient is ${age}.`);
+        }
       }
     }
     return b;

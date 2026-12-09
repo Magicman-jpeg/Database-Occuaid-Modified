@@ -352,10 +352,10 @@ async function assertBlank(role, label) {
     await nurse.waitForSelector('#place-form', { state: 'detached' });
     check('both flags are placed in ICU-S1 without a warning', (await patientRows(nurse)).some((r) => /Dina Both/.test(r) && /Admitted/.test(r) && /ICU-S1/.test(r)));
 
-    // stable child: general and kid wards, never a warning for the adult ward
+    // stable child: only the own-sex pediatric ward among wards (round 6), never the adult ward
     await openAssign(nurse, 'Kiko Younger');
     const kidRooms = await roomOptions(nurse);
-    check('stable 8 year old boy: Boy Kid Ward and Male Ward listed, girl wards blocked', kidRooms.some((r) => /^BW-/.test(r)) && kidRooms.some((r) => /^MW-/.test(r)) && !kidRooms.some((r) => /^(GW|FW)-/.test(r)), kidRooms.join(','));
+    check('stable 8 year old boy: Male Pediatric Ward listed, adult Male Ward and every female ward blocked', kidRooms.some((r) => /^BW-/.test(r)) && !kidRooms.some((r) => /^(MW|GW|FW)-/.test(r)), kidRooms.join(','));
     await nurse.keyboard.press('Escape');
 
     // move and discharge
@@ -473,7 +473,7 @@ async function assertBlank(role, label) {
     await nurseTab.close(); await adminTab.close();
   });
 
-  // ---------------------------------------------------------------- 5. three-state condition component, transfer reassessment, kid wards, rename, cards
+  // ---------------------------------------------------------------- 5. three-state condition component, transfer reassessment, pediatric wards, rename, cards
   const condStates = (page, scope) => page.$$eval(`${scope} [data-cond-input]`, (is) => Object.fromEntries(is.map((i) => [i.name, { c: i.checked, d: i.disabled }])));
   const lum = (rgb) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]); };
   const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
@@ -622,7 +622,7 @@ async function assertBlank(role, label) {
     await adm.close(); await nurse.close(); await admin.close();
   });
 
-  await group('S5 kid ward age 18 versus 19 and sex', async () => {
+  await group('S5 pediatric ward rule', async () => {
     const adm = await session('admitting');
     const nurse = await session('nurse');
     await go(adm, 'patients');
@@ -631,22 +631,64 @@ async function assertBlank(role, label) {
     await registerOk(adm, { first: 'Gia', last: 'Eighteen', birth: yearsAgo(18), sex: 'Female', contact: '09171110032' });
     await openAssign(nurse, 'Kim Eighteen');
     const k18 = await roomOptions(nurse);
-    check('age 18 male: Boy Kid Ward listed, Girl Kid Ward and female ward blocked', k18.some((x) => /^BW-/.test(x)) && !k18.some((x) => /^(GW|FW)-/.test(x)), k18.join(','));
+    check('age 18 male: only the Male Pediatric Ward among wards (adult Male Ward, Female Pediatric Ward and female ward blocked)', k18.some((x) => /^BW-/.test(x)) && !k18.some((x) => /^(MW|GW|FW)-/.test(x)), k18.join(','));
     await nurse.keyboard.press('Escape');
     await openAssign(nurse, 'Ken Nineteen');
     const k19 = await roomOptions(nurse);
-    check('age 19 male: no kid ward listed, adult male ward still listed', !k19.some((x) => /^(BW|GW)-/.test(x)) && k19.some((x) => /^MW-/.test(x)), k19.join(','));
+    check('age 19 male: no pediatric ward listed, adult male ward listed', !k19.some((x) => /^(BW|GW)-/.test(x)) && k19.some((x) => /^MW-/.test(x)), k19.join(','));
     await nurse.keyboard.press('Escape');
     await openAssign(nurse, 'Gia Eighteen');
     const g18 = await roomOptions(nurse);
-    check('age 18 female: Girl Kid Ward listed, Boy Kid Ward and male ward blocked', g18.some((x) => /^GW-/.test(x)) && !g18.some((x) => /^(BW|MW)-/.test(x)), g18.join(','));
+    check('age 18 female: only the Female Pediatric Ward among wards (adult Female Ward, Male Pediatric Ward and male ward blocked)', g18.some((x) => /^GW-/.test(x)) && !g18.some((x) => /^(FW|BW|MW)-/.test(x)), g18.join(','));
     await nurse.keyboard.press('Escape');
     const id18 = await idsFor(nurse, 'Kim');
     const id19 = await idsFor(nurse, 'Ken');
     const el = await apiCall(nurse, 'GET', `/api/rooms/eligible?admission_id=${id18}`);
     const bw = el.data.find((x) => /^BW-/.test(x.room_number));
     const forged = await apiCall(nurse, 'POST', `/api/admissions/${id19}/assign`, { room_id: bw.id, bed_id: bw.beds.find((b) => !b.occupied).id });
-    check('forged assignment of a 19 year old to the Boy Kid Ward is rejected (409 placement_blocked)', forged.status === 409 && forged.data.code === 'placement_blocked', JSON.stringify(forged));
+    check('forged assignment of a 19 year old to the Male Pediatric Ward is rejected (409 placement_blocked)', forged.status === 409 && forged.data.code === 'placement_blocked', JSON.stringify(forged));
+    // 17 year olds, non-stable minors, forged requests and a move
+    await registerOk(adm, { first: 'Max', last: 'Seventeen', birth: yearsAgo(17), sex: 'Male', contact: '09171110033' });
+    await registerOk(adm, { first: 'Gwen', last: 'Seventeen', birth: yearsAgo(17), sex: 'Female', contact: '09171110034' });
+    await registerOk(adm, { first: 'Cal', last: 'Contagiouskid', birth: yearsAgo(10), sex: 'Male', contact: '09171110035', contagious: true });
+    await registerOk(adm, { first: 'Cris', last: 'Criticalkid', birth: yearsAgo(16), sex: 'Female', contact: '09171110036', critical: true });
+    await openAssign(nurse, 'Max Seventeen');
+    const m17 = await roomOptions(nurse);
+    check('age 17 male: Male Pediatric Ward, Private and Semi-Private listed, adult Male Ward and girl wards not', m17.some((x) => /^BW-/.test(x)) && m17.some((x) => /^PVT-/.test(x)) && m17.some((x) => /^SP-/.test(x)) && !m17.some((x) => /^(MW|GW|FW)-/.test(x)), m17.join(','));
+    check('policy note names the pediatric rule', /pediatric ward/.test(await nurse.textContent('#place-form')));
+    await nurse.keyboard.press('Escape');
+    await openAssign(nurse, 'Gwen Seventeen');
+    const f17 = await roomOptions(nurse);
+    check('age 17 female: Female Pediatric Ward listed, adult Female Ward and male wards not', f17.some((x) => /^GW-/.test(x)) && !f17.some((x) => /^(FW|MW|BW)-/.test(x)), f17.join(','));
+    await nurse.keyboard.press('Escape');
+    await openAssign(nurse, 'Cal Contagiouskid');
+    const cc = await roomOptions(nurse);
+    check('contagious boy aged 10: Isolation and Private only, no ward of any kind', cc.length > 0 && cc.every((x) => /^(ISO|PVT)-/.test(x)), cc.join(','));
+    await nurse.keyboard.press('Escape');
+    await openAssign(nurse, 'Cris Criticalkid');
+    const cr = await roomOptions(nurse);
+    check('critical girl aged 16: ICU and Private only, no ward of any kind', cr.length > 0 && cr.every((x) => /^(ICU|PVT)-/.test(x)), cr.join(','));
+    await nurse.keyboard.press('Escape');
+    const idMax = await idsFor(nurse, 'Max');
+    const idGwen = await idsFor(nurse, 'Gwen');
+    const rooms = (await apiCall(nurse, 'GET', '/api/rooms')).data;
+    const openBed = (num) => { const rm = rooms.find((x) => x.room_number === num); return { room_id: rm.id, bed_id: rm.beds.find((b) => !b.occupied).id }; };
+    const fAdult = await apiCall(nurse, 'POST', `/api/admissions/${idMax}/assign`, openBed('MW-2'));
+    check('forged assignment of a 17 year old boy to the adult Male Ward is rejected (409 placement_blocked, clear reason)', fAdult.status === 409 && fAdult.data.code === 'placement_blocked' && /adult ward/.test(fAdult.data.error), JSON.stringify(fAdult));
+    const fWrong = await apiCall(nurse, 'POST', `/api/admissions/${idMax}/assign`, openBed('GW-2'));
+    check('forged assignment of a 17 year old boy to the Female Pediatric Ward is rejected (409 placement_blocked)', fWrong.status === 409 && fWrong.data.code === 'placement_blocked', JSON.stringify(fWrong));
+    const fGirl = await apiCall(nurse, 'POST', `/api/admissions/${idGwen}/assign`, openBed('FW-2'));
+    check('forged assignment of a 17 year old girl to the adult Female Ward is rejected (409 placement_blocked)', fGirl.status === 409 && fGirl.data.code === 'placement_blocked', JSON.stringify(fGirl));
+    // UI assign then forged move and a UI move list
+    await assignTo(nurse, 'Max Seventeen', 'PVT-110');
+    const fMove = await apiCall(nurse, 'POST', `/api/admissions/${idMax}/move`, { ...openBed('MW-2'), is_stable: true, is_contagious: false, is_critical: false });
+    check('forged move of the 17 year old boy to the adult Male Ward is rejected (409 placement_blocked)', fMove.status === 409 && fMove.data.code === 'placement_blocked', JSON.stringify(fMove));
+    await openAssign(nurse, 'Max Seventeen', 'move');
+    const mv17 = await roomOptions(nurse);
+    check('move list for a 17 year old stable boy: Male Pediatric Ward only among wards', mv17.some((x) => /^BW-/.test(x)) && !mv17.some((x) => /^(MW|GW|FW)-/.test(x)), mv17.join(','));
+    await nurse.keyboard.press('Escape');
+    await assignTo(nurse, 'Max Seventeen', 'BW-2', 'move');
+    check('the boy moved to the Male Pediatric Ward', (await admissionRows(nurse)).some((x) => /Max Seventeen/.test(x) && /BW-2/.test(x)));
     await adm.close(); await nurse.close();
   });
 
@@ -659,16 +701,37 @@ async function assertBlank(role, label) {
       if (role === 'admin') {
         await go(page, 'capacity');
         texts.adminCap = await page.innerText('body');
+        texts.adminCapAll = await page.evaluate(() => document.body.textContent);
         await go(page, 'rooms');
         texts.adminRooms = await page.innerText('body');
+        texts.adminRoomsAll = await page.evaluate(() => document.body.textContent);
         await shot(page, 'admin-officer-home');
       }
       if (role === 'admitting') await shot(page, 'admitting-cards');
       await page.close();
     }
-    const base = ['Total Rooms', 'Total Beds', 'Occupied', 'Available', 'Under Maintenance', 'Awaiting Placement'];
-    check('Admitting Staff cards: Under Maintenance and Available are swapped', JSON.stringify(texts.admitting.order) === JSON.stringify(['Total Rooms', 'Total Beds', 'Occupied', 'Under Maintenance', 'Available', 'Awaiting Placement']), texts.admitting.order.join(','));
-    check('Supervisor Nurse and Administrative Officer card order is unchanged', JSON.stringify(texts.nurse.order) === JSON.stringify(base) && JSON.stringify(texts.admin.order) === JSON.stringify(base), texts.nurse.order.join(',') + ' / ' + texts.admin.order.join(','));
+    const want = ['Total Rooms', 'Total Beds', 'Occupied', 'Under Maintenance', 'Available', 'Awaiting Placement'];
+    check('Admitting Staff, Supervisor Nurse and Administrative Officer all see Under Maintenance as the 4th card (left of row 2)', [texts.admitting, texts.nurse, texts.admin].every((t) => JSON.stringify(t.order) === JSON.stringify(want)), [texts.admitting, texts.nurse, texts.admin].map((t) => t.order.join(',')).join(' / '));
+    for (const role of ['admitting', 'nurse', 'admin']) {
+      const page = await session(role);
+      await go(page, 'home');
+      await page.waitForSelector('.metric-card');
+      const box = await page.evaluate(() => {
+        const cards = [...document.querySelectorAll('.metric-card')];
+        const rect = (el) => { const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width) }; };
+        const m = cards.find((c) => /Under Maintenance/.test(c.textContent));
+        return { first: rect(cards[0]), maint: rect(m), prevRow: rect(cards[2]), vals: cards.map((c) => c.querySelector('.metric__value').textContent.trim()) };
+      });
+      check(`${role} at 1280: Under Maintenance bounding box starts at the first column x (${box.first.x}) in the row below`, box.maint.x === box.first.x && box.maint.y > box.first.y && box.prevRow.y === box.first.y, JSON.stringify(box));
+      for (const w of [768, 360]) {
+        await page.setViewportSize({ width: w, height: 900 });
+        await page.waitForTimeout(150);
+        await shot(page, `cards-${role}-${w}`);
+      }
+      await page.close();
+    }
+    check('zero old labels in the UI: no Kid Ward, Girl Kid, Boy Kid or "kids ward" on Home, Capacity or Rooms (including filters and option lists)', ![texts.admin.body, texts.adminCapAll, texts.adminRoomsAll, texts.nurse.body, texts.admitting.body].some((t) => /Kid Ward|Girl Kid|Boy Kid|kids? ward/i.test(t)), '');
+    check('the pediatric room types appear as Female Pediatric Ward and Male Pediatric Ward in Capacity and Rooms', /Female Pediatric Ward/.test(texts.adminCapAll) && /Male Pediatric Ward/.test(texts.adminCapAll) && /Female Pediatric Ward/.test(texts.adminRoomsAll) && /Male Pediatric Ward/.test(texts.adminRoomsAll), '');
     check('welcome text reads "Welcome, Administrative Officer!"', /Welcome, Administrative Officer!/.test(texts.admin.body), texts.admin.body.slice(0, 120));
     check('badge and profile show Administrative Officer (no Hospital Admin text anywhere)', /Admin(istrative)? Officer/.test(texts.admin.badge) && /Administrative Officer/.test(texts.admin.name + texts.admin.badge) && ![texts.admin.body, texts.adminCap, texts.adminRooms, texts.nurse.body, texts.admitting.body].some((t) => /Hospital Admin/i.test(t)), texts.admin.badge + '|' + texts.admin.name);
     check('the Administrative Officer account still signs in with the same credentials (role badge present)', /Officer/.test(texts.admin.badge));

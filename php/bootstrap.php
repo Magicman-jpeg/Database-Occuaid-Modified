@@ -35,6 +35,9 @@ function occuaid_bootstrap(PDO $db, string $driver): void
  * Idempotent in-place migrations for databases created by an earlier version. No data is removed.
  *  - placements.is_contagious / is_critical: the condition recorded at each placement (NULL for older rows).
  *  - The hospital_admin role label: full_name 'Hospital Administrator' becomes 'Administrative Officer'.
+ *  - Room type names 'Girl Kid Ward' and 'Boy Kid Ward' become 'Female Pediatric Ward' and 'Male Pediatric Ward'.
+ *    Only the name changes: ids, ward_kind keys, room numbers (GW-, BW-), beds, capacities, amenities,
+ *    maintenance flags and placements are untouched. Skipped when the new name is already taken.
  * The same ALTER statements for MySQL are documented in README.md.
  */
 function occuaid_migrate(PDO $db, string $driver): void
@@ -52,6 +55,12 @@ function occuaid_migrate(PDO $db, string $driver): void
     }
     if (q($db, "SELECT id FROM users WHERE role = 'hospital_admin' AND full_name = 'Hospital Administrator' LIMIT 1")->fetch()) {
         q($db, "UPDATE users SET full_name = 'Administrative Officer' WHERE role = 'hospital_admin' AND full_name = 'Hospital Administrator'");
+    }
+    foreach ([['Girl Kid Ward', 'Female Pediatric Ward', 'GIRL_KID'], ['Boy Kid Ward', 'Male Pediatric Ward', 'BOY_KID']] as [$old, $new, $kind]) {
+        $hasOld = q($db, 'SELECT id FROM room_types WHERE name = ? AND ward_kind = ?', [$old, $kind])->fetch();
+        if ($hasOld && !q($db, 'SELECT id FROM room_types WHERE name = ?', [$new])->fetch()) {
+            q($db, 'UPDATE room_types SET name = ? WHERE name = ? AND ward_kind = ?', [$new, $old, $kind]);
+        }
     }
 }
 
@@ -114,8 +123,8 @@ function occuaid_seed_rooms(PDO $db): void
         ['Private', 'PRIVATE', null, 1, $private, 0, 'PVT-', 101, 10],
         ['Male Ward', 'WARD', 'MALE', 4, $ward, 0, 'MW-', 1, 2],
         ['Female Ward', 'WARD', 'FEMALE', 4, $ward, 0, 'FW-', 1, 2],
-        ['Girl Kid Ward', 'WARD', 'GIRL_KID', 4, $ward, 0, 'GW-', 1, 2],
-        ['Boy Kid Ward', 'WARD', 'BOY_KID', 4, $ward, 0, 'BW-', 1, 2],
+        ['Female Pediatric Ward', 'WARD', 'GIRL_KID', 4, $ward, 0, 'GW-', 1, 2],
+        ['Male Pediatric Ward', 'WARD', 'BOY_KID', 4, $ward, 0, 'BW-', 1, 2],
         ['Semi-Private', 'SEMI_PRIVATE', null, 2, $semi, 0, 'SP-', 1, 6],
     ];
     $now = occuaid_now();

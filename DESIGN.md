@@ -52,7 +52,7 @@ All numbers use `font-variant-numeric: tabular-nums` (set on `body`).
 - **Site header**: sticky, 4px blue top rule, glass background. Nav links are 44px tall with a 2px underline for `aria-current`. Below 640px a 44px menu button opens a mobile nav (same glass, 44px rows).
 - **Buttons**: `button--primary` (one or two per view), `--secondary`, `--quiet` (underlined link style), `--danger-quiet`. Hover steps color, press moves 1px and scales .985.
 - **Fields**: label above, 44px control, 8px radius, 3px focus ring plus soft halo. Disabled controls use a dashed border and diagonal hatch so they read as locked without color.
-- **Metric tiles**: label, index, large tabular value. Tone classes `metric--blue|green|red`.
+- **Metric tiles**: label, index, large tabular value. Tone classes `metric--blue|green|red`. Home order is the same for every role: Total Rooms, Total Beds, Occupied, Under Maintenance, Available, Awaiting Placement.
 - **Room card**: large mono room number, department, status badge (icon plus text), chip row (room type, Isolation unit chip with shield icon), bed count, bed pips (filled square = occupied), gauge, patient rows, admit action pinned to the bottom. Top border color follows status. Hover lifts 2px.
 - **Status badge**: pill with icon and word: Available, Near full, Full, Maintenance, Admitted, Discharged, Active.
 - **Contagion badge**: red pill with virus icon and the word Contagious.

@@ -74,12 +74,13 @@ The nurse picks a room, then a vacant bed. Rooms a patient may never use are blo
 
 | Condition | Rooms allowed |
 |---|---|
-| Stable | Private, Semi-Private, the sex-matched general ward, and the sex-matched Kid Ward only when aged 18 or younger |
+| Stable, aged 18 or younger | Private, Semi-Private and only the sex-matched Pediatric Ward (Male Pediatric Ward for male, Female Pediatric Ward for female). Adult wards and the other-sex pediatric ward are blocked |
+| Stable, aged 19 or older | Private, Semi-Private and the sex-matched adult ward. No pediatric ward |
 | Critical only | ICU Three-Bed and Private |
 | Contagious only | Isolation and Private |
 | Contagious and critical | ICU Single and Private |
 
-The ICU kind comes from the room type configuration (category ICU with `room_types.default_beds` 1 or 3), never from a room's own bed count. Wards must always match the patient's sex. Age is whole years in Asia/Manila calendar terms: a patient is 18 until the day before the 19th birthday, and on the 19th birthday every Kid Ward is closed. `GET /api/rooms/eligible` accepts optional `is_stable`, `is_contagious` and `is_critical` query parameters (validated like registration) so a move can list rooms for the reassessed condition without saving it.
+The ICU kind comes from the room type configuration (category ICU with `room_types.default_beds` 1 or 3), never from a room's own bed count. Wards must always match the patient's sex. Age is whole years in Asia/Manila calendar terms: a patient is 18 until the day before the 19th birthday, and on the 19th birthday every pediatric ward is closed and the adult ward of the patient's sex opens. Contagious or critical patients never get a pediatric or adult ward (the condition rows above apply, whatever the age). The rule is enforced in the PHP backend and the static store for assign, move and move reassessment, keys on `room_types.ward_kind` (`GIRL_KID`, `BOY_KID`, `MALE`, `FEMALE`), never on display names, and returns 409 `placement_blocked` with the reason. **Round 6 change:** round 5 let a stable minor use the adult ward of their sex; that is now blocked. `GET /api/rooms/eligible` accepts optional `is_stable`, `is_contagious` and `is_critical` query parameters (validated like registration) so a move can list rooms for the reassessed condition without saving it.
 
 **Move.** `POST /api/admissions/{id}/move` requires the condition body (`is_stable`, `is_contagious`, `is_critical`) with `room_id` and `bed_id`. The target is validated against that condition in the same transaction. On success the patient's condition is saved, the old placement becomes Moved and a new Active placement is created under the same admission, so the admissions count does not change and nothing is deleted. A violation returns 409 `placement_blocked` and changes nothing.
 
@@ -93,7 +94,7 @@ The ICU kind comes from the room type configuration (category ICU with `room_typ
 | Contagious patient into a room holding a non-contagious patient | `CONTAGIOUS_WITH_NON_CONTAGIOUS` |
 | Non-contagious patient into a room holding a contagious patient | `NON_CONTAGIOUS_WITH_CONTAGIOUS` |
 
-Age is now a hard block (a Kid Ward is closed from the 19th birthday), so `WARD_AGE_MISMATCH`, `CONTAGIOUS_IN_ICU` and `CRITICAL_IN_ISOLATION` no longer exist. The constant `PRIVATE_PERMITTED_FOR_FLAGGED` was removed: Private is part of every flagged condition's list. The two contagion mixing warnings stay as a safeguard; the policy keeps flagged patients out of shared rooms, so they appear only if stored data was changed outside the app.
+Age is now a hard block (a pediatric ward is closed from the 19th birthday), so `WARD_AGE_MISMATCH`, `CONTAGIOUS_IN_ICU` and `CRITICAL_IN_ISOLATION` no longer exist. The constant `PRIVATE_PERMITTED_FOR_FLAGGED` was removed: Private is part of every flagged condition's list. The two contagion mixing warnings stay as a safeguard; the policy keeps flagged patients out of shared rooms, so they appear only if stored data was changed outside the app.
 
 ## Admission history, sorting and room numbers
 
@@ -109,9 +110,9 @@ The app starts **blank**: the 32 rooms, 68 beds, amenities and the three account
 
 All names are fictional Filipino names with `09XXXXXXXXX` mobile numbers, and every row is created through the real registration, assign, move and discharge rules, so no sample placement can break the placement policy.
 
-- **10 active patients:** three critical in ICU (ICU-S1, and two in the three-bed ICU-T1), one contagious in Isolation (ISO-1), Private (PVT-102), Semi-Private (SP-1), male and female wards (MW-1 holds two, FW-1 one), and a child, Mika Dizon (8), in the Girl Kid Ward (GW-1). Jose Mendoza was placed in PVT-101 and moved to MW-1 yesterday.
+- **10 active patients:** three critical in ICU (ICU-S1, and two in the three-bed ICU-T1), one contagious in Isolation (ISO-1), Private (PVT-102), Semi-Private (SP-1), male and female wards (MW-1 holds two, FW-1 one), and a child, Mika Dizon (8), in the Female Pediatric Ward (GW-1). Jose Mendoza was placed in PVT-101 and moved to MW-1 yesterday.
 - **4 awaiting placement:** Nestor Pascual (a readmission, see below), Rosario Navarro, Joshua Lim (a 10 year old boy) and Gloria Ramos (critical).
-- **5 discharged history patients:** Felicidad Ocampo, Antonio Salazar (contagious, Isolation), Rhea Castillo (critical, ICU), Miguel Fernandez (moved from Private to a ward before discharge) and Liza Soriano (a child in a kid ward).
+- **5 discharged history patients:** Felicidad Ocampo, Antonio Salazar (contagious, Isolation), Rhea Castillo (critical, ICU), Miguel Fernandez (moved from Private to a ward before discharge) and Liza Soriano (a child in the Female Pediatric Ward).
 - **Readmission:** Nestor Pascual has two admissions. The first was Private, then Semi-Private (Moved, then Discharged); the second is awaiting placement. History shows both episodes.
 - **Capacity mix:** Available, Near Full and Full rooms all appear. The load never changes maintenance settings.
 - **Unavailable rooms:** a sample patient whose room was removed, is under maintenance, was renamed (PHP matches by room number) or lacks the bed is skipped whole. Rooms are never re-created or reactivated. The response and audit detail report the skipped count.
@@ -154,7 +155,7 @@ The static site declares itself a demo in `docs/config.js` (`env: 'demo'`). Set 
 12. Log out. The login page returns and data requests are rejected with 401.
 13. Lockout: enter five wrong passwords for one account. The fifth shows a 30 second countdown with the button disabled. Reload during the countdown and see it resume. Try the correct password during the lock: still refused. After the countdown the correct password signs in. Repeat for each role and check the welcome banner names that role.
 14. Placement policy: register a Stable patient and see ICU and Isolation rooms missing from the room list. Register a contagious patient and see Isolation and Private only. Register a critical patient and see ICU Three-Bed and Private only. Register a patient with both flags and see ICU Single and Private only. Register a male patient and confirm female wards are missing.
-15. Age rule: a stable boy aged 18 sees the Boy Kid Ward; the same boy aged 19 (birth date one day earlier) does not, and an adult never sees a Kid Ward. A stable minor may also use the general ward of his sex.
+15. Age rule: a stable boy aged 18 sees the Male Pediatric Ward; the same boy aged 19 (birth date one day earlier) does not, and an adult never sees a pediatric ward. A stable minor (18 or younger) does not see the adult ward of his sex at all, and a girl aged 18 sees the Female Pediatric Ward and no Male Pediatric Ward or adult ward. Contagious or critical minors see no ward.
 16. Sorting and uniqueness: on Room Management check the order (`PVT-101` before `PVT-110`, `ICU-S2` before any `ICU-S10`). Add a room using an existing number in another letter case and see the 409 message. Rename a room onto a taken number and see the same message.
 17. History: discharge a patient, register them again and place them. On Admissions open View History and see two episodes.
 18. Blank start: in a fresh browser profile (or after Reset) every role sees Occupied 0, Awaiting Placement 0 and Under Maintenance 0 on Home, every room Available on Capacity, and empty Patients and Admissions lists.
@@ -164,7 +165,8 @@ The static site declares itself a demo in `docs/config.js` (`env: 'demo'`). Set 
 22. Condition checkboxes (round 5): on Register Patient and on the Move dialog, check Stable and see the other two disabled; uncheck it, check Critical and see Stable disabled; check Contagious as well (both together are allowed). Nothing is preselected, and submitting with nothing checked shows an inline error. Each box has a text label and an icon, in green, orange and red.
 23. Transfer reassessment: open Move for an admitted patient. The condition is prefilled from the saved flags. Change it (for example Stable to Critical) and see the room list reload with only ICU Three-Bed and Private rooms. Confirm the move, then open View History and see the condition recorded at each placement. The admissions count does not change.
 24. Maintenance by rooms: as `admin` put an empty 4-bed ward room under maintenance. Under Maintenance on Home rises by 1 Room (not 4); restore it and the count returns.
-25. Role name and cards: the admin account shows Administrative Officer (badge Admin Officer, welcome Administrative Officer). On the Admitting Staff Home, Under Maintenance is shown before Available; the other roles show Available before Under Maintenance.
+25. Role name and cards: the admin account shows Administrative Officer (badge Admin Officer, welcome Administrative Officer). On Home all three roles see the same order, with Under Maintenance as the 4th card (left column of the second row at desktop width, 4th in the single column on narrow screens) followed by Available and Awaiting Placement.
+26. Pediatric ward names: Capacity, Rooms, the filters and the room chooser show Female Pediatric Ward and Male Pediatric Ward (rooms GW-1, GW-2, BW-1, BW-2); no older label appears anywhere.
 
 Browser E2E: `tests/e2e.browser.cjs` runs these flows in headless Chromium (it needs `playwright-core`, set `PLAYWRIGHT_CORE` and `CHROME` if the defaults do not match). Set `BASE_URL` (with a trailing slash, for example `http://localhost:8100/` or a sub-path such as `http://localhost:8101/occuaid/`) and `MODE=static` or `MODE=api`. In api mode start the PHP server on an empty database with `OCCUAID_ENV=demo` first. It reads the test account passwords from this file, takes about two minutes because it waits out the 30 second lockout, and exits non-zero on any failed check.
 
@@ -197,7 +199,15 @@ ALTER TABLE placements ADD COLUMN is_critical TINYINT(1) NULL;
 UPDATE users SET full_name = 'Administrative Officer' WHERE role = 'hospital_admin' AND full_name = 'Hospital Administrator';
 ```
 
-The static site upgrades its stored data in place on load (no data version change).
+```sql
+-- Pediatric ward rename (round 6). Only the display name changes: ids, ward_kind keys, room numbers (GW-1, GW-2, BW-1, BW-2), beds, capacities, amenities, maintenance flags and placements stay.
+UPDATE room_types SET name = 'Female Pediatric Ward' WHERE ward_kind = 'GIRL_KID' AND name = 'Girl Kid Ward';
+UPDATE room_types SET name = 'Male Pediatric Ward' WHERE ward_kind = 'BOY_KID' AND name = 'Boy Kid Ward';
+```
+
+The bootstrap runs the same rename idempotently and skips it when the new name already exists (the unique name index would otherwise reject it). The internal `ward_kind` keys `GIRL_KID` and `BOY_KID` are stable keys and were deliberately not renamed.
+
+The static site upgrades its stored data in place on load (no data version change), including the pediatric ward rename.
 
 For MySQL 8, load `schema.mysql.sql` into an empty database and set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` and, if TLS is required, `DB_SSL_CA` (PEM text or a CA file path). Set `OCCUAID_SEED_PASSWORD` (one password of 8+ characters for all three accounts) or `OCCUAID_SEED_ACCOUNTS=1` (the default passwords above) before the first request, otherwise no accounts are created on MySQL. If the database cannot be reached, API calls return `503 {"error":"database_not_configured"}` and the app shows a setup page. SQLite runs always create the test accounts.
 

@@ -3,7 +3,7 @@
 // bed inside it. Hard blocks can never be overridden. Warnings need an
 // explicit confirmation that carries the exact warning codes.
 
-// A patient aged 18 or younger may use the sex-matched Kid Ward; 19 and older may not.
+// A stable patient aged 18 or younger uses only the sex-matched Pediatric Ward (or Private/Semi-Private); 19 and older never use a pediatric ward.
 const KID_MAX_AGE = 18;
 
 /** Whole years of age today in Asia/Manila calendar terms (the birthday itself counts as the new age). */
@@ -14,7 +14,7 @@ function alloc_age(string $birthDate): int
     return (int)$b->diff(occuaid_now_dt())->y;
 }
 
-const ALLOC_WARD_NAMES = ['MALE' => 'Male Ward', 'FEMALE' => 'Female Ward', 'GIRL_KID' => 'Girl Kid Ward', 'BOY_KID' => 'Boy Kid Ward'];
+const ALLOC_WARD_NAMES = ['MALE' => 'Male Ward', 'FEMALE' => 'Female Ward', 'GIRL_KID' => 'Female Pediatric Ward', 'BOY_KID' => 'Male Pediatric Ward'];
 
 /**
  * ICU kind from the room type configuration, never from the room's own bed count:
@@ -31,8 +31,9 @@ function alloc_icu_kind(array $room): ?string
 /**
  * Hard blocks: reasons this patient may never be placed in $room. Empty means permitted.
  * $patient needs sex, birth_date, is_contagious, is_critical (the candidate condition on a move).
- *   Stable (neither flag): Private, Semi-Private, the sex-matched ward, and the sex-matched Kid Ward
- *     only up to age 18.
+ *   Stable (neither flag): Private, Semi-Private, and the sex-matched ward: the sex-matched Pediatric
+ *     Ward up to age 18, the adult ward of that sex from age 19. Never the other.
+ *   The rule keys on room_types.ward_kind (MALE, FEMALE, GIRL_KID, BOY_KID), never on display names.
  *   Critical only: ICU three-bed and Private.
  *   Contagious only: Isolation and Private.
  *   Both: ICU single-bed and Private.
@@ -70,9 +71,15 @@ function alloc_blocks(array $patient, array $room): array
         if ($wardSex !== $patient['sex']) {
             $b[] = $label . ' is a ' . strtolower(ALLOC_WARD_NAMES[$room['ward_kind']]) . ' and this patient is '
                 . ($patient['sex'] === 'F' ? 'female' : 'male') . '. Wards must match the patient\'s sex.';
-        } elseif (in_array($room['ward_kind'], ['GIRL_KID', 'BOY_KID'], true) && alloc_age($patient['birth_date']) > KID_MAX_AGE) {
-            $b[] = $label . ' is a kid ward for patients aged ' . KID_MAX_AGE . ' and under, and this patient is '
-                . alloc_age($patient['birth_date']) . '.';
+        } else {
+            $age = alloc_age($patient['birth_date']);
+            $pediatricWard = in_array($room['ward_kind'], ['GIRL_KID', 'BOY_KID'], true);
+            if ($pediatricWard && $age > KID_MAX_AGE) {
+                $b[] = $label . ' is a pediatric ward for patients aged ' . KID_MAX_AGE . ' and under, and this patient is ' . $age . '.';
+            } elseif (!$pediatricWard && !$contagious && !$critical && $age <= KID_MAX_AGE) {
+                $own = $patient['sex'] === 'F' ? ALLOC_WARD_NAMES['GIRL_KID'] : ALLOC_WARD_NAMES['BOY_KID'];
+                $b[] = $label . ' is an adult ward. Patients aged ' . KID_MAX_AGE . ' and under use the ' . $own . ', Private or Semi-Private rooms, and this patient is ' . $age . '.';
+            }
         }
     }
     return $b;

@@ -146,8 +146,8 @@ async function demoDatasetChecks(label, nurseC) {
     h.length === 2 && h[0].status === 'DISCHARGED' && h[1].status !== 'DISCHARGED' && firstPl.join() === 'MOVED,DISCHARGED', JSON.stringify([h.map((x) => x.status), firstPl]));
   check(`${label}: an active admission has been moved`, by('ADMITTED').some((a) => a.moved_count >= 1));
   const nurseRooms = (await nurseC.get('/api/rooms')).data;
-  const kidInKidWard = by('ADMITTED').some((a) => a.patient.age < 13 && /Kid Ward/.test(a.room_type));
-  check(`${label}: a child under 13 is in a kid ward`, kidInKidWard);
+  const kidInPediatricWard = by('ADMITTED').some((a) => a.patient.age < 13 && /Pediatric Ward/.test(a.room_type));
+  check(`${label}: a child under 13 is in a pediatric ward`, kidInPediatricWard);
   const statuses = new Set(nurseRooms.map((x) => x.status));
   check(`${label}: Capacity shows Available, Near Full and Full`, ['Available', 'Near Full', 'Full'].every((x) => statuses.has(x)), [...statuses].join());
   check(`${label}: no room is under maintenance`, !statuses.has('Under Maintenance'));
@@ -176,7 +176,8 @@ async function demoDatasetChecks(label, nurseC) {
     if (pl.is_contagious !== p.is_contagious || pl.is_critical !== p.is_critical) ok = false; // placement must carry the condition
     if (ty.category === 'WARD') {
       ok = ok && (['FEMALE', 'GIRL_KID'].includes(ty.ward_kind) ? 'F' : 'M') === p.sex;
-      if (['GIRL_KID', 'BOY_KID'].includes(ty.ward_kind) && ageAt(p.birth_date) > 18) ok = false;
+      if (['GIRL_KID', 'BOY_KID'].includes(ty.ward_kind) && ageAt(p.birth_date) > 18) ok = false; // adult in a pediatric ward
+      if (['MALE', 'FEMALE'].includes(ty.ward_kind) && ageAt(p.birth_date) <= 18) ok = false; // stable minor in an adult ward
     }
     if (!ok) { policyOk = false; bad.push(`${p.last_name}@${ty.name}`); }
   }
@@ -342,7 +343,7 @@ check('seed: 32 rooms and 68 beds', rooms.length === 32 && rooms.reduce((n, x) =
 const typeCount = {};
 for (const x of rooms) typeCount[x.type_name] = (typeCount[x.type_name] || 0) + 1;
 check('seed: room mix', typeCount['ICU Single'] === 3 && typeCount['ICU Three-Bed'] === 3 && typeCount.Isolation === 2 && typeCount.Private === 10
-  && typeCount['Male Ward'] === 2 && typeCount['Female Ward'] === 2 && typeCount['Girl Kid Ward'] === 2 && typeCount['Boy Kid Ward'] === 2 && typeCount['Semi-Private'] === 6, JSON.stringify(typeCount));
+  && typeCount['Male Ward'] === 2 && typeCount['Female Ward'] === 2 && typeCount['Female Pediatric Ward'] === 2 && typeCount['Male Pediatric Ward'] === 2 && typeCount['Semi-Private'] === 6, JSON.stringify(typeCount));
 let sum = (await admin.get('/api/summary')).data;
 check('summary at start', sum.total_rooms === 32 && sum.total_beds === 68 && sum.occupied_beds === 0 && sum.available_beds === 68 && sum.maintenance_rooms === 0 && sum.awaiting_placement === 0, JSON.stringify(sum));
 check('occupant details only for nurses', rooms.every((x) => x.beds.every((b) => !('occupant' in b))) && (await adm.get('/api/rooms')).data.every((x) => x.beds.every((b) => !('occupant' in b))));
@@ -537,12 +538,12 @@ const ADULT = birthFor(40);
 const MATRIX = [
   ['stable adult male', { sex: 'Male', birth_date: ADULT, ...COND.stable }, 'Male Ward,Private,Semi-Private'],
   ['stable adult female', { sex: 'Female', birth_date: ADULT, ...COND.stable }, 'Female Ward,Private,Semi-Private'],
-  ['stable boy aged 10', { sex: 'Male', birth_date: birthFor(10), ...COND.stable }, 'Boy Kid Ward,Male Ward,Private,Semi-Private'],
-  ['stable girl aged 18', { sex: 'Female', birth_date: birthFor(18), ...COND.stable }, 'Female Ward,Girl Kid Ward,Private,Semi-Private'],
+  ['stable boy aged 10', { sex: 'Male', birth_date: birthFor(10), ...COND.stable }, 'Male Pediatric Ward,Private,Semi-Private'],
+  ['stable girl aged 18', { sex: 'Female', birth_date: birthFor(18), ...COND.stable }, 'Female Pediatric Ward,Private,Semi-Private'],
   ['critical only', { sex: 'Male', birth_date: ADULT, ...COND.critical }, 'ICU Three-Bed,Private'],
   ['contagious only', { sex: 'Female', birth_date: ADULT, ...COND.contagious }, 'Isolation,Private'],
   ['contagious and critical', { sex: 'Male', birth_date: ADULT, ...COND.both }, 'ICU Single,Private'],
-  ['critical child (kid ward still closed)', { sex: 'Male', birth_date: birthFor(9), ...COND.critical }, 'ICU Three-Bed,Private'],
+  ['critical child (no pediatric ward)', { sex: 'Male', birth_date: birthFor(9), ...COND.critical }, 'ICU Three-Bed,Private'],
 ];
 const ALL_ROOMS = (await nurse.get('/api/rooms')).data;
 for (const [label, over, expected] of MATRIX) {
@@ -556,7 +557,7 @@ for (const [label, over, expected] of MATRIX) {
   let bypassOk = true;
   let tried = 0;
   for (const type of [...new Set(ALL_ROOMS.map((x) => x.type_name))]) {
-    const wrongSex = (sexWord === 'F' && /^(Male|Boy)/.test(type)) || (sexWord === 'M' && /^(Female|Girl)/.test(type));
+    const wrongSex = (sexWord === 'F' && /^Male/.test(type)) || (sexWord === 'M' && /^Female/.test(type));
     if (allowed.has(type) && !wrongSex) continue;
     const room = (await nurse.get('/api/rooms')).data.find((x) => x.type_name === type && x.free > 0 && !x.is_maintenance);
     if (!room) continue;
@@ -568,7 +569,7 @@ for (const [label, over, expected] of MATRIX) {
   check(`matrix: ${label} stayed unplaced after the bypass attempts`, (await nurse.get('/api/admissions?status=AWAITING_PLACEMENT')).data.some((x) => x.id === reg.admission_id));
 }
 
-// age boundary: 18 may use the sex-matched Kid Ward, 19 may not
+// age boundary: 18 may use the sex-matched Pediatric Ward, 19 may not
 const kidCheck = async (label, sex, birth, kidRoom, wantEligible) => {
   const reg = await register(adm, { sex, birth_date: birth });
   const list = (await nurse.get(`/api/rooms/eligible?admission_id=${reg.admission_id}`)).data;
@@ -576,7 +577,7 @@ const kidCheck = async (label, sex, birth, kidRoom, wantEligible) => {
   check(`${label}: ${kidRoom} ${wantEligible ? 'offered' : 'not offered'}`, offered === wantEligible, list.map((x) => x.room_number).join());
   const res = await assignTo(nurse, reg.admission_id, kidRoom);
   check(`${label}: assign to ${kidRoom} ${wantEligible ? 'accepted' : 'is 409 placement_blocked'}`,
-    wantEligible ? res.status === 200 : blockedWith(res, /kid ward/), show(res));
+    wantEligible ? res.status === 200 : blockedWith(res, /pediatric ward/), show(res));
 };
 await kidCheck('boy aged 17', 'Male', birthFor(17, 40), 'BW-1', true);
 await kidCheck('girl aged 17', 'Female', birthFor(17, 40), 'GW-1', true);
@@ -590,12 +591,87 @@ await kidCheck('adult woman aged 40', 'Female', ADULT, 'GW-2', false);
 {
   const reg = await register(adm, { sex: 'Female', birth_date: birthFor(10) });
   r = await assignTo(nurse, reg.admission_id, 'BW-2');
-  check('girl in the Boy Kid Ward is blocked by the sex rule', blockedWith(r, /must match the patient's sex/), show(r));
+  check('girl in the Male Pediatric Ward is blocked by the sex rule', blockedWith(r, /must match the patient's sex/), show(r));
   r = await assignTo(nurse, reg.admission_id, 'FW-2');
-  check('a girl may also use the sex-matched general ward', r.status === 200, show(r));
+  check('a stable girl aged 10 may not use the adult Female Ward (round 6 rule)', blockedWith(r, /adult ward/), show(r));
   const boy = await register(adm, { sex: 'Male', birth_date: birthFor(10) });
   r = await assignTo(nurse, boy.admission_id, 'GW-2');
-  check('boy in the Girl Kid Ward is blocked by the sex rule', blockedWith(r, /must match the patient's sex/), show(r));
+  check('boy in the Female Pediatric Ward is blocked by the sex rule', blockedWith(r, /must match the patient's sex/), show(r));
+}
+
+
+// ---- round 6 pediatric rule: a stable patient aged 18 or younger sees only the sex-matched Pediatric Ward (plus Private and Semi-Private)
+{
+  const wardList = (list) => list.filter((x) => x.category === 'WARD').map((x) => x.room_number);
+  const freeRoomOfType = async (typeName) => (await nurse.get('/api/rooms')).data.find((x) => x.type_name === typeName && x.free > 0 && !x.is_maintenance);
+  const eligOf = async (id, q = '') => (await nurse.get(`/api/rooms/eligible?admission_id=${id}${q}`)).data;
+  for (const [label, sex, years, days, own, other, adultWard, wrongAdult] of [
+    ['male aged 17', 'Male', 17, 40, 'BW-', 'GW-', 'MW-2', 'FW-2'], ['male aged 18', 'Male', 18, 0, 'BW-', 'GW-', 'MW-2', 'FW-2'],
+    ['female aged 17', 'Female', 17, 40, 'GW-', 'BW-', 'FW-2', 'MW-2'], ['female aged 18', 'Female', 18, 0, 'GW-', 'BW-', 'FW-2', 'MW-2'],
+  ]) {
+    const reg = await register(adm, { sex, birth_date: birthFor(years, days) });
+    const wards = wardList(await eligOf(reg.admission_id));
+    check(`pediatric rule: stable ${label} is offered only the ${own} pediatric ward, no adult or other-sex ward`, wards.length > 0 && wards.every((w) => w.startsWith(own)), wards.join());
+    r = await assignTo(nurse, reg.admission_id, adultWard);
+    check(`pediatric rule: forged assign of stable ${label} to the adult ward ${adultWard} is 409 placement_blocked with a clear reason`, blockedWith(r, /adult ward.*Pediatric Ward/), show(r));
+    r = await assignTo(nurse, reg.admission_id, wrongAdult);
+    check(`pediatric rule: forged assign of stable ${label} to ${wrongAdult} is 409 placement_blocked`, blockedWith(r, /./), show(r));
+    r = await assignTo(nurse, reg.admission_id, other + '2');
+    check(`pediatric rule: forged assign of stable ${label} to the wrong-sex pediatric ward ${other}2 is 409 placement_blocked`, blockedWith(r, /sex/), show(r));
+    check(`pediatric rule: ${label} stayed unplaced after the forged attempts`, (await nurse.get('/api/admissions?status=AWAITING_PLACEMENT')).data.some((x) => x.id === reg.admission_id));
+    r = await assignTo(nurse, reg.admission_id, own + '2');
+    check(`pediatric rule: stable ${label} is accepted in ${own}2`, r.status === 200, show(r));
+  }
+  for (const [label, sex, birth, own, adultWard] of [['male aged 19', 'Male', birthFor(19), 'MW-', 'BW-2'], ['female aged 19', 'Female', birthFor(19), 'FW-', 'GW-2'], ['male aged 40', 'Male', ADULT, 'MW-', 'BW-2']]) {
+    const reg = await register(adm, { sex, birth_date: birth });
+    const wards = wardList(await eligOf(reg.admission_id));
+    check(`pediatric rule: stable ${label} is offered the ${own} adult ward and no pediatric ward`, wards.length > 0 && wards.every((w) => w.startsWith(own)), wards.join());
+    r = await assignTo(nurse, reg.admission_id, adultWard);
+    check(`pediatric rule: forged assign of ${label} to a pediatric ward is 409 placement_blocked`, blockedWith(r, /pediatric ward/), show(r));
+  }
+  for (const [label, sex, years, over, ward] of [
+    ['contagious boy aged 10', 'Male', 10, COND.contagious, 'BW-2'], ['critical girl aged 17', 'Female', 17, COND.critical, 'GW-2'],
+    ['contagious and critical boy aged 18', 'Male', 18, COND.both, 'BW-2'], ['critical boy aged 12', 'Male', 12, COND.critical, 'MW-2'],
+  ]) {
+    const reg = await register(adm, { sex, birth_date: birthFor(years, 40), ...over });
+    const list = await eligOf(reg.admission_id);
+    check(`pediatric rule: ${label} is offered no ward at all`, wardList(list).length === 0, wardList(list).join());
+    r = await assignTo(nurse, reg.admission_id, ward);
+    check(`pediatric rule: forged assign of ${label} to ${ward} is 409 placement_blocked`, blockedWith(r, /./), show(r));
+  }
+  // move: a stable minor can be moved to the own pediatric ward, never to an adult ward; reassessment changes the list
+  const pvt = await freeRoomOfType('Private');
+  const mm = await register(adm, { sex: 'Male', birth_date: birthFor(17, 40) });
+  r = await nurse.post(`/api/admissions/${mm.admission_id}/assign`, { room_id: pvt.id, bed_id: freeBed(pvt).id });
+  check('pediatric rule setup: stable boy aged 17 placed in a Private room', r.status === 200, show(r));
+  const mWards = wardList(await eligOf(mm.admission_id));
+  check('pediatric rule: move list for a stable boy aged 17 holds only BW- wards', mWards.length > 0 && mWards.every((w) => w.startsWith('BW-')), mWards.join());
+  r = await moveTo(nurse, mm.admission_id, 'MW-2');
+  check('pediatric rule: move of a stable boy aged 17 to the adult Male Ward is 409 placement_blocked', blockedWith(r, /adult ward/), show(r));
+  r = await moveTo(nurse, mm.admission_id, 'GW-2');
+  check('pediatric rule: move of a stable boy aged 17 to the Female Pediatric Ward is 409 placement_blocked', blockedWith(r, /sex/), show(r));
+  check('pediatric rule: blocked moves left the boy in his Private room', (await nurse.get('/api/admissions')).data.find((x) => x.id === mm.admission_id).room_number === pvt.room_number);
+  r = await moveTo(nurse, mm.admission_id, 'BW-2');
+  check('pediatric rule: move of a stable boy aged 17 to the Male Pediatric Ward succeeds', r.status === 200 && r.data.room_number === 'BW-2', show(r));
+  const ig = await register(adm, { sex: 'Female', birth_date: birthFor(18), ...COND.critical });
+  const icu3 = await freeRoomOfType('ICU Three-Bed');
+  r = await nurse.post(`/api/admissions/${ig.admission_id}/assign`, { room_id: icu3.id, bed_id: freeBed(icu3).id });
+  check('pediatric rule setup: critical girl aged 18 placed in the three-bed ICU', r.status === 200, show(r));
+  const gStable = wardList(await eligOf(ig.admission_id, '&is_stable=true'));
+  const gCrit = wardList(await eligOf(ig.admission_id, '&is_stable=false&is_critical=true'));
+  check('pediatric rule: reassessed Stable girl aged 18 is offered only GW- wards, reassessed Critical none', gStable.length > 0 && gStable.every((w) => w.startsWith('GW-')) && gCrit.length === 0, gStable.join() + '|' + gCrit.join());
+  r = await moveTo(nurse, ig.admission_id, 'FW-2', COND.stable);
+  check('pediatric rule: reassessed move of a girl aged 18 to the adult Female Ward is 409 placement_blocked', blockedWith(r, /adult ward/), show(r));
+  r = await moveTo(nurse, ig.admission_id, 'GW-2', COND.critical);
+  check('pediatric rule: Critical move of a minor to a pediatric ward is 409 placement_blocked', blockedWith(r, /critical/), show(r));
+  r = await moveTo(nurse, ig.admission_id, 'GW-2', COND.stable);
+  check('pediatric rule: reassessed Stable move of a girl aged 18 to the Female Pediatric Ward succeeds', r.status === 200 && r.data.room_number === 'GW-2', show(r));
+  // a patient who turns 19 moves to the adult ward only
+  const t19 = await register(adm, { sex: 'Female', birth_date: birthFor(19, 1) });
+  r = await assignTo(nurse, t19.admission_id, 'GW-1');
+  check('pediatric rule: a girl one day past her 19th birthday cannot be placed in the Female Pediatric Ward', blockedWith(r, /pediatric ward/), show(r));
+  r = await assignTo(nurse, t19.admission_id, 'FW-2');
+  check('pediatric rule: the same girl is accepted in the adult Female Ward', r.status === 200, show(r));
 }
 
 // move and history
@@ -1017,6 +1093,48 @@ clearDemoData();
   const mv = await moveTo(nA, pat.admission_id, 'PVT-107', COND.critical);
   const newPl = (await nA.get(`/api/admissions/${pat.admission_id}/placements`)).data;
   check('migration: a move on older data works and records the condition on the new placement', mv.status === 200 && newPl.length === 2 && newPl[0].condition === null && newPl[1].condition === 'Critical', show(mv));
+}
+
+// ---------------------------------------------------------------- pediatric ward rename (in place, no wipe)
+{
+  const aR = await login('admitting');
+  const nR = await login('supervisor');
+  const names0 = (await nR.get('/api/room-types')).data.map((t) => t.name);
+  check('rename: no API label contains Kid, Girl or Boy', !(await nR.get('/api/rooms')).data.some((x) => /Kid|Girl|Boy/.test(x.type_name)) && !names0.some((n) => /Kid|Girl|Boy/.test(n)), names0.join());
+  const pRen = await register(aR, { sex: 'Female', birth_date: birthFor(10) });
+  await assignTo(nR, pRen.admission_id, 'GW-2');
+  const snapRooms = () => JSON.parse(local.getItem(store.STATE_KEY));
+  const shape = (st) => JSON.stringify([st.rooms.map((x) => [x.id, x.room_number, x.room_type_id, x.bed_capacity, x.amenities, x.is_maintenance]), st.beds, st.placements,
+    st.room_types.map((t) => [t.id, t.ward_kind, t.default_beds, t.default_amenities])]);
+  const st1 = snapRooms();
+  st1.rooms.find((x) => x.room_number === 'SP-6').is_maintenance = 1; // an empty room flagged for maintenance before the migration
+  const before = shape(st1);
+  const patientsBefore = st1.patients.length;
+  // Put the old names back, as an earlier build stored them.
+  for (const t of st1.room_types) {
+    if (t.ward_kind === 'GIRL_KID') t.name = 'Girl Kid Ward';
+    if (t.ward_kind === 'BOY_KID') t.name = 'Boy Kid Ward';
+  }
+  local.setItem(store.STATE_KEY, JSON.stringify(st1));
+  const lg = await client().post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  const st2 = snapRooms();
+  const n2 = Object.fromEntries(st2.room_types.filter((t) => t.ward_kind).map((t) => [t.ward_kind, t.name]));
+  check('rename migration: old localStorage names become Female Pediatric Ward and Male Pediatric Ward on the next request', lg.status === 200 && n2.GIRL_KID === 'Female Pediatric Ward' && n2.BOY_KID === 'Male Pediatric Ward', JSON.stringify(n2));
+  check('rename migration: room ids, numbers, beds, capacities, amenities, maintenance and placements are unchanged, no data wiped', shape(st2) === before && st2.version === 3 && st2.patients.length === patientsBefore);
+  check('rename migration: SP-6 is still under maintenance and the girl is still in GW-2', (await roomByNumber(nR, 'SP-6')).is_maintenance === true && (await roomByNumber(nR, 'GW-2')).occupied === 1);
+  await client().post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  check('rename migration is idempotent', shape(snapRooms()) === before);
+  // Collision guard: when the new name already exists, nothing is renamed and nothing breaks.
+  const st3 = snapRooms();
+  st3.room_types.find((t) => t.ward_kind === 'GIRL_KID').name = 'Girl Kid Ward';
+  st3.room_types.push({ id: 9999, name: 'Female Pediatric Ward', category: 'WARD', ward_kind: null, default_beds: 4, default_amenities: '', is_isolation_unit: 0 });
+  local.setItem(store.STATE_KEY, JSON.stringify(st3));
+  await client().post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  check('rename migration: skipped when the new name is already taken', snapRooms().room_types.find((t) => t.ward_kind === 'GIRL_KID').name === 'Girl Kid Ward');
+  const st4 = snapRooms();
+  st4.room_types = st4.room_types.filter((t) => t.id !== 9999);
+  st4.room_types.find((t) => t.ward_kind === 'GIRL_KID').name = 'Female Pediatric Ward';
+  local.setItem(store.STATE_KEY, JSON.stringify(st4));
 }
 
 // ---------------------------------------------------------------- storage write failures
