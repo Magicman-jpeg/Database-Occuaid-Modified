@@ -23,7 +23,10 @@ const SESSION_SECONDS = 28800;
 const COOKIE = 'occuaid_sid';
 const MAX_ATTEMPTS = 6;
 const MAX_BODY_BYTES = 256 * 1024;
-const MAX_STATE_BYTES = 900 * 1024;
+// Upstash REST caps a request body at 1 MB on the free plan. The state travels as a JSON string
+// inside the request body (quotes are escaped), so keep the raw state well below that.
+const MAX_STATE_BYTES = 700 * 1024;
+const REDIS_TIMEOUT_MS = 3000;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 
 const CAS_SCRIPT = [
@@ -36,6 +39,14 @@ const CAS_SCRIPT = [
   'else',
   'return 0',
   'end',
+].join('\n');
+
+// Reads state, version and (optional) session in one atomic call, so state and version are a
+// consistent pair. A pipeline is not atomic on Upstash, so two GETs could straddle another write.
+const LOAD_SCRIPT = [
+  "local s = false",
+  "if KEYS[3] then s = redis.call('GET',KEYS[3]) end",
+  "return {redis.call('GET',KEYS[1]), redis.call('GET',KEYS[2]), s}",
 ].join('\n');
 
 // ---------------------------------------------------------------- per-request storage shims
@@ -85,6 +96,7 @@ function redisClient(url, token, fetchImpl) {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(REDIS_TIMEOUT_MS),
       });
     } catch (e) {
       throw new RedisError('redis_unreachable');
@@ -188,10 +200,15 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
   const config = { env: String(env.OCCUAID_ENV || 'demo') };
 
   async function load(token) {
-    const cmds = [['GET', STATE_KEY], ['GET', VERSION_KEY]];
-    if (token) cmds.push(['GET', SESS_PREFIX + token]);
-    const [state, version, sess] = await redis.pipeline(cmds);
-    return { state: state === null ? null : String(state), version: version === null ? '0' : String(version), sess: sess === undefined ? null : sess };
+    const keys = token ? [STATE_KEY, VERSION_KEY, SESS_PREFIX + token] : [STATE_KEY, VERSION_KEY];
+    const out = await redis.command(['EVAL', LOAD_SCRIPT, String(keys.length), ...keys]);
+    if (!Array.isArray(out)) throw new RedisError('redis_bad_load');
+    const [state, version, sess] = out;
+    return {
+      state: state === null || state === undefined ? null : String(state),
+      version: version === null || version === undefined ? '0' : String(version),
+      sess: sess === null || sess === undefined || sess === false ? null : sess,
+    };
   }
 
   async function compareAndSet(stateJson, version) {
@@ -240,26 +257,31 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
     const out = await als.run(ctx, () => store.request(method, target, body));
 
     const after = stateMap.get(store.STATE_KEY);
-    if (after !== loaded.state) {
-      if (Buffer.byteLength(after) > MAX_STATE_BYTES) {
-        return { status: 507, data: { error: 'Changes could not be saved: shared storage is full.' } };
-      }
-      if (!(await compareAndSet(after, loaded.version))) return 'conflict';
+    const changed = after !== loaded.state;
+    if (changed && Buffer.byteLength(after) > MAX_STATE_BYTES) {
+      return { status: 507, data: { error: 'Changes could not be saved: shared storage is full.' } };
     }
 
     const headers = {};
     const secure = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' ? '; Secure' : '';
     const cookieBase = `HttpOnly${secure}; SameSite=Lax; Path=/`;
-    const cmds = [];
+    // The new session is stored BEFORE the state commit, so a Redis failure here cannot report an
+    // error for a change that already happened. A record left behind by a conflict is never handed
+    // out (its token is random and unused) and expires after 8 h.
     if (ops.newSession) {
-      cmds.push(['SETEX', SESS_PREFIX + ops.newSession.token, String(SESSION_SECONDS), ops.newSession.value]);
-      if (token) cmds.push(['DEL', SESS_PREFIX + token]);
+      await redis.command(['SETEX', SESS_PREFIX + ops.newSession.token, String(SESSION_SECONDS), ops.newSession.value]);
       headers['Set-Cookie'] = `${COOKIE}=${ops.newSession.token}; ${cookieBase}; Max-Age=${SESSION_SECONDS}`;
     } else if (ops.logout) {
-      if (token) cmds.push(['DEL', SESS_PREFIX + token]);
       headers['Set-Cookie'] = `${COOKIE}=; ${cookieBase}; Max-Age=0`;
     }
-    if (cmds.length) await redis.pipeline(cmds);
+
+    if (changed && !(await compareAndSet(after, loaded.version))) return 'conflict';
+
+    // Old record cleanup is best effort after the commit: the cookie is already replaced or cleared,
+    // and the record expires on its own if this fails.
+    if (token && (ops.newSession || ops.logout)) {
+      try { await redis.command(['DEL', SESS_PREFIX + token]); } catch (e) { console.error('session cleanup failed:', e.message); }
+    }
     return { status: out.status, data: out.data, headers };
   }
 
@@ -319,4 +341,4 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
   return handler;
 }
 
-module.exports = { createHandler, CAS_SCRIPT, STATE_KEY, VERSION_KEY, SESS_PREFIX, COOKIE };
+module.exports = { createHandler, CAS_SCRIPT, LOAD_SCRIPT, STATE_KEY, VERSION_KEY, SESS_PREFIX, COOKIE };

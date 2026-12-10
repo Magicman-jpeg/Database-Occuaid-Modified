@@ -120,6 +120,7 @@ Upstash's free plan has limits on commands per period, storage and connections. 
 - A visible, active tab sends one `GET /api/version` every 4 seconds: about 900 polls an hour. Each poll is one Redis read.
 - After 2 minutes without clicking or typing, the tab slows to one poll every 30 seconds (about 120 an hour).
 - A hidden tab (another browser tab in front, or a minimized window) sends no polls.
+- The whole state is stored as one value. Writes larger than about 700 KB are refused (HTTP 507), which keeps each request under Upstash's 1 MB request limit.
 - Each action (sign in, register, assign) costs a few more commands.
 
 Five devices all active for one hour is about 4,500 polls plus actions. Before the demo, close extra tabs, and do not leave many tabs open overnight.

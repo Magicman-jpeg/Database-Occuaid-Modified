@@ -347,16 +347,63 @@ check('nurse reads rooms', (await nurse.get('/api/rooms')).status === 200);
   check('error and data responses never include the Redis token', !JSON.stringify(r.data).includes(fake.token));
 }
 
+// Torn read: a write that lands between the two items of a pipeline must not pair new state with old version
+{
+  const f4 = await startFakeUpstash();
+  const s4 = await serve(envFor(f4));
+  const a4 = await login(s4.base, 'admitting');
+  const writeOther = (st) => {
+    const cur = JSON.parse(f4.data.get('occuaid:state'));
+    cur.audit_log = [...(cur.audit_log || []), { id: 999999, action: 'interleaved', detail: st }];
+    f4.data.set('occuaid:state', JSON.stringify(cur));
+    f4.data.set('occuaid:version', String(Number(f4.data.get('occuaid:version')) + 1));
+  };
+  // The fake really is non-atomic: an old-style two-GET pipeline sees a torn pair.
+  let fired = false;
+  f4.betweenPipelineItems = () => { if (!fired) { fired = true; writeOther('torn'); } };
+  const v0 = f4.data.get('occuaid:version');
+  const res4 = await fetch(f4.url + '/pipeline', { method: 'POST', headers: { Authorization: 'Bearer ' + f4.token }, body: JSON.stringify([['GET', 'occuaid:state'], ['GET', 'occuaid:version']]) });
+  const [oldState, oldVer] = await res4.json();
+  check('fake pipeline is non-atomic (old two-GET read is torn)', !oldState.result.includes('torn') && oldVer.result !== v0, `${v0} -> ${oldVer.result}`);
+  // The handler must never use a pipeline for its read: interleave a write on every pipeline and EVAL load.
+  const before = f4.commands.length;
+  let writes = 0;
+  f4.betweenPipelineItems = () => { if (writes++ < 50) writeOther('w' + writes); };
+  r = await a4.post('/api/patients', person());
+  check('request still succeeds while writers interleave', r.status === 201 || r.status === 200, show(r));
+  const loads = f4.commands.slice(before).filter((c) => c[0] === 'EVAL' && String(c[1]).includes("KEYS[3]"));
+  check('state and version are read in one atomic EVAL, never two GETs', loads.length >= 1 && !f4.commands.slice(before).some((c) => c[0] === 'GET' && c[1] === 'occuaid:state'));
+  await f4.close();
+}
+
+// Session write failure must not leave a committed change behind an error
+{
+  const f5 = await startFakeUpstash();
+  const s5 = await serve(envFor(f5));
+  const a5 = await login(s5.base, 'admitting');
+  const stateBefore = f5.data.get('occuaid:state');
+  const versionBefore = f5.data.get('occuaid:version');
+  f5.failCommands = new Set(['SETEX']);
+  const again = client(s5.base);
+  r = await again.post('/api/auth/login', { username: 'admitting', password: ACCOUNTS.admitting[1] });
+  check('failed session write returns 503', r.status === 503, show(r));
+  check('failed session write commits no state (session is written first)', f5.data.get('occuaid:state') === stateBefore && f5.data.get('occuaid:version') === versionBefore);
+  f5.failCommands = null;
+  r = await a5.post('/api/auth/logout', {});
+  check('logout succeeds and clears the cookie', r.status === 200 && /Max-Age=0/.test(a5.lastSetCookie || ''), show(r));
+  await f5.close();
+}
+
 // Oversized state
 {
   const f3 = await startFakeUpstash();
   const s3 = await serve(envFor(f3));
   const adm3 = await login(s3.base, 'admitting');
   const st = JSON.parse(f3.data.get('occuaid:state'));
-  st.audit_log = [{ id: 1, action: 'x', detail: 'y'.repeat(950 * 1024) }];
+  st.audit_log = [{ id: 1, action: 'x', detail: 'y'.repeat(750 * 1024) }];
   f3.data.set('occuaid:state', JSON.stringify(st));
   r = await adm3.post('/api/patients', person());
-  check('state over about 900KB is refused with 507', r.status === 507, show(r));
+  check('state over about 700KB is refused with 507', r.status === 507, show(r));
   await f3.close();
 }
 
