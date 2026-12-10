@@ -374,10 +374,12 @@ check('nurse reads rooms', (await nurse.get('/api/rooms')).status === 200);
   const room = await roomByNumber(n1, 'PVT-103');
   const bed = room.beds.find((b) => !b.occupied);
   const conflictsBefore = fake.casConflicts;
+  fake.armCasGate(2); // force both writes to be computed from the same version, so the loser must conflict
   const [a, b] = await Promise.all([
     n1.post(`/api/admissions/${p1.admission_id}/assign`, { room_id: room.id, bed_id: bed.id }),
     n2.post(`/api/admissions/${p2.admission_id}/assign`, { room_id: room.id, bed_id: bed.id }),
   ]);
+  fake.casGate = null;
   const wins = [a, b].filter((x) => x.status === 200).length;
   const losses = [a, b].filter((x) => x.status >= 400 && x.status < 500).length;
   check('bed race: exactly one assignment wins', wins === 1 && losses === 1, `${show(a)} | ${show(b)}`);

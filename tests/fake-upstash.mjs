@@ -9,7 +9,7 @@ const { CAS_SCRIPT, LOAD_SCRIPT } = createRequire(import.meta.url)('../server/sh
 export async function startFakeUpstash({ token = 'test-token', latencyMs = 0, jitterMs = 0 } = {}) {
   const data = new Map();
   const expiry = new Map();
-  const fake = { pipelineGapMs: 2, betweenPipelineItems: null, failCommands: null, token, latencyMs, jitterMs, data, commands: [], requests: 0, casConflicts: 0 };
+  const fake = { pipelineGapMs: 2, betweenPipelineItems: null, failCommands: null, casGate: null, token, latencyMs, jitterMs, data, commands: [], requests: 0, casConflicts: 0 };
 
   const live = (k) => {
     if (expiry.has(k) && expiry.get(k) <= Date.now()) { data.delete(k); expiry.delete(k); }
@@ -49,6 +49,11 @@ export async function startFakeUpstash({ token = 'test-token', latencyMs = 0, ji
     }
   };
   fake.run = run;
+  fake.armCasGate = (size = 2, timeoutMs = 1500) => {
+    const g = { size, timeoutMs, arrived: 0 };
+    g.opened = new Promise((r) => { g.release = r; });
+    fake.casGate = g;
+  };
   const exec = (cmd) => {
     try { return { result: run(cmd) }; } catch (e) { return { error: e.message }; }
   };
@@ -82,6 +87,15 @@ export async function startFakeUpstash({ token = 'test-token', latencyMs = 0, ji
           out.push(exec(body[i]));
         }
         return res.end(JSON.stringify(out));
+      }
+      if (fake.casGate && Array.isArray(body) && String(body[0]).toUpperCase() === 'EVAL' && body[1] === CAS_SCRIPT) {
+        // Test hook: hold the first `size` CAS calls until all have arrived (or timeoutMs passes), so they
+        // were all computed from the same loaded version and exactly one can win, the rest conflict.
+        const g = fake.casGate;
+        if (g.arrived < g.size) {
+          g.arrived++;
+          if (g.arrived >= g.size) g.release(); else await Promise.race([g.opened, new Promise((r) => setTimeout(r, g.timeoutMs))]);
+        }
       }
       const out = exec(body);
       res.statusCode = out.error ? 400 : 200;
