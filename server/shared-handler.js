@@ -10,10 +10,14 @@
 // take the same bed.
 //
 // Redis keys: occuaid:state (JSON), occuaid:version (integer), occuaid:sess:<token> (8 h).
+// Storage is Upstash REST (KV_REST_API_* / UPSTASH_REDIS_REST_*, any prefix), or a plain Redis URL
+// (REDIS_URL / KV_URL): Upstash hosts are turned into REST, other hosts use a small RESP client.
 // Only Node built-ins and global fetch are used.
 
 const { AsyncLocalStorage } = require('node:async_hooks');
 const crypto = require('node:crypto');
+const net = require('node:net');
+const tls = require('node:tls');
 const store = require('../docs/store.js');
 
 const STATE_KEY = 'occuaid:state';
@@ -123,10 +127,176 @@ function redisClient(url, token, fetchImpl) {
   };
 }
 
+// ---- minimal RESP client (node:net / node:tls), one connection per command
+
+function encodeCommand(args) {
+  const parts = [Buffer.from(`*${args.length}\r\n`)];
+  for (const a of args) {
+    const b = Buffer.from(String(a), 'utf8');
+    parts.push(Buffer.from(`$${b.length}\r\n`), b, Buffer.from('\r\n'));
+  }
+  return Buffer.concat(parts);
+}
+
+// Returns [value, nextOffset], or null when the buffer does not hold a full reply yet.
+// Server errors are returned as RedisError instances (not thrown) so arrays can contain them.
+function parseResp(buf, off) {
+  const nl = buf.indexOf('\r\n', off);
+  if (nl < 0 || off >= buf.length) return null;
+  const type = String.fromCharCode(buf[off]);
+  const line = buf.toString('utf8', off + 1, nl);
+  const next = nl + 2;
+  switch (type) {
+    case '+': return [line, next];
+    case '-': return [new RedisError('redis_command_error'), next];
+    case ':': return [Number(line), next];
+    case '$': {
+      const len = Number(line);
+      if (len < 0) return [null, next];
+      if (buf.length < next + len + 2) return null;
+      return [buf.toString('utf8', next, next + len), next + len + 2];
+    }
+    case '*': {
+      const n = Number(line);
+      if (n < 0) return [null, next];
+      const items = [];
+      let pos = next;
+      for (let i = 0; i < n; i++) {
+        const r = parseResp(buf, pos);
+        if (!r) return null;
+        items.push(r[0]);
+        pos = r[1];
+      }
+      return [items, pos];
+    }
+    default: throw new RedisError('redis_bad_reply');
+  }
+}
+
+function redisTcpClient(urlString) {
+  const u = new URL(urlString);
+  const secure = u.protocol === 'rediss:';
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  const port = Number(u.port) || 6379;
+  const username = decodeURIComponent(u.username || '');
+  const password = decodeURIComponent(u.password || '');
+  const db = Number((u.pathname || '').replace(/^\//, '')) || 0;
+  const prelude = [];
+  if (password) prelude.push(username ? ['AUTH', username, password] : ['AUTH', password]);
+  else if (username) prelude.push(['AUTH', 'default', username]);
+  if (db > 0) prelude.push(['SELECT', String(db)]);
+
+  function run(cmd) {
+    return new Promise((resolve, reject) => {
+      const all = [...prelude, cmd];
+      const payload = Buffer.concat(all.map(encodeCommand));
+      let buf = Buffer.alloc(0);
+      const replies = [];
+      let done = false;
+      let sock;
+      const finish = (err, val) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { sock.destroy(); } catch (e) { /* already closed */ }
+        if (err) reject(err); else resolve(val);
+      };
+      const timer = setTimeout(() => finish(new RedisError('redis_unreachable')), REDIS_TIMEOUT_MS);
+      const onData = (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        try {
+          let pos = 0;
+          for (;;) {
+            const r = parseResp(buf, pos);
+            if (!r) break;
+            replies.push(r[0]);
+            pos = r[1];
+          }
+          buf = buf.subarray(pos);
+        } catch (e) { return finish(e); }
+        for (let i = 0; i < prelude.length && i < replies.length; i++) {
+          if (replies[i] instanceof Error) return finish(new RedisError('redis_auth_failed'));
+        }
+        if (replies.length === all.length) {
+          const last = replies[replies.length - 1];
+          if (last instanceof Error) return finish(last);
+          finish(null, last);
+        }
+      };
+      try {
+        sock = secure
+          ? tls.connect({ host, port, servername: net.isIP(host) ? undefined : host }, () => sock.write(payload))
+          : net.connect({ host, port }, () => sock.write(payload));
+      } catch (e) {
+        clearTimeout(timer);
+        return reject(new RedisError('redis_unreachable'));
+      }
+      sock.on('data', onData);
+      sock.on('error', () => finish(new RedisError('redis_unreachable')));
+      sock.on('close', () => finish(new RedisError('redis_unreachable')));
+    });
+  }
+  return {
+    command: (cmd) => run(cmd),
+    async pipeline(cmds) {
+      const out = [];
+      for (const c of cmds) out.push(await run(c));
+      return out;
+    },
+  };
+}
+
+// ---- configuration from environment variables
+
+const REST_PAIRS = [['KV_REST_API_URL', 'KV_REST_API_TOKEN'], ['REDIS_REST_URL', 'REDIS_REST_TOKEN']];
+const URL_SUFFIXES = ['REDIS_URL', 'KV_URL'];
+const hasSuffix = (key, suffix) => key === suffix || key.endsWith('_' + suffix);
+const byShortestThenName = (a, b) => (a.length - b.length) || (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Picks the storage settings from env. Returns { kind: 'rest', url, token, source } or
+ * { kind: 'tcp', url, source }, or null. `source` is the NAME of the variable used, never a value.
+ * Order: REST pair (shortest/alphabetical prefix first), then a redis:// or rediss:// URL.
+ */
 function redisConfig(env) {
-  const url = env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL;
-  const token = env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN;
-  return url && token ? { url, token } : null;
+  const keys = Object.keys(env).sort(byShortestThenName);
+  for (const [urlSuffix, tokenSuffix] of REST_PAIRS) {
+    for (const key of keys) {
+      if (!hasSuffix(key, urlSuffix)) continue;
+      const tokenKey = key.slice(0, key.length - urlSuffix.length) + tokenSuffix;
+      const url = String(env[key] || '').trim();
+      const token = String(env[tokenKey] || '').trim();
+      if (/^https?:\/\//i.test(url) && token) return { kind: 'rest', url, token, source: key };
+    }
+  }
+  for (const suffix of URL_SUFFIXES) {
+    for (const key of keys) {
+      if (!hasSuffix(key, suffix)) continue;
+      const value = String(env[key] || '').trim();
+      if (!/^rediss?:\/\//i.test(value)) continue;
+      let u;
+      try { u = new URL(value); } catch (e) { continue; }
+      if (!u.hostname) continue;
+      if (u.hostname.toLowerCase().endsWith('.upstash.io') && u.password) {
+        return { kind: 'rest', url: `https://${u.hostname}`, token: decodeURIComponent(u.password), source: key };
+      }
+      return { kind: 'tcp', url: value, source: key };
+    }
+  }
+  return null;
+}
+
+function makeRedis(cfg, fetchImpl) {
+  if (!cfg) return null;
+  return cfg.kind === 'rest' ? redisClient(cfg.url, cfg.token, fetchImpl) : redisTcpClient(cfg.url);
+}
+
+/** Names only, never values: which storage-looking variables exist in env. */
+function storageHint(env) {
+  const names = Object.keys(env).filter((k) => /KV_|REDIS|UPSTASH/i.test(k)).sort();
+  const todo = 'In Vercel open the Storage tab, create or connect "Upstash for Redis" (or "Redis") to this project, then redeploy.';
+  if (!names.length) return `No storage variables were found (no names containing KV_, REDIS or UPSTASH). ${todo}`;
+  return `Storage-looking variables found: ${names.join(', ')}. None of them is a usable pair or Redis URL. ${todo}`;
 }
 
 // ---------------------------------------------------------------- http helpers
@@ -196,7 +366,7 @@ function withSeedLock(fn) {
 
 function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   const cfg = redisConfig(env);
-  const redis = cfg ? redisClient(cfg.url, cfg.token, fetchImpl) : null;
+  const redis = makeRedis(cfg, fetchImpl);
   const config = { env: String(env.OCCUAID_ENV || 'demo') };
 
   async function load(token) {
@@ -295,7 +465,16 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
         return send(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, POST, PATCH, DELETE' });
       }
       if (method === 'GET' && path === '/api/health') {
-        return send(res, 200, { ok: true, shared: !!redis, storage: redis ? 'redis' : 'none' });
+        if (!redis) return send(res, 200, { ok: true, shared: false, storage: 'none', hint: storageHint(env) });
+        const out = { ok: true, shared: true, storage: cfg.kind === 'rest' ? 'redis-rest' : 'redis-tcp', source: cfg.source };
+        try {
+          await redis.command(['PING']);
+          out.reachable = true;
+        } catch (e) {
+          out.reachable = false;
+          out.error = e instanceof RedisError ? e.message : 'redis_error';
+        }
+        return send(res, 200, out);
       }
       if (!redis) return send(res, 503, { error: 'shared_storage_not_configured' });
       if (!path.startsWith('/api/')) return send(res, 404, { error: 'Not found.' });
@@ -341,4 +520,4 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
   return handler;
 }
 
-module.exports = { createHandler, CAS_SCRIPT, LOAD_SCRIPT, STATE_KEY, VERSION_KEY, SESS_PREFIX, COOKIE };
+module.exports = { createHandler, redisConfig, CAS_SCRIPT, LOAD_SCRIPT, STATE_KEY, VERSION_KEY, SESS_PREFIX, COOKIE };

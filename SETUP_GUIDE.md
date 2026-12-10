@@ -103,9 +103,9 @@ Each person signs in with their own account. Other devices see new changes after
 
 Open the Vercel link of the project. What you see depends on whether Upstash is connected.
 
-**Before Upstash is connected.** The page `/api/health` shows `{"ok":true,"shared":false,"storage":"none"}`. All data stays inside that one browser. Another device or browser starts with its own empty copy. GitHub Pages works the same way.
+**Before Upstash is connected.** The page `/api/health` shows `"shared":false` and `"storage":"none"`, plus a `hint` that says what is missing. All data stays inside that one browser. Another device or browser starts with its own empty copy. GitHub Pages works the same way.
 
-**After Upstash is connected** (see section 5). `/api/health` shows `{"ok":true,"shared":true,"storage":"redis"}`. The app switches to shared mode by itself. You will see "Shared across devices" under the menu. All devices use the same data. Changes on one device show on the others in about 4 seconds.
+**After Upstash is connected** (see section 5). `/api/health` shows `"shared":true` (with `"storage":"redis-rest"` or `"redis-tcp"`, and `"reachable":true`). The app switches to shared mode by itself. You will see "Shared across devices" under the menu. All devices use the same data. Changes on one device show on the others in about 4 seconds.
 
 **GitHub Pages** only shows fixed files. It always keeps data per browser and never syncs.
 
@@ -117,18 +117,19 @@ Open the Vercel link of the project. What you see depends on whether Upstash is 
 
 ## 5. Connect Upstash Redis on Vercel, click by click
 
-Vercel sometimes renames its buttons, so yours may look a little different. The path is always the same: your project, then Storage, then add an Upstash Redis database, then connect it to this project and redeploy. "Redeploy" means publish the site again so it picks up the new settings.
+Vercel sometimes renames its buttons, so yours may look a little different. The path is always the same: your project, then Storage, then add a Redis database (**Upstash for Redis** or **Redis**), then connect it to this project and redeploy. "Redeploy" means publish the site again so it picks up the new settings.
 
 1. Sign in at [vercel.com](https://vercel.com) and open the dashboard.
 2. Click the OccuAid project.
 3. Click the **Storage** tab at the top.
 4. Click **Create Database** (or **Connect Database**).
-5. Choose **Upstash for Redis**. You will find it under Marketplace. Click **Continue**. If it asks you to accept terms or make an Upstash account, accept and continue.
+5. Choose **Upstash for Redis** (best choice, found under Marketplace) or **Redis**. Both work. Click **Continue**. If it asks you to accept terms or make an Upstash account, accept and continue.
 6. Choose a region near your users. For the Philippines, Singapore is the closest. Choose the **Free** plan. Click **Continue** or **Create**.
-7. When it asks which projects to connect, select this project. Tick **Production**, **Preview** and **Development**. Click **Connect**. Vercel now adds two settings to the project: `KV_REST_API_URL` and `KV_REST_API_TOKEN`. (It may use the names `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` instead. OccuAid accepts either pair.)
-8. Redeploy: open the **Deployments** tab, click the three dots next to the latest deployment, click **Redeploy**, and confirm.
+7. When it asks which projects to connect, select this project. Tick **Production**, **Preview** and **Development**. Click **Connect**. If Vercel asks for a **Custom Prefix** for the settings, you can leave it empty or type any word. OccuAid finds the settings with any prefix. Vercel now adds settings to the project, for example `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or `REDIS_URL`. OccuAid understands all of these.
+8. **Redeploy. This step is required.** Settings only reach new deployments, so a site that was published before you connected the database will not see them. Redeploy: open the **Deployments** tab, click the three dots next to the latest deployment, click **Redeploy**, and confirm.
 9. Check that it worked:
-   - Open `https://<your-site>/api/health`. It must show `"shared":true`. If it shows `"shared":false`, the settings did not reach that deployment. Check step 7 and redeploy again.
+   - Open `https://<your-site>/api/health`. Good: `"shared":true` and `"reachable":true`. If it shows `"shared":false`, read the `hint` line. It lists the names of the storage settings Vercel gave this site, or says there are none. Fix that and redeploy again.
+   - If it shows `"shared":true` but `"reachable":false`, the database was found but cannot be reached. The `error` word tells why: `redis_auth_failed` means a wrong password, `redis_unreachable` means the address is wrong or the database is paused or deleted.
    - Open the site and sign in. "Shared across devices" must appear under the menu.
    - Open the site on a second device. Register a patient on the first device. The patient should appear on the second device within a few seconds.
 
@@ -178,6 +179,7 @@ Both buttons are hidden when the system is not in demo mode.
 | Locked out for 30 seconds | Wait for the countdown to end. It continues even after you reload the page. |
 | GitHub Pages does not sync between devices | This is normal. Pages keeps data per browser. Use the launcher with `--lan`, or Vercel with Upstash. |
 | `503 shared_storage_not_configured` | Upstash is not connected to this deployment. Do section 5 and redeploy. |
+| `/api/health` shows `{"ok":true,"shared":false,"storage":"none"}` | The site cannot see any storage setting. Read the `hint` line on that page. If it says none were found, connect a database (section 5, steps 3 to 7), make sure this project is ticked, then **redeploy** (step 8). If it lists names, the database is connected but the values are not usable. Disconnect it and connect again, then redeploy. |
 | `/api/health` says `shared:false` after connecting | The settings were added after the last deployment. Redeploy, and check that all three environments were ticked. |
 | Another device does not update | In shared mode, a visible tab checks every 4 seconds, and every 30 seconds after 2 minutes of no activity. Click anywhere to wake it. In `--lan` mode the refresh is every 15 seconds. |
 | The browser shows old behavior after an update | Reload with Ctrl+Shift+R. |

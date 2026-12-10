@@ -2,7 +2,7 @@
 // server. No network and no npm needed: node tests/shared.test.mjs
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { startFakeUpstash } from './fake-upstash.mjs';
+import { startFakeUpstash, startFakeResp } from './fake-upstash.mjs';
 
 const { createHandler } = createRequire(import.meta.url)('../server/shared-handler.js');
 
@@ -108,11 +108,11 @@ const versionOf = async (base) => (await client(base).get('/api/version')).data.
   const fakeA = await startFakeUpstash();
   const kv = await serve(envFor(fakeA, 'KV'));
   r = await client(kv.base).get('/api/health');
-  check('health configured with KV_REST_API_*', r.status === 200 && r.data.shared === true && r.data.storage === 'redis', show(r));
-  check('health does not touch Redis', fakeA.requests === 0);
+  check('health configured with KV_REST_API_*', r.status === 200 && r.data.shared === true && r.data.storage === 'redis-rest' && r.data.source === 'KV_REST_API_URL' && r.data.reachable === true, show(r));
+  check('health pings Redis once', fakeA.requests === 1 && fakeA.commands[0][0] === 'PING');
   const up = await serve(envFor(fakeA, 'UPSTASH'));
   r = await client(up.base).get('/api/health');
-  check('health configured with UPSTASH_REDIS_REST_*', r.data.shared === true && r.data.storage === 'redis', show(r));
+  check('health configured with UPSTASH_REDIS_REST_*', r.data.shared === true && r.data.storage === 'redis-rest' && r.data.source === 'UPSTASH_REDIS_REST_URL', show(r));
   const adm = await login(up.base, 'admitting');
   check('data works with UPSTASH_REDIS_REST_* names', (await adm.get('/api/auth/me')).data.user.username === 'admitting');
   check('health body leaks no token', !JSON.stringify((await client(kv.base).get('/api/health')).data).includes(fakeA.token));
@@ -124,6 +124,121 @@ const versionOf = async (base) => (await client(base).get('/api/version')).data.
   r = await client(dead.base).get('/api/summary');
   check('unreachable Redis answers 503', r.status === 503 && r.data.error === 'shared_storage_unavailable', show(r));
   await fakeA.close();
+}
+
+
+// ------------------------------------------------------------------ storage detection
+
+{
+  const { redisConfig } = createRequire(import.meta.url)('../server/shared-handler.js');
+  const f = await startFakeUpstash();
+  const hs = async (e) => (await client((await serve(e)).base).get('/api/health'));
+
+  let r = await hs({ STORAGE_KV_REST_API_URL: f.url, STORAGE_KV_REST_API_TOKEN: f.token });
+  check('prefixed STORAGE_KV_REST_API_* is detected', r.data.shared === true && r.data.storage === 'redis-rest' && r.data.source === 'STORAGE_KV_REST_API_URL' && r.data.reachable === true, show(r));
+  r = await hs({ MYAPP_UPSTASH_REDIS_REST_URL: f.url, MYAPP_UPSTASH_REDIS_REST_TOKEN: f.token });
+  check('prefixed UPSTASH_REDIS_REST pair is detected', r.data.shared === true && r.data.source === 'MYAPP_UPSTASH_REDIS_REST_URL', show(r));
+  r = await hs({ B_KV_REST_API_URL: f.url, B_KV_REST_API_TOKEN: f.token, A_KV_REST_API_URL: f.url, A_KV_REST_API_TOKEN: f.token });
+  check('several prefixed matches: sorted, first one used', r.data.source === 'A_KV_REST_API_URL', show(r));
+  r = await hs({ STORAGE_KV_REST_API_URL: f.url });
+  check('prefixed url without its own token is not configured', r.data.shared === false, show(r));
+  r = await hs({ STORAGE_KV_REST_API_URL: f.url, OTHER_KV_REST_API_TOKEN: f.token });
+  check('token with a different prefix does not match', r.data.shared === false, show(r));
+
+  const cfgUp = redisConfig({ REDIS_URL: 'rediss://default:p%40ss%2Fw%3Ard@my-db-1.upstash.io:6379' });
+  check('Upstash REDIS_URL derives REST url and decoded token', cfgUp && cfgUp.kind === 'rest' && cfgUp.url === 'https://my-db-1.upstash.io' && cfgUp.token === 'p@ss/w:rd' && cfgUp.source === 'REDIS_URL', JSON.stringify(cfgUp));
+  const cfgKv = redisConfig({ STORAGE_KV_URL: 'rediss://default:tok123@x.upstash.io:6379' });
+  check('prefixed KV_URL on an upstash host derives REST', cfgKv && cfgKv.kind === 'rest' && cfgKv.token === 'tok123' && cfgKv.source === 'STORAGE_KV_URL');
+  const cfgTcp = redisConfig({ REDIS_URL: 'rediss://user:pa%24s@redis-123.c1.cloud.redislabs.com:12345' });
+  check('non-upstash rediss:// URL selects TCP', cfgTcp && cfgTcp.kind === 'tcp' && cfgTcp.source === 'REDIS_URL', JSON.stringify(cfgTcp));
+  const cfgBoth = redisConfig({ REDIS_URL: 'redis://u:p@h.example.com:6379', KV_REST_API_URL: 'https://a.example', KV_REST_API_TOKEN: 't' });
+  check('REST pair is preferred over a Redis URL', cfgBoth && cfgBoth.kind === 'rest' && cfgBoth.source === 'KV_REST_API_URL');
+  check('a non-redis value in REDIS_URL is ignored', redisConfig({ REDIS_URL: 'https://example.com' }) === null);
+
+  // health never leaks secrets
+  const secretEnv = { REDIS_URL: 'redis://user:SuperSecretPw@127.0.0.1:1', PLAIN_REDIS_HOST: 'x', KV_NOTHING: 'tokenvalue' };
+  r = await hs(secretEnv);
+  const body = JSON.stringify(r.data);
+  check('unreachable TCP store: shared true, reachable false, safe error code', r.data.shared === true && r.data.storage === 'redis-tcp' && r.data.reachable === false && r.data.error === 'redis_unreachable', body);
+  check('health never contains the password or url', !body.includes('SuperSecretPw') && !body.includes('127.0.0.1'), body);
+  r = await hs({ KV_REST_API_URL: f.url, KV_REST_API_TOKEN: 'wrong-token-value' });
+  check('wrong REST token: reachable false with a safe code, no token', r.data.reachable === false && /^redis_/.test(r.data.error) && !JSON.stringify(r.data).includes('wrong-token-value'), show(r));
+
+  // hint: names only
+  r = await hs({ STORAGE_KV_URL: 'not-a-url-secret-value', UPSTASH_FOO: 'bar-secret', HOME: '/root' });
+  check('hint lists variable names only', r.data.shared === false && r.data.storage === 'none' && /STORAGE_KV_URL/.test(r.data.hint) && /UPSTASH_FOO/.test(r.data.hint) && !/secret/.test(r.data.hint) && !/HOME/.test(r.data.hint), show(r));
+  check('hint tells the user to connect storage and redeploy', /Storage/.test(r.data.hint) && /redeploy/.test(r.data.hint));
+  r = await hs({});
+  check('hint says none were found', /No storage variables/.test(r.data.hint) && r.data.shared === false, show(r));
+  check('configured health has no hint', !('hint' in (await hs(envFor(f))).data));
+  await f.close();
+}
+
+// ------------------------------------------------------------------ the same flows over a Redis TCP connection
+
+{
+  const backing = await startFakeUpstash();
+  const resp = await startFakeResp(backing, { username: 'app', password: 'tcp-secret-pw' });
+  const tcpEnv = { REDIS_URL: `redis://app:tcp-secret-pw@127.0.0.1:${resp.port}` };
+  const t1 = await serve(tcpEnv);
+  const t2 = await serve(tcpEnv);
+
+  let r = await client(t1.base).get('/api/health');
+  check('TCP health: redis-tcp, source REDIS_URL, reachable', r.data.shared === true && r.data.storage === 'redis-tcp' && r.data.source === 'REDIS_URL' && r.data.reachable === true, show(r));
+  check('TCP health does not leak the password', !JSON.stringify(r.data).includes('tcp-secret-pw'));
+  check('TCP client used no REST requests', backing.requests === 0);
+
+  const bad = await serve({ REDIS_URL: `redis://app:wrong@127.0.0.1:${resp.port}` });
+  r = await client(bad.base).get('/api/health');
+  check('TCP wrong password: reachable false, redis_auth_failed', r.data.reachable === false && r.data.error === 'redis_auth_failed', show(r));
+  r = await client(bad.base).post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  check('TCP wrong password: data route is 503 shared_storage_unavailable', r.status === 503 && r.data.error === 'shared_storage_unavailable', show(r));
+
+  const anonT = client(t1.base);
+  r = await anonT.post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  check('TCP login succeeds', r.status === 200 && r.data.user.role === 'hospital_admin', show(r));
+  check('TCP cookie works on a second instance', await (async () => {
+    const o = client(t2.base); o.setCookie(anonT.getCookie());
+    return (await o.get('/api/auth/me')).data.user?.username === 'admin';
+  })());
+  check('TCP session stored with an expiry key', [...backing.data.keys()].some((k) => k.startsWith('occuaid:sess:')));
+
+  const adm = await login(t1.base, 'admitting');
+  const nu = await login(t2.base, 'supervisor');
+  const v0 = await versionOf(t1.base);
+  const reg = await register(adm);
+  check('TCP register bumps the version by one', (await versionOf(t2.base)) === v0 + 1);
+  const room = await roomByNumber(nu, 'PVT-101');
+  r = await nu.post(`/api/admissions/${reg.admission_id}/assign`, { room_id: room.id, bed_id: room.beds[0].id });
+  check('TCP assign on instance 2 succeeds', r.status === 200 && r.data.room_number === 'PVT-101', show(r));
+  check('TCP instance 1 sees the bed taken', (await roomByNumber(adm, 'PVT-101')).beds[0].occupied === true);
+
+  // CAS race
+  backing.jitterMs = 0;
+  const n1 = await login(t1.base, 'supervisor');
+  const n2 = await login(t2.base, 'supervisor');
+  const p1 = await register(adm);
+  const p2 = await register(adm);
+  const rm = await roomByNumber(n1, 'PVT-103');
+  const bed = rm.beds.find((b) => !b.occupied);
+  const [a, b] = await Promise.all([
+    n1.post(`/api/admissions/${p1.admission_id}/assign`, { room_id: rm.id, bed_id: bed.id }),
+    n2.post(`/api/admissions/${p2.admission_id}/assign`, { room_id: rm.id, bed_id: bed.id }),
+  ]);
+  const wins = [a, b].filter((x) => x.status === 200).length;
+  const losses = [a, b].filter((x) => x.status >= 400 && x.status < 500).length;
+  check('TCP bed race: exactly one wins', wins === 1 && losses === 1, `${show(a)} | ${show(b)}`);
+  check('TCP bed race: bed has exactly one occupant', (await roomByNumber(n1, 'PVT-103')).beds.filter((x) => x.occupied).length === 1);
+
+  // logout deletes the session
+  const lc = await login(t1.base, 'supervisor');
+  const tok = lc.getCookie().split('=')[1];
+  check('TCP session key exists before logout', backing.data.has('occuaid:sess:' + tok));
+  await lc.post('/api/auth/logout', {});
+  check('TCP logout deletes the session key', !backing.data.has('occuaid:sess:' + tok));
+  check('TCP connections were authenticated every time', resp.authFailures >= 1 && resp.connections > 10);
+  await resp.close();
+  await backing.close();
 }
 
 // ------------------------------------------------------------------ main scenario

@@ -2,6 +2,7 @@
 // scripts used by server/shared-handler.js, plus /pipeline. A single command (and a script) is atomic;
 // the items of a /pipeline are not, and other work can run between them.
 import { createServer } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
 import { createRequire } from 'node:module';
 const { CAS_SCRIPT, LOAD_SCRIPT } = createRequire(import.meta.url)('../server/shared-handler.js');
 
@@ -44,6 +45,7 @@ export async function startFakeUpstash({ token = 'test-token', latencyMs = 0, ji
       default: throw new Error('unsupported command ' + name);
     }
   };
+  fake.run = run;
   const exec = (cmd) => {
     try { return { result: run(cmd) }; } catch (e) { return { error: e.message }; }
   };
@@ -87,4 +89,64 @@ export async function startFakeUpstash({ token = 'test-token', latencyMs = 0, ji
   fake.url = `http://127.0.0.1:${server.address().port}`;
   fake.close = () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); });
   return fake;
+}
+
+const bulk = (v) => { const b = Buffer.from(String(v), 'utf8'); return Buffer.concat([Buffer.from(`$${b.length}\r\n`), b, Buffer.from('\r\n')]); };
+function encodeReply(v, status) {
+  if (v === null || v === undefined) return Buffer.from('$-1\r\n');
+  if (typeof v === 'number') return Buffer.from(`:${v}\r\n`);
+  if (Array.isArray(v)) return Buffer.concat([Buffer.from(`*${v.length}\r\n`), ...v.map((x) => encodeReply(x, false))]);
+  return status ? Buffer.from(`+${v}\r\n`) : bulk(v);
+}
+
+/** A fake Redis speaking RESP over plain TCP, backed by the same command engine as startFakeUpstash.
+ *  Pass the object returned by startFakeUpstash as `backing`. Requires AUTH with `password` when set. */
+export async function startFakeResp(backing, { username = 'default', password = null } = {}) {
+  const resp = { connections: 0, authFailures: 0, username, password };
+  const server = createTcpServer((sock) => {
+    resp.connections++;
+    let buf = Buffer.alloc(0);
+    let authed = password === null;
+    const readCommand = () => {
+      // one array of bulk strings, or null if incomplete
+      let pos = 0;
+      const line = () => { const i = buf.indexOf('\r\n', pos); if (i < 0) return null; const t = buf.toString('utf8', pos, i); pos = i + 2; return t; };
+      const head = line();
+      if (head === null || head[0] !== '*') return null;
+      const n = Number(head.slice(1));
+      const args = [];
+      for (let i = 0; i < n; i++) {
+        const h = line();
+        if (h === null || h[0] !== '$') return null;
+        const len = Number(h.slice(1));
+        if (buf.length < pos + len + 2) return null;
+        args.push(buf.toString('utf8', pos, pos + len));
+        pos += len + 2;
+      }
+      buf = buf.subarray(pos);
+      return args;
+    };
+    sock.on('data', (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      for (let cmd = readCommand(); cmd; cmd = readCommand()) {
+        const name = cmd[0].toUpperCase();
+        if (name === 'AUTH') {
+          const [u, p] = cmd.length === 3 ? [cmd[1], cmd[2]] : ['default', cmd[1]];
+          if (password !== null && u === username && p === password) { authed = true; sock.write('+OK\r\n'); } else { resp.authFailures++; sock.write('-WRONGPASS invalid\r\n'); }
+          continue;
+        }
+        if (!authed) { sock.write('-NOAUTH Authentication required.\r\n'); continue; }
+        if (name === 'SELECT') { sock.write('+OK\r\n'); continue; }
+        try {
+          const out = backing.run(cmd);
+          sock.write(encodeReply(out, ['SET', 'SETEX', 'PING'].includes(name)));
+        } catch (e) { sock.write(`-ERR ${e.message}\r\n`); }
+      }
+    });
+    sock.on('error', () => {});
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  resp.port = server.address().port;
+  resp.close = () => new Promise((r) => { server.close(r); server.closeAllConnections?.(); });
+  return resp;
 }
