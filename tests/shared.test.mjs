@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { startFakeUpstash, startFakeResp } from './fake-upstash.mjs';
 
-const { createHandler } = createRequire(import.meta.url)('../server/shared-handler.js');
+const { createHandler, resolveRoute } = createRequire(import.meta.url)('../server/shared-handler.js');
 
 let passed = 0;
 let failed = 0;
@@ -239,6 +239,24 @@ const versionOf = async (base) => (await client(base).get('/api/version')).data.
   check('TCP connections were authenticated every time', resp.authFailures >= 1 && resp.connections > 10);
   await resp.close();
   await backing.close();
+}
+
+// ------------------------------------------------------------------ routing through the vercel.json rewrite
+{
+  const rr = (u) => { const r = resolveRoute(u); return `${r.path}|${r.search}`; };
+  check('route: original /api/auth/me', rr('/api/auth/me') === '/api/auth/me|');
+  check('route: rewritten __path=auth/me', rr('/api/handler?__path=auth/me') === '/api/auth/me|');
+  check('route: __path with other params kept', rr('/api/handler?__path=admissions/12/assign&a=1') === '/api/admissions/12/assign|?a=1');
+  check('route: ?deep=1 through the rewrite', rr('/api/handler?__path=health&deep=1') === '/api/health|?deep=1');
+  const fakeR = await startFakeUpstash();
+  const r404 = await client((await serve(envFor(fakeR))).base).get('/api/handler?__path=');
+  check('route: empty __path gives 404 JSON with a code', r404.status === 404 && !!r404.data.code, show(r404));
+  const rw = client((await serve(envFor(fakeR))).base);
+  const me = await rw.get('/api/handler?__path=auth/me');
+  check('rewritten /api/auth/me answers 401 JSON with a code', me.status === 401 && !!me.data.code, show(me));
+  const hd = await rw.get('/api/handler?__path=health&deep=1');
+  check('rewritten health?deep=1 runs the deep check', hd.status === 200 && !!hd.data.deep, show(hd));
+  await fakeR.close();
 }
 
 // ------------------------------------------------------------------ main scenario

@@ -1,6 +1,6 @@
 <?php
 // NOT DEPLOYED. Kept for reference only: the vercel-php runtime entry was never verified, and the
-// Vercel site now runs the Node function api/[...path].js (server/shared-handler.js) on Upstash Redis.
+// Vercel site now runs the Node function api/handler.js (server/shared-handler.js) on Upstash Redis.
 // To try it, copy this file to api/index.php and add the vercel-php runtime and rewrites yourself.
 // Vercel entry point (vercel-php runtime). The database comes from the DB_*
 // environment variables (MySQL). With DB_HOST unset every call answers 503

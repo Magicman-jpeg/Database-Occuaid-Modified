@@ -163,7 +163,7 @@ Total: 3:15.
 
 1. **Click.** She clicks **Assign Room**, picks the room and bed, and presses the submit button. `app.js` builds `{ room_id, bed_id }` and turns the button off while it waits.
 2. **Send.** The browser sends `fetch('api/admissions/<id>/assign', { method: 'POST', headers: { 'X-Requested-With': 'occuaid', 'Content-Type': 'application/json' }, body })`. The address is relative so it also works under a sub-path.
-3. **Router.** On PHP, `php/router.php` passes the request to `php/index.php`. It matches `POST #^/api/admissions/([^/]+)/assign$#` in its list of routes. On Vercel, `api/[...path].js` passes it to `server/shared-handler.js`, which runs the same rules.
+3. **Router.** On PHP, `php/router.php` passes the request to `php/index.php`. It matches `POST #^/api/admissions/([^/]+)/assign$#` in its list of routes. On Vercel, `api/handler.js` passes it to `server/shared-handler.js`, which runs the same rules.
 4. **Who are you? Are you allowed?** The server reads the session cookie and loads the user. `require_role` allows only the Supervisor Nurse. No session gives 401. The wrong role gives 403.
 5. **Check the data.** `parse_target` checks that the room and bed ids are valid.
 6. **Lock and check.** Inside a transaction, the server reads the admission, the room and the bed, and locks them. The admission must still be Awaiting Placement. `alloc_require_permitted` applies the hard blocks: room under maintenance, bed already taken, wrong ward for the sex or age, wrong room type for the condition. `alloc_require_confirmation` asks for an explicit confirmation of any warning.

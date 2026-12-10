@@ -316,7 +316,11 @@ function storageHint(env) {
 
 // ---------------------------------------------------------------- http helpers
 
+const STATUS_CODES = { 400: 'bad_request', 401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 422: 'invalid' };
 function send(res, status, data, extraHeaders) {
+  if (status >= 400 && data && typeof data === 'object' && !Array.isArray(data) && !data.code) {
+    data = { ...data, code: STATUS_CODES[status] || (status >= 500 ? 'internal_error' : 'bad_request') };
+  }
   const body = JSON.stringify(data);
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -378,6 +382,23 @@ function withSeedLock(fn) {
 }
 
 // ---------------------------------------------------------------- handler
+
+/**
+ * Works out the API route from the request URL. Accepts the original form (/api/auth/me?x=1) and the
+ * form produced by the vercel.json rewrite (/api/handler?__path=auth/me&x=1). `__path` is removed from
+ * the query that is passed on. A bare /api/handler (no __path) resolves to /api/ and gets a 404.
+ */
+function resolveRoute(rawUrl) {
+  const u = new URL(rawUrl || '/', 'http://localhost');
+  let path = u.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/api/handler') {
+    const p = u.searchParams.get('__path');
+    path = '/api/' + String(p || '').replace(/^\/+|\/+$/g, '');
+    if (path === '/api/') path = '/api/_';
+  }
+  u.searchParams.delete('__path');
+  return { path, searchParams: u.searchParams, search: u.search };
+}
 
 function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   const cfg = redisConfig(env);
@@ -512,8 +533,9 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
   async function handler(req, res) {
     try {
       const method = String(req.method || 'GET').toUpperCase();
-      const url = new URL(req.url || '/', 'http://localhost');
-      const path = url.pathname.replace(/\/+$/, '') || '/';
+      const route = resolveRoute(req.url);
+      const path = route.path;
+      const url = { searchParams: route.searchParams, search: route.search };
 
       if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(method)) {
         return send(res, 405, { error: 'Method not allowed.', code: 'bad_request' }, { Allow: 'GET, POST, PATCH, DELETE' });
@@ -580,4 +602,4 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
   return handler;
 }
 
-module.exports = { createHandler, redisConfig, CAS_SCRIPT, LOAD_SCRIPT, STATE_KEY, VERSION_KEY, SESS_PREFIX, COOKIE };
+module.exports = { createHandler, resolveRoute, redisConfig, CAS_SCRIPT, LOAD_SCRIPT, STATE_KEY, VERSION_KEY, SESS_PREFIX, COOKIE };

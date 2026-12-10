@@ -24,7 +24,13 @@ const handler = createHandler({ env });
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  if (url.pathname.startsWith('/api/')) return handler(req, res);
+  if (url.pathname.startsWith('/api/')) {
+    // Mimic the vercel.json rewrite: /api/:path* -> /api/handler?__path=:path*
+    const rest = url.pathname.slice('/api/'.length);
+    const q = new URLSearchParams([['__path', rest], ...url.searchParams]);
+    req.url = `/api/handler?${q}`;
+    return handler(req, res);
+  }
   let rel = decodeURIComponent(url.pathname);
   if (rel.endsWith('/')) rel += 'index.html';
   const file = path.normalize(path.join(DOCS, rel));

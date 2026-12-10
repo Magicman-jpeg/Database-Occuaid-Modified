@@ -101,7 +101,13 @@ async function api(method, path, body) {
   return out;
 }
 
-const errMsg = (r) => (r.data && (r.data.message || r.data.error)) || 'Something went wrong. Try again.';
+const errMsg = (r) => {
+  if (r.data && (r.data.message || r.data.error)) return r.data.message || r.data.error;
+  if (r.status === 404) return 'Error 404: the server route was not found. Redeploy the site, then hard-refresh (Ctrl+Shift+R).';
+  if (r.status >= 500) return `Error ${r.status}: the server failed. Open /api/health?deep=1 on this site for details.`;
+  if (r.status >= 400) return `Error ${r.status}: the server sent an unexpected reply. Hard-refresh (Ctrl+Shift+R) and try again.`;
+  return 'Something went wrong. Try again.';
+};
 
 function badgeFor(status) {
   const map = {
