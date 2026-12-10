@@ -12,7 +12,7 @@ PIDS=""
 trap 'kill $PIDS 2>/dev/null; rm -rf "$SCRATCH"' EXIT
 
 "$PHP_BIN" -v | head -1
-for f in php/*.php api/*.php tests/*.php; do "$PHP_BIN" -l "$f" >/dev/null || { echo "lint failed: $f"; exit 1; }; done
+for f in php/*.php deploy/vercel-php/*.php tests/*.php; do "$PHP_BIN" -l "$f" >/dev/null || { echo "lint failed: $f"; exit 1; }; done
 echo "Database driver for all suites: SQLite (OCCUAID_DB)"
 
 "$PHP_BIN" tests/policy.test.php || exit 1

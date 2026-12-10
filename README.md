@@ -11,7 +11,7 @@ The deployed site is a static web app. It needs no server and no database: all d
 | Web app | `docs/` | `index.html`, `app.js`, `style.css`. No build step. Design rules in `DESIGN.md`. |
 | In-browser data layer | `docs/store.js` | Implements the same routes, role checks, validation and placement rules as the PHP API, on top of `localStorage`. |
 | Mode switch | `docs/config.js` | `mode: 'store'` (default) uses the in-browser data layer. `mode: 'api'` sends requests to the PHP backend. |
-| PHP backend | `php/`, `api/index.php` | PHP 8.4, PDO, JSON. Optional, for local or server use. `php/router.php` serves `docs/` in api mode. |
+| PHP backend | `php/` | PHP 8.4, PDO, JSON. Optional, for local or server use. `php/router.php` serves `docs/` in api mode. |
 | Schemas | `schema.mysql.sql`, `schema.sqlite.sql` | Used by the PHP backend only. |
 | Tests | `tests/` | PHP API suites on throwaway SQLite databases, and `tests/store.test.mjs` for the in-browser data layer. |
 | Paper | `docs/paper/` | Project paper and its build script. |

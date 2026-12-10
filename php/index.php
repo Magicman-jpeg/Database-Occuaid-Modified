@@ -1,6 +1,6 @@
 <?php
 // Occuaid REST API (PHP 8.4, PDO, MySQL primary). Routed from php/router.php
-// locally and api/index.php on Vercel. The dispatcher calls require_role() with the route's
+// locally and deploy/vercel-php/index.php (not deployed). The dispatcher calls require_role() with the route's
 // roles before any handler except /api/health and /api/auth/login.
 require_once __DIR__ . '/http.php';
 require_once __DIR__ . '/db.php';

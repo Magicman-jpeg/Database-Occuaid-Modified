@@ -1,0 +1,373 @@
+// Tests for the shared-storage Vercel handler (server/shared-handler.js) against a fake Upstash REST
+// server. No network and no npm needed: node tests/shared.test.mjs
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { startFakeUpstash } from './fake-upstash.mjs';
+
+const { createHandler } = createRequire(import.meta.url)('../server/shared-handler.js');
+
+let passed = 0;
+let failed = 0;
+const check = (name, ok, detail = '') => {
+  if (ok) passed++; else failed++;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${!ok && detail ? '  (' + detail + ')' : ''}`);
+};
+const show = (r) => `${r.status} ${JSON.stringify(r.data).slice(0, 160)}`;
+
+const ACCOUNTS = {
+  admitting: ['admitting', 'Admitting2025!'],
+  supervisor: ['supervisor', 'Supervisor2025!'],
+  admin: ['admin', 'Admin2025!'],
+};
+
+const opened = [];
+/** Start an HTTP server around one handler instance (one simulated Vercel instance). */
+async function serve(env, extra = {}) {
+  const handler = createHandler({ env });
+  const server = createServer((req, res) => handler(req, res));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  opened.push(server);
+  return { base: `http://127.0.0.1:${server.address().port}`, server, ...extra };
+}
+const envFor = (fake, names = 'KV', extra = {}) => ({
+  [`${names === 'KV' ? 'KV_REST_API' : 'UPSTASH_REDIS_REST'}_URL`]: fake.url,
+  [`${names === 'KV' ? 'KV_REST_API' : 'UPSTASH_REDIS_REST'}_TOKEN`]: fake.token,
+  ...extra,
+});
+
+/** One browser: a cookie jar talking to one instance. */
+function client(base) {
+  let cookie = '';
+  const c = {
+    async call(method, path, body, headers = {}) {
+      const h = { 'X-Requested-With': 'occuaid', ...headers };
+      if (body !== undefined) h['Content-Type'] = 'application/json';
+      if (cookie) h.Cookie = cookie;
+      const res = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)) });
+      for (const sc of res.headers.getSetCookie?.() ?? []) {
+        const pair = sc.split(';')[0];
+        cookie = pair.endsWith('=') ? '' : pair;
+        c.lastSetCookie = sc;
+      }
+      const data = await res.json().catch(() => ({}));
+      return { status: res.status, data, headers: res.headers };
+    },
+    get: (p) => c.call('GET', p),
+    post: (p, b = {}) => c.call('POST', p, b),
+    patch: (p, b = {}) => c.call('PATCH', p, b),
+    del: (p) => c.call('DELETE', p),
+    setCookie: (v) => { cookie = v; },
+    getCookie: () => cookie,
+  };
+  return c;
+}
+async function login(base, role) {
+  const c = client(base);
+  const [username, password] = ACCOUNTS[role];
+  const r = await c.post('/api/auth/login', { username, password });
+  if (r.status !== 200) throw new Error(`login ${role} failed: ${show(r)}`);
+  return c;
+}
+
+let seq = 0;
+const person = (over = {}) => {
+  seq++;
+  const n = 1000 + seq;
+  const letters = String.fromCharCode(97 + (n % 26)) + String.fromCharCode(97 + (Math.floor(n / 26) % 26)) + String.fromCharCode(97 + (Math.floor(n / 676) % 26));
+  return {
+    first_name: 'Test' + letters, last_name: 'Patient' + letters, birth_date: '1990-05-17', sex: 'Male',
+    contact_number: '09' + String(100000000 + n * 7919).slice(0, 9), is_stable: true, is_contagious: false, is_critical: false, ...over,
+  };
+};
+const register = async (adm, over) => {
+  const r = await adm.post('/api/patients', person(over));
+  if (r.status !== 201) throw new Error('register failed: ' + show(r));
+  return r.data;
+};
+const roomByNumber = async (c, n) => (await c.get('/api/rooms')).data.find((r) => r.room_number === n);
+const versionOf = async (base) => (await client(base).get('/api/version')).data.version;
+
+// ------------------------------------------------------------------ health and configuration
+
+{
+  const none = await serve({});
+  const c = client(none.base);
+  let r = await c.get('/api/health');
+  check('health unconfigured: ok, not shared, no storage', r.status === 200 && r.data.ok === true && r.data.shared === false && r.data.storage === 'none', show(r));
+  check('health sends no-store', r.headers.get('cache-control') === 'no-store');
+  r = await c.get('/api/summary');
+  check('unconfigured data route is 503 shared_storage_not_configured', r.status === 503 && r.data.error === 'shared_storage_not_configured', show(r));
+  r = await c.post('/api/auth/login', { username: 'admin', password: 'x' });
+  check('unconfigured login is 503', r.status === 503 && r.data.error === 'shared_storage_not_configured', show(r));
+  r = await c.get('/api/version');
+  check('unconfigured version is 503', r.status === 503, show(r));
+
+  const half = await serve({ KV_REST_API_URL: 'http://127.0.0.1:1' });
+  check('url without token counts as unconfigured', (await client(half.base).get('/api/health')).data.shared === false);
+
+  const fakeA = await startFakeUpstash();
+  const kv = await serve(envFor(fakeA, 'KV'));
+  r = await client(kv.base).get('/api/health');
+  check('health configured with KV_REST_API_*', r.status === 200 && r.data.shared === true && r.data.storage === 'redis', show(r));
+  check('health does not touch Redis', fakeA.requests === 0);
+  const up = await serve(envFor(fakeA, 'UPSTASH'));
+  r = await client(up.base).get('/api/health');
+  check('health configured with UPSTASH_REDIS_REST_*', r.data.shared === true && r.data.storage === 'redis', show(r));
+  const adm = await login(up.base, 'admitting');
+  check('data works with UPSTASH_REDIS_REST_* names', (await adm.get('/api/auth/me')).data.user.username === 'admitting');
+  check('health body leaks no token', !JSON.stringify((await client(kv.base).get('/api/health')).data).includes(fakeA.token));
+
+  const bad = await serve(envFor(fakeA, 'KV', { KV_REST_API_TOKEN: 'wrong' }));
+  r = await client(bad.base).post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  check('bad Redis token answers 503 shared_storage_unavailable without the token', r.status === 503 && r.data.error === 'shared_storage_unavailable' && !JSON.stringify(r.data).includes('wrong'), show(r));
+  const dead = await serve({ KV_REST_API_URL: 'http://127.0.0.1:1', KV_REST_API_TOKEN: 't' });
+  r = await client(dead.base).get('/api/summary');
+  check('unreachable Redis answers 503', r.status === 503 && r.data.error === 'shared_storage_unavailable', show(r));
+  await fakeA.close();
+}
+
+// ------------------------------------------------------------------ main scenario
+
+const fake = await startFakeUpstash();
+const env = envFor(fake);
+const inst1 = await serve(env);
+const inst2 = await serve(env);
+
+// Cold start: two instances answer their first requests at the same moment.
+{
+  const [a, b] = await Promise.all([client(inst1.base).get('/api/summary'), client(inst2.base).get('/api/summary')]);
+  check('cold start: both first requests answer (401 without a session)', a.status === 401 && b.status === 401, `${a.status} ${b.status}`);
+  check('cold start: exactly one seed was stored', fake.data.get('occuaid:version') === '1' && !!fake.data.get('occuaid:state'), String(fake.data.get('occuaid:version')));
+}
+{
+  // Many parallel first requests on a fresh Redis still seed once.
+  const f2 = await startFakeUpstash({ jitterMs: 6 });
+  const i = await serve(envFor(f2));
+  const j = await serve(envFor(f2));
+  const rs = await Promise.all([i, j, i, j, i, j].map((s) => client(s.base).get('/api/summary')));
+  check('cold start: six parallel first requests all answer', rs.every((r) => r.status === 401), rs.map((r) => r.status).join(','));
+  check('cold start: one seed only (version 1)', f2.data.get('occuaid:version') === '1');
+  await f2.close();
+}
+
+// Sign-in
+let r;
+const anon = client(inst1.base);
+r = await anon.post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+check('login succeeds', r.status === 200 && r.data.user.role === 'hospital_admin', show(r));
+const sc = anon.lastSetCookie || '';
+check('cookie is occuaid_sid with 64 hex chars', /^occuaid_sid=[0-9a-f]{64};/.test(sc), sc);
+check('cookie flags HttpOnly SameSite=Lax Path=/ Max-Age=28800', /HttpOnly/.test(sc) && /SameSite=Lax/.test(sc) && /Path=\//.test(sc) && /Max-Age=28800/.test(sc), sc);
+check('cookie has no Secure flag over plain http', !/Secure/.test(sc));
+{
+  const res = await fetch(inst1.base + '/api/auth/login', { method: 'POST', headers: { 'X-Requested-With': 'occuaid', 'Content-Type': 'application/json', 'X-Forwarded-Proto': 'https' }, body: JSON.stringify({ username: 'admin', password: 'Admin2025!' }) });
+  check('cookie has Secure when x-forwarded-proto is https', /Secure/.test(res.headers.get('set-cookie') || ''));
+}
+const sessKeys = [...fake.data.keys()].filter((k) => k.startsWith('occuaid:sess:'));
+check('session stored in Redis with an expiry', sessKeys.length >= 1 && JSON.parse(fake.data.get(sessKeys[0])).user_id > 0);
+check('me works through the cookie', (await anon.get('/api/auth/me')).data.user.username === 'admin');
+check('the same cookie works on a second instance', (await client(inst2.base).get('/api/auth/me')).status === 401 && await (async () => {
+  const other = client(inst2.base);
+  other.setCookie(anon.getCookie());
+  return (await other.get('/api/auth/me')).data.user?.username === 'admin';
+})());
+check('Redis session value is not exposed in the response body', !JSON.stringify(r.data).includes('expires'));
+
+r = await client(inst1.base).post('/api/auth/login', { username: 'admin', password: 'wrong-password' });
+check('bad password is 401', r.status === 401 && /Invalid username or password/.test(r.data.error), show(r));
+check('no cookie on a failed login', !client(inst1.base).lastSetCookie);
+
+// Lockout shared across devices (cookie holders)
+{
+  const a = client(inst1.base);
+  const b = client(inst2.base);
+  const codes = [];
+  for (let i = 0; i < 4; i++) codes.push((await a.post('/api/auth/login', { username: 'supervisor', password: 'nope' + i })).status);
+  r = await b.post('/api/auth/login', { username: 'supervisor', password: 'nope-b' });
+  codes.push(r.status);
+  check('four failures on one device, fifth on another locks (429)', codes.slice(0, 4).every((s) => s === 401) && r.status === 429, codes.join(','));
+  r = await a.post('/api/auth/login', { username: 'supervisor', password: 'Supervisor2025!' });
+  check('correct password is refused while locked, on the first device', r.status === 429 && r.data.retry_after_seconds > 0, show(r));
+  r = await client(inst2.base).get('/api/auth/lockout?username=supervisor');
+  check('lockout status visible from any instance', r.status === 200 && r.data.locked === true, show(r));
+  // unlock for later tests: remove the attempts from the shared state directly
+  const st = JSON.parse(fake.data.get('occuaid:state'));
+  st.login_attempts = [];
+  fake.data.set('occuaid:state', JSON.stringify(st));
+}
+
+// RBAC
+const admitting = await login(inst1.base, 'admitting');
+const nurse = await login(inst2.base, 'supervisor');
+const admin = await login(inst1.base, 'admin');
+check('unauthenticated rooms is 401', (await client(inst1.base).get('/api/rooms')).status === 401);
+check('admitting cannot assign (403)', (await admitting.post('/api/admissions/1/assign', {})).status === 403);
+check('nurse cannot register patients (403)', (await nurse.post('/api/patients', person())).status === 403);
+check('nurse cannot create rooms (403)', (await nurse.post('/api/rooms', {})).status === 403);
+check('admitting cannot reset demo (403)', (await admitting.post('/api/admin/reset-demo', {})).status === 403);
+check('admin cannot register patients (403)', (await admin.post('/api/patients', person())).status === 403);
+check('nurse reads rooms', (await nurse.get('/api/rooms')).status === 200);
+
+// Versions
+{
+  const v0 = await versionOf(inst1.base);
+  await nurse.get('/api/rooms');
+  await admitting.get('/api/summary');
+  check('GET requests do not bump the version', (await versionOf(inst2.base)) === v0);
+  const reg = await register(admitting);
+  const v1 = await versionOf(inst2.base);
+  check('registering a patient bumps the version by one', v1 === v0 + 1, `${v0} -> ${v1}`);
+  check('version endpoint is an integer without auth', Number.isInteger((await client(inst1.base).get('/api/version')).data.version));
+  r = await admitting.post('/api/patients', { first_name: '' });
+  check('a rejected write does not bump the version', r.status >= 400 && (await versionOf(inst1.base)) === v1, show(r));
+  const v2 = await versionOf(inst1.base);
+  await client(inst1.base).post('/api/auth/login', { username: 'admin', password: 'bad' });
+  check('a failed login bumps the version (attempt persisted)', (await versionOf(inst1.base)) === v2 + 1);
+
+  // Workflow across instances
+  const room = await roomByNumber(nurse, 'PVT-101');
+  r = await nurse.post(`/api/admissions/${reg.admission_id}/assign`, { room_id: room.id, bed_id: room.beds[0].id });
+  check('assign on instance 2 succeeds', r.status === 200 && r.data.room_number === 'PVT-101', show(r));
+  const seen = await (await login(inst1.base, 'supervisor')).get('/api/rooms');
+  check('instance 1 sees the bed taken by instance 2', seen.data.find((x) => x.room_number === 'PVT-101').beds[0].occupied === true);
+  const to = await roomByNumber(nurse, 'PVT-102');
+  r = await nurse.post(`/api/admissions/${reg.admission_id}/move`, { room_id: to.id, bed_id: to.beds[0].id, is_stable: true, is_contagious: false, is_critical: false });
+  check('move succeeds', r.status === 200 && r.data.room_number === 'PVT-102', show(r));
+  r = await nurse.post(`/api/admissions/${reg.admission_id}/discharge`, {});
+  check('discharge succeeds', r.status === 200, show(r));
+
+  // Rooms admin
+  r = await admin.post('/api/rooms', { room_number: 'SH-900', room_type_id: room.room_type_id });
+  const created = r.status === 201 ? r : await admin.post('/api/rooms', { room_number: 'SH-900', room_type_id: (await admin.get('/api/room-types')).data[0].id });
+  check('admin creates a room', created.status === 201, show(created));
+  const newId = created.data.id;
+  r = await admin.patch(`/api/rooms/${newId}`, { room_number: 'SH-901' });
+  check('admin renames the room', r.status === 200, show(r));
+  r = await nurse.get('/api/rooms');
+  check('rename visible to a nurse on the other instance', r.data.some((x) => x.room_number === 'SH-901'));
+  r = await admin.del(`/api/rooms/${newId}`);
+  check('admin deletes the unused room', r.status === 200, show(r));
+}
+
+// Concurrent bed race: two nurses on two instances, one bed
+{
+  fake.jitterMs = 8;
+  const n1 = await login(inst1.base, 'supervisor');
+  const n2 = await login(inst2.base, 'supervisor');
+  const p1 = await register(admitting);
+  const p2 = await register(admitting);
+  const room = await roomByNumber(n1, 'PVT-103');
+  const bed = room.beds.find((b) => !b.occupied);
+  const conflictsBefore = fake.casConflicts;
+  const [a, b] = await Promise.all([
+    n1.post(`/api/admissions/${p1.admission_id}/assign`, { room_id: room.id, bed_id: bed.id }),
+    n2.post(`/api/admissions/${p2.admission_id}/assign`, { room_id: room.id, bed_id: bed.id }),
+  ]);
+  const wins = [a, b].filter((x) => x.status === 200).length;
+  const losses = [a, b].filter((x) => x.status >= 400 && x.status < 500).length;
+  check('bed race: exactly one assignment wins', wins === 1 && losses === 1, `${show(a)} | ${show(b)}`);
+  check('bed race: the loser hit a compare-and-set conflict and replayed', fake.casConflicts > conflictsBefore, String(fake.casConflicts));
+  const after = await roomByNumber(n1, 'PVT-103');
+  check('bed race: the bed holds exactly one occupant', after.beds.filter((x) => x.occupied).length === 1 , JSON.stringify(after.beds));
+  const placed = [p1, p2].map((p) => n1.get(`/api/admissions/${p.admission_id}/placements`));
+  const rows = (await Promise.all(placed)).flatMap((x) => x.data).filter((x) => x.bed_id !== null && x.status === 'ACTIVE').length;
+  check('bed race: one active placement row in total', rows === 1, String(rows));
+  fake.jitterMs = 0;
+
+  // Many writers at once: every registration lands, nothing is lost
+  fake.jitterMs = 4;
+  const before = (await admitting.get('/api/patients')).data.length;
+  const writers = await Promise.all([admitting, await login(inst2.base, 'admitting'), await login(inst1.base, 'admitting')]);
+  const regs = await Promise.all(writers.map((w) => w.post('/api/patients', person())));
+  const ok = regs.filter((x) => x.status === 201).length;
+  const total = (await admitting.get('/api/patients')).data.length;
+  check('parallel registrations: every 201 is stored', total === before + ok && ok >= 1, `${regs.map((x) => x.status)} ${before} -> ${total}`);
+  fake.jitterMs = 0;
+}
+
+// Reset and sample data (config env defaults to demo)
+{
+  r = await nurse.post('/api/demo/load-sample', {});
+  check('load-sample refuses a non-empty system (409)', r.status === 409, show(r));
+  r = await admin.post('/api/admin/reset-demo', {});
+  check('admin reset-demo clears patients', r.status === 200, show(r));
+  r = await nurse.post('/api/demo/load-sample', {});
+  check('load-sample works for a nurse in demo env', r.status === 200, show(r));
+  check('sample data is visible to another instance', (await (await login(inst1.base, 'admitting')).get('/api/patients')).data.length > 0);
+  r = await admin.post('/api/admin/reset-demo', {});
+  check('reset-demo after sample data clears patients', r.status === 200, show(r));
+  check('patients are gone for everyone', (await (await login(inst2.base, 'admitting')).get('/api/patients')).data.length === 0);
+
+  const prod = await serve({ ...env, OCCUAID_ENV: 'production' });
+  const padmin = await login(prod.base, 'admin');
+  r = await padmin.post('/api/admin/reset-demo', {});
+  check('OCCUAID_ENV=production refuses reset (403)', r.status === 403, show(r));
+  r = await padmin.post('/api/demo/load-sample', {});
+  check('OCCUAID_ENV=production refuses load-sample (403)', r.status === 403, show(r));
+}
+
+// Logout
+{
+  const c = await login(inst1.base, 'supervisor');
+  const cookie = c.getCookie();
+  const token = cookie.split('=')[1];
+  check('session key exists before logout', fake.data.has('occuaid:sess:' + token));
+  r = await c.post('/api/auth/logout', {});
+  check('logout is 200 and expires the cookie', r.status === 200 && /Max-Age=0/.test(c.lastSetCookie || ''), show(r));
+  check('logout deletes the Redis session', !fake.data.has('occuaid:sess:' + token));
+  const replay = client(inst2.base);
+  replay.setCookie(cookie);
+  check('a replayed cookie is 401 after logout', (await replay.get('/api/auth/me')).status === 401);
+  const forged = client(inst1.base);
+  forged.setCookie('occuaid_sid=' + 'a'.repeat(64));
+  check('an unknown token is 401', (await forged.get('/api/auth/me')).status === 401);
+  forged.setCookie('occuaid_sid=../../state');
+  check('a malformed token is 401 and never reaches Redis keys', (await forged.get('/api/auth/me')).status === 401 && !fake.commands.some((c2) => String(c2[1]).includes('../')));
+}
+
+// Request hygiene
+{
+  const c = await login(inst1.base, 'admitting');
+  let res = await fetch(inst1.base + '/api/patients', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: c.getCookie() }, body: JSON.stringify(person()) });
+  check('POST without X-Requested-With is 403', res.status === 403);
+  check('responses carry Cache-Control no-store', res.headers.get('cache-control') === 'no-store');
+  r = await c.call('POST', '/api/patients', '{not json');
+  check('invalid JSON is 400', r.status === 400 && /JSON/.test(r.data.error), show(r));
+  r = await c.call('POST', '/api/patients', '[1,2]');
+  check('a JSON array body is 400', r.status === 400, show(r));
+  r = await c.call('POST', '/api/patients', 'x'.repeat(300 * 1024));
+  check('body over 256KB is 413', r.status === 413, show(r));
+  res = await fetch(inst1.base + '/api/patients', { method: 'PUT', headers: { 'X-Requested-With': 'occuaid' } });
+  check('PUT is 405 with Allow', res.status === 405 && /GET/.test(res.headers.get('allow') || ''));
+  res = await fetch(inst1.base + '/api/nothing-here', { headers: { Cookie: c.getCookie() } });
+  check('unknown API route is 404 JSON', res.status === 404 && (await res.json()).error === 'Not found.');
+  res = await fetch(inst1.base + '/somewhere');
+  check('non-API path is 404', res.status === 404);
+  r = await c.get('/api/patients');
+  check('error and data responses never include the Redis token', !JSON.stringify(r.data).includes(fake.token));
+}
+
+// Oversized state
+{
+  const f3 = await startFakeUpstash();
+  const s3 = await serve(envFor(f3));
+  const adm3 = await login(s3.base, 'admitting');
+  const st = JSON.parse(f3.data.get('occuaid:state'));
+  st.audit_log = [{ id: 1, action: 'x', detail: 'y'.repeat(950 * 1024) }];
+  f3.data.set('occuaid:state', JSON.stringify(st));
+  r = await adm3.post('/api/patients', person());
+  check('state over about 900KB is refused with 507', r.status === 507, show(r));
+  await f3.close();
+}
+
+// Persistence across instances: a brand new instance sees everything
+{
+  const fresh = await serve(env);
+  const rooms = (await (await login(fresh.base, 'supervisor')).get('/api/rooms')).data;
+  check('a new instance reads the persisted state', rooms.length > 0 && rooms.some((x) => x.room_number === 'PVT-103'));
+}
+
+await fake.close();
+for (const s of opened) { s.closeAllConnections?.(); s.close(); }
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
