@@ -2,7 +2,23 @@
 
 Hospital room and bed management for three staff roles. Admitting staff register patients, supervisor nurses place, move and discharge them, and administrative officers manage rooms.
 
-The deployed site is a static web app. It needs no server and no database: all data lives in the browser (see Limitations). A PHP and SQL backend is also included for running the same screens against a real database locally.
+OccuAid runs in three ways, and the same screens and rules are used in all of them:
+
+- **Store mode (default).** A static web app. No server, no database: all data lives in the browser (see Limitations). This is what GitHub Pages serves, and what Vercel serves until storage is connected.
+- **Shared mode.** On Vercel with an Upstash Redis database connected, a Node function runs the same rules on the server and every device sees one copy of the data.
+- **API mode.** The reference PHP and SQL backend (SQLite or MySQL), started locally with `./start-occuaid.sh` or on any PHP host. Several devices on one network share it with `--lan`.
+
+For step-by-step instructions see `SETUP_GUIDE.md`. For the 10-minute presentation script see `DEFENSE_SCRIPT.md`.
+
+## The hospital process OccuAid supports
+
+1. A patient asks Admitting Staff for admission.
+2. Admitting Staff checks OccuAid (Home and Capacity) for available rooms and beds.
+3. Admitting Staff coordinates with the Supervisor Nurse, who manages the floor plan and clinical placement.
+4. If no suitable room exists for the patient's condition, the admission is held or declined.
+5. On the go-signal, Admitting Staff discusses pricing and financial capacity with the patient. This happens outside OccuAid, which has no pricing or billing feature.
+6. Admitting Staff checks for an existing hospital record (the duplicate verification flow) and registers the patient into Awaiting Placement. The Supervisor Nurse performs the exact room and bed assignment, and later the doctor-approved moves and discharges.
+7. The Administrative Officer oversees departments, manages room and bed inventory and amenities, handles escalated room issues, and sets rooms Under Maintenance or Available.
 
 ## How it works
 
@@ -10,8 +26,11 @@ The deployed site is a static web app. It needs no server and no database: all d
 |---|---|---|
 | Web app | `docs/` | `index.html`, `app.js`, `style.css`. No build step. Design rules in `DESIGN.md`. |
 | In-browser data layer | `docs/store.js` | Implements the same routes, role checks, validation and placement rules as the PHP API, on top of `localStorage`. |
-| Mode switch | `docs/config.js` | `mode: 'store'` (default) uses the in-browser data layer. `mode: 'api'` sends requests to the PHP backend. |
-| PHP backend | `php/` | PHP 8.4, PDO, JSON. Optional, for local or server use. `php/router.php` serves `docs/` in api mode. |
+| Mode switch | `docs/config.js` | `mode: 'store'` (default) uses the in-browser data layer. `mode: 'api'` sends requests to the PHP backend. In store mode the app also asks `api/health` at start: if it answers `shared: true`, the app switches to shared mode by itself (see Shared mode on Vercel). |
+| Shared function | `api/[...path].js`, `server/shared-handler.js` | Vercel Node function. Runs `docs/store.js` on the server against Upstash Redis (REST), so all devices share one copy. Same routes and rules as the other modes. |
+| PHP backend | `php/` | PHP 8.4, PDO, JSON. Reference backend for local or server use. `php/router.php` serves `docs/` in api mode. |
+| Launchers | `start-occuaid.sh`, `run_occuaid.sh`, `start-occuaid.bat` | One command starts the PHP backend on SQLite (`data/occuaid.db`) and opens the browser. |
+| PHP entry for Vercel | `deploy/vercel-php/index.php` | The old vercel-php entry, moved out of `api/`. Not deployed and never run on Vercel. |
 | Schemas | `schema.mysql.sql`, `schema.sqlite.sql` | Used by the PHP backend only. |
 | Tests | `tests/` | PHP API suites on throwaway SQLite databases, and `tests/store.test.mjs` for the in-browser data layer. |
 | Paper | `docs/paper/` | Project paper and its build script. |
@@ -20,19 +39,33 @@ All URLs are relative, so the site works at the root of a host or under a sub-pa
 
 Room status is worked out from beds: **Available** has no occupied beds, **Near Full** has some occupied beds and at least one open bed, **Full** has no open beds, **Under Maintenance** is set by an administrator. The Under Maintenance count on Home counts rooms, not beds (`maintenance_rooms` in `GET /api/summary`); a 4-bed room counts 1, and toggling maintenance never changes bed capacity or bed records.
 
-On first load the browser creates 32 rooms with 68 beds, their amenities and the three test accounts. The system starts blank: no patients, no admissions, no placements and no room under maintenance. Data is stored under the `localStorage` key `occuaid.state` and the signed-in session under `sessionStorage`. Changes made in one tab show in other tabs of the same browser through the `storage` event, and views also refresh every 15 seconds.
+On first load the browser creates 32 rooms with 68 beds, their amenities and the three test accounts. The system starts blank: no patients, no admissions, no placements and no room under maintenance. Data is stored under the `localStorage` key `occuaid.state` and the signed-in session under `sessionStorage`. Changes made in one tab show in other tabs of the same browser through the `storage` event, and views also refresh every 15 seconds. In shared mode the 15 second refresh is replaced by version polling (see Shared mode on Vercel).
 
 ## Deploy
 
 **GitHub Pages:** in the repository settings choose Pages, source "Deploy from a branch", branch `main`, folder `/docs`.
 
-**Vercel:** import the repository. `vercel.json` sets `outputDirectory` to `docs`, runs no build, and adds security headers. No environment variables or database are needed.
+**Vercel:** import the repository. `vercel.json` sets `outputDirectory` to `docs`, runs no build, adds security headers, and gives `api/[...path].js` a 10 second `maxDuration`. The site works with no environment variables, in two states:
 
-Any other static host works too: publish the contents of `docs/`.
+- *Before storage is connected:* `GET /api/health` answers `{ok: true, shared: false, storage: "none"}`, every other `/api/*` route answers `503 shared_storage_not_configured`, and the app runs in store mode. Data is per browser, exactly like GitHub Pages.
+- *After an Upstash Redis database is connected* (environment variables `KV_REST_API_URL` and `KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`) and the project is redeployed: `/api/health` answers `shared: true, storage: "redis"`, and the app switches to shared mode on its own and shows "Shared across devices". The click-by-click steps are in `SETUP_GUIDE.md`.
+
+**Any other static host** works too: publish the contents of `docs/`. It runs in store mode.
+
+## Shared mode on Vercel
+
+`server/shared-handler.js` runs the same rule engine as the browser (`docs/store.js`) inside a Vercel function, so the rules are enforced on the server and cannot be skipped from the browser. State is kept in Upstash Redis under `occuaid:state` with a counter `occuaid:version`; sessions are `occuaid:sess:<token>` (8 hours) and the browser holds only an HttpOnly cookie `occuaid_sid`.
+
+- **Concurrent writes.** Each changing request loads the state, applies the rules, and writes it back with a compare-and-set on `occuaid:version`. If another request wrote first, the request is replayed on the fresh state (up to 6 attempts), so two devices cannot take the same bed. If it still loses, the function answers 503 "The system is busy. Please try again in a moment."
+- **Sync between devices.** The browser polls `GET /api/version`, which is one Redis read, every 4 seconds while the tab is visible and in use, every 30 seconds after 2 minutes without input, and not at all while the tab is hidden. When the number changes, the open view reloads.
+- **Free-tier budget.** One visible, active tab makes about 900 version polls an hour (3600 / 4). Upstash free-plan limits (daily commands, storage, connections) change over time, so check the current figures on the Upstash pricing page before a large demo. A handful of devices for a presentation is a small load by this estimate; leaving many tabs open all day is not.
+- **Honest limits.** Everything in Limitations about sign-in still applies to the data in Redis (it is a demo, do not enter real patient data). GitHub Pages cannot run a function, so it stays per browser.
+
+PHP was never run on Vercel: the free tier has no first-class PHP runtime, so the Vercel deployment uses this JavaScript function instead of `php/`.
 
 ## Test accounts
 
-Created automatically in each browser.
+Created automatically in each browser (store mode), in the shared Redis database (shared mode) and in the PHP database (api mode, SQLite always, MySQL only with the seed variables below).
 
 The role formerly labelled Hospital Administrator is now Administrative Officer. Only the label changed; the role key, permissions, username and password are the same.
 
@@ -186,9 +219,11 @@ Browser E2E: `tests/e2e.browser.cjs` runs these flows in headless Chromium (it n
 
 ## Limitations
 
-- State is per browser and per device. Nothing is shared between people or computers. Clearing site data, using private windows or switching browsers gives a fresh blank copy.
+- In store mode (GitHub Pages, Vercel before storage is connected, any static host) state is per browser and per device. Nothing is shared between people or computers. Clearing site data, using private windows or switching browsers gives a fresh blank copy. Shared mode (Vercel with Upstash) and api mode (PHP, including `--lan`) are the ways to share data between devices.
 - Sign-in is client-side. Accounts, password hashes and every role check ship to the browser and can be read or edited with the browser developer tools. It separates roles for testing and training, and is not real security. Do not enter real patient data.
-- On GitHub Pages and Vercel the site is the static app, so state stays per-browser `localStorage`. The sign-in lockout and Reset Demo Data are enforced in the browser there: clearing site data removes a lock, and the environment gate is a setting in `docs/config.js`. They are only truly server-enforced under the PHP backend, where attempts, the `OCCUAID_ENV` gate and the audit log live in the database.
+- On GitHub Pages, and on Vercel before storage is connected, the site is the static app, so state stays per-browser `localStorage`. The sign-in lockout and Reset Demo Data are enforced in the browser there: clearing site data removes a lock, and the environment gate is a setting in `docs/config.js`. They are server-enforced under the PHP backend (attempts, the `OCCUAID_ENV` gate and the audit log live in the database) and in shared mode (the same rules run in the Vercel function against Redis).
+- PHP was never executed on Vercel (no first-class PHP runtime on the free tier). The MySQL schema was never run on a real MySQL server in the build environment. Upstash was exercised only against a local fake REST server in tests, not against the real service.
+- **Pediatric ward missing.** If the Male Pediatric Ward does not appear for an eligible stable child (18 or younger, male), both BW-1 and BW-2 are Full or Under Maintenance. For the Female Pediatric Ward the rooms are GW-1 and GW-2. Free a bed or mark a room Available in Room Management and the ward returns.
 - Hospital admins cannot see patients or admissions by design.
 - Admitting staff see room and bed numbers (not names on beds) in the Patients and Admissions lists. Only the Capacity view hides occupants.
 - New rooms of a single-bed type (Isolation, Private, ICU Single) must have exactly 1 bed. Other types accept 1 to 8.
@@ -197,7 +232,9 @@ Browser E2E: `tests/e2e.browser.cjs` runs these flows in headless Chromium (it n
 
 ## Run the PHP backend locally
 
-Needs PHP 8.4 with `pdo_sqlite`.
+Easiest: `./start-occuaid.sh` (Linux and macOS), `run_occuaid.sh` (same, wrapper) or `start-occuaid.bat` (Windows). It checks for PHP and `pdo_sqlite`, picks the first free port from 8000, stores data in `data/occuaid.db` with `OCCUAID_ENV=demo`, and opens the browser. `--lan` (or `LAN=1`, on Windows `start-occuaid.bat lan`) listens on all interfaces so other devices on the same Wi-Fi share the one server. `NO_BROWSER=1`, `PHP_BIN` and `PORT` are also read. See `SETUP_GUIDE.md`.
+
+Manually, with PHP 8.4 and `pdo_sqlite`:
 
 ```
 OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
@@ -240,3 +277,5 @@ node tests/store.test.mjs
 ```
 
 The PHP run includes `tests/demo-seed.test.mjs` (67 checks): a fresh server is blank, `OCCUAID_SEED_DEMO=1` is ignored, Load Simulated Data works for every role in a demo environment and is refused (403) elsewhere and (409) when patients exist, the sample composition, policy validity of every placement and timestamps, and Reset Demo Data clearing back to blank. Latest run: rbac 133, validation 73, workflow 263, rooms-admin 64, reset 23, demo-seed 67 on SQLite; policy and demo-reset scripts 76; store 601. Browser E2E (`tests/e2e.browser.cjs`): 211 checks per mode, passing on the static site at a root path, on the static site under a sub-path, and against the PHP backend on SQLite. The MySQL path is not executed here.
+
+Shared mode: `node tests/shared.test.mjs` runs the Vercel function against a local fake Upstash REST server (`tests/fake-upstash.mjs`), including two devices racing for one bed. It does not touch the real Upstash service.
