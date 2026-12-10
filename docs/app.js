@@ -46,7 +46,24 @@ function toast(message, kind = 'ok') {
   setTimeout(() => el.remove(), kind === 'err' ? 7000 : 4000);
 }
 
-const USE_API = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.mode === 'api');
+let USE_API = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.mode === 'api');
+// SHARED: the site runs on a shared-storage function (api/health says shared:true). Detected at boot when the mode is 'store'.
+let SHARED = false;
+
+async function detectShared() {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 2500);
+  try {
+    const res = await fetch('api/health', { cache: 'no-store', credentials: 'same-origin', signal: ctl.signal });
+    if (res.status !== 200) return false;
+    const data = await res.json();
+    return !!data && data.shared === true;
+  } catch (e) {
+    return false;
+  } finally {
+    clearTimeout(t);
+  }
+}
 // Reset Demo Data and Load Simulated Data are offered only where the site declares a demo environment. The server checks again.
 const IS_DEMO = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.env === 'demo');
 
@@ -230,6 +247,8 @@ function setPending(btn, pending, label) {
 function stopPolling() {
   if (state.timer) clearInterval(state.timer);
   state.timer = null;
+  clearTimeout(pollTimer);
+  pollTimer = null;
 }
 
 function renderSetup() {
@@ -361,7 +380,8 @@ function renderShell() {
       </div>
       <nav class="site-nav" aria-label="Main navigation"><ul>${links}</ul></nav>
     </header>
-    <main id="main-content" class="view" tabindex="-1"></main>`;
+    <main id="main-content" class="view" tabindex="-1"></main>
+    ${SHARED ? '<p class="shared-note" id="shared-note" aria-label="Data is shared across devices">Shared across devices</p>' : ''}`;
   $('#logout-btn').addEventListener('click', async () => {
     await api('POST', '/api/auth/logout', {});
     state.user = null;
@@ -375,13 +395,65 @@ function startApp() {
   if (!location.hash || location.hash === '#') history.replaceState(null, '', '#home');
   navigate();
   stopPolling();
+  if (SHARED) { startVersionPolling(); return; }
   state.timer = setInterval(() => {
     if (state.user && !document.hidden && state.view && state.view.refresh) state.view.refresh(true);
   }, REFRESH_MS);
 }
 
+// Shared mode: poll the cheap version endpoint, refresh the open view only when it changed.
+const POLL_MS = 4000;
+const POLL_IDLE_MS = 30000;
+const IDLE_AFTER_MS = 120000;
+let lastVersion = null;
+let lastInput = Date.now();
+let pollBusy = false;
+let pollTimer = null;
+
+async function pollVersion() {
+  if (pollBusy || !SHARED || !state.user || document.hidden) return;
+  pollBusy = true;
+  try {
+    const r = await api('GET', '/api/version');
+    if (r.handled || r.status !== 200 || !r.data) return;
+    const v = r.data.version;
+    if (lastVersion !== null && v !== lastVersion && state.user && state.view && state.view.refresh) state.view.refresh(true);
+    lastVersion = v;
+  } finally {
+    pollBusy = false;
+  }
+}
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  pollTimer = null;
+  if (!SHARED || !state.user) return;
+  const idle = Date.now() - lastInput > IDLE_AFTER_MS;
+  pollTimer = setTimeout(async () => {
+    await pollVersion();
+    schedulePoll();
+  }, idle ? POLL_IDLE_MS : POLL_MS);
+}
+function startVersionPolling() {
+  lastVersion = null;
+  lastInput = Date.now();
+  pollVersion().then(schedulePoll);
+}
+function noteInput() {
+  const wasIdle = Date.now() - lastInput > IDLE_AFTER_MS;
+  lastInput = Date.now();
+  if (wasIdle && SHARED && state.user) { pollVersion().then(schedulePoll); }
+}
+['pointerdown', 'keydown', 'touchstart'].forEach((ev) => window.addEventListener(ev, noteInput, { passive: true, capture: true }));
+function pollNow() {
+  if (!SHARED || !state.user || document.hidden) return;
+  pollVersion().then(schedulePoll);
+}
+window.addEventListener('focus', pollNow);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollNow(); });
+
 async function boot() {
   appEl.innerHTML = '<p class="table-loading">Loading Occuaid...</p>';
+  if (!USE_API && !SHARED && await detectShared()) { USE_API = true; SHARED = true; }
   const r = await api('GET', '/api/auth/me');
   if (r.handled) return;
   if (r.status === 200) {

@@ -777,3 +777,7 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 .dup-row__status { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; margin-top: .15rem; }
 .chip--open { border-color: #dcb85f; background: var(--amber-soft); color: var(--amber-dark); font-weight: 600; }
 .option--disabled { cursor: not-allowed; background: var(--surface-sunk); color: var(--ink); }
+
+/* Shown only when data is shared across devices */
+.shared-note { max-width: 80rem; margin: 0 auto; padding: 0 var(--s-6) 2rem; font-size: .8125rem; color: var(--muted); }
+@media (max-width: 40rem) { .shared-note { padding-left: 1rem; padding-right: 1rem; } }

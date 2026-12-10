@@ -1,14 +1,17 @@
 'use strict';
 /* Browser end-to-end checks for Occuaid, run in headless Chromium.
    BASE_URL  site root, with a trailing slash (for example http://localhost:8100/ or http://localhost:8101/occuaid/)
-   MODE      "static" (data in the browser) or "api" (PHP backend; each role gets its own browser context because sessions are cookies)
+   MODE      "static" (data in the browser), "api" (PHP backend) or "shared" (tests/shared-server.mjs: Node wrapper around the shared function with a fake Redis,
+             started with PORT=<port of BASE_URL>). In api and shared mode each role gets its own browser context because sessions are cookies.
+             Shared mode adds a cross-device group with separate contexts (separate cookie jars and storage). Its fallback check starts a second
+             server without Redis on NOSHARED_PORT (default 8301).
    Optional: PLAYWRIGHT_CORE (path to playwright-core), CHROME (browser binary), SHOTS (screenshot folder), CHECK_TWO_TAB_WAIT_MS.
    The server must start from an empty database in api mode. Test account passwords are read from README.md. */
 const fs = require('fs');
 const path = require('path');
 
 const BASE = (process.env.BASE_URL || 'http://localhost:8100/').replace(/\/?$/, '/');
-const MODE = process.env.MODE === 'api' ? 'api' : 'static';
+const MODE = process.env.MODE === 'api' ? 'api' : process.env.MODE === 'shared' ? 'shared' : 'static';
 const SHOTS = process.env.SHOTS || '/projects/sandbox/.kiro/artifacts/screenshots';
 const CORE = process.env.PLAYWRIGHT_CORE || '/inner_container/opt/toolchains/.nvm/versions/node/v22.23.4/lib/node_modules/@playwright/mcp/node_modules/playwright-core';
 const CHROME = process.env.CHROME || '/inner_container/opt/playwright/chromium-1232/chrome-linux64/chrome';
@@ -474,7 +477,7 @@ async function assertBlank(role, label) {
       ok = true;
     } catch (e) { ok = false; }
     const waited = ((Date.now() - t0) / 1000).toFixed(1);
-    check(`second tab (Patients) emptied by itself after the reset via ${MODE === 'static' ? 'storage event' : '15 s poll'} (${waited}s)`, ok);
+    check(`second tab (Patients) emptied by itself after the reset via ${MODE === 'static' ? 'storage event' : (MODE === 'shared' ? 'version poll' : '15 s poll')} (${waited}s)`, ok);
     check('second tab stayed signed in', (await nurseTab.locator('#user-name').count()) === 1);
     await shot(nurseTab, 'two-tab-after-reset');
     await nurseTab.close(); await adminTab.close();
@@ -1060,6 +1063,135 @@ async function assertBlank(role, label) {
     const after = await metrics(admin);
     check('restored: back to "0 Rooms" with the original Available count', await cardValueText(admin, 'Under Maintenance') === '0 Rooms' && after.Available === before.Available, JSON.stringify(after));
     await admin.close();
+  });
+
+  // ---------------------------------------------------------------- shared mode: two devices
+  if (MODE === 'shared') await group('S8 cross-device sync (shared mode)', async () => {
+    const isShared = (page) => page.evaluate(() => !!document.getElementById('shared-note'));
+    const dev = {
+      a: await session('admitting', await newContext()),
+      b: await session('nurse', await newContext()),
+      c: await session('admin', await newContext()),
+    };
+    check('shared mode detected: indicator "Shared across devices" with aria-label on every device', (await Promise.all(Object.values(dev).map(isShared))).every(Boolean) && /Shared across devices/.test(await dev.a.textContent('#shared-note')) && (await dev.a.getAttribute('#shared-note', 'aria-label')) === 'Data is shared across devices');
+    const person = { first: 'Sync', last: 'Device', birth: '1990-04-05', sex: 'Female', contact: '09171234567' };
+    await go(dev.b, 'patients');
+    await go(dev.a, 'patients');
+    await registerOk(dev.a, person);
+    let t0 = Date.now();
+    let ok = true;
+    try { await dev.b.waitForFunction(() => /Sync Device/.test(document.querySelector('#pt-body').textContent), null, { timeout: 8000 }); } catch (e) { ok = false; }
+    check(`device B (already on Patients) sees the patient registered on device A without reload (${((Date.now() - t0) / 1000).toFixed(1)}s, limit 6s)`, ok && Date.now() - t0 < 6500);
+    await dev.b.locator('#pt-body tr', { hasText: 'Sync Device' }).locator('button[data-act="assign"]').click();
+    await dev.b.waitForSelector('#room-options label.option');
+    await pickRoomBed(dev.b, 'SP-1');
+    await dev.b.click('#place-submit');
+    await dev.b.waitForSelector('#place-form', { state: 'detached' });
+    t0 = Date.now();
+    ok = true;
+    try { await dev.a.waitForFunction(() => { const r = Array.from(document.querySelectorAll('#pt-body tr')).find((x) => /Sync Device/.test(x.textContent)); return r && /Admitted/.test(r.textContent) && /SP-1/.test(r.textContent); }, null, { timeout: 8000 }); } catch (e) { ok = false; }
+    check(`device A sees the bed assigned on device B as Admitted in SP-1 within 6s (${((Date.now() - t0) / 1000).toFixed(1)}s)`, ok && Date.now() - t0 < 6500);
+    await shot(dev.a, 'shared-admitted');
+
+    await go(dev.a, 'capacity');
+    await dev.a.waitForSelector('.room-card');
+    await go(dev.c, 'rooms');
+    await dev.c.waitForSelector('#rm-body th');
+    await dev.c.locator('#rm-body tr', { has: dev.c.locator('th', { hasText: /^GW-2$/ }) }).locator('button[data-act="maint"]').click();
+    await dev.c.waitForFunction(() => Array.from(document.querySelectorAll('#rm-body tr')).some((x) => x.textContent.includes('GW-2') && /Mark Available/.test(x.textContent)));
+    t0 = Date.now();
+    const capStatus = () => dev.a.$$eval('.room-card', (cs) => { const c = cs.find((x) => /GW-2/.test(x.getAttribute('aria-label'))); return c ? c.querySelector('.status-badge').textContent : ''; });
+    const before = await capStatus();
+    ok = true;
+    try { await dev.a.waitForFunction(() => { const c = Array.from(document.querySelectorAll('.room-card')).find((x) => /GW-2/.test(x.getAttribute('aria-label'))); return c && /Under Maintenance/.test(c.querySelector('.status-badge').textContent); }, null, { timeout: 8000 }); } catch (e) { ok = false; }
+    check(`admin toggles GW-2 on a third device and A's Capacity view updates within 6s (${before.replace(/\W+/g, ' ').trim()} to Under Maintenance, ${((Date.now() - t0) / 1000).toFixed(1)}s)`, ok && Date.now() - t0 < 6500);
+    await dev.c.locator('#rm-body tr', { has: dev.c.locator('th', { hasText: /^GW-2$/ }) }).locator('button[data-act="maint"]').click();
+
+    await dev.a.click('#logout-btn');
+    await dev.a.waitForSelector('#login-submit');
+    await dev.b.waitForTimeout(5500);
+    check('logout on device A leaves device B and the admin device signed in (sessions are per device)', (await dev.b.locator('#user-name').count()) === 1 && (await dev.c.locator('#user-name').count()) === 1 && !(await dev.b.locator('.toast--err').count()));
+    const ra = await dev.b.evaluate(() => api('GET', '/api/auth/me').then((r) => r.status));
+    check('device B still authenticated after A logged out (GET /api/auth/me 200)', ra === 200, ra);
+
+    // device B's own session ends (cookie cleared) -> 401 message on the next poll or action
+    await dev.b.context().clearCookies();
+    await dev.b.evaluate(() => api('GET', '/api/patients')).catch(() => {});
+    await dev.b.waitForFunction(() => /Your session has ended\. Sign in again\./.test(document.body.textContent), null, { timeout: 8000 }).then(() => check('a session that ended shows "Your session has ended. Sign in again."', true)).catch(() => check('a session that ended shows "Your session has ended. Sign in again."', false));
+
+    // focus and visibility trigger an immediate refresh (well inside the 4 s poll)
+    const devD = await session('nurse', await newContext());
+    await go(devD, 'patients');
+    await devD.waitForSelector('#pt-body tr');
+    await go(dev.c, 'rooms');
+    const a2 = await session('admitting', await newContext());
+    await go(a2, 'patients');
+    await registerOk(a2, { first: 'Focus', last: 'Probe', birth: '1985-02-03', sex: 'Male', contact: '09170000001' });
+    await devD.evaluate(() => { window.__polls = 0; const f = window.fetch; window.fetch = function (u) { if (/api\/version/.test(String(u))) window.__polls++; return f.apply(this, arguments); }; });
+    await devD.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+    await devD.waitForFunction(() => window.__polls >= 1, null, { timeout: 1500 }).then(() => check('window focus polls the version immediately', true)).catch(() => check('window focus polls the version immediately', false));
+    await devD.waitForFunction(() => /Focus Probe/.test(document.querySelector('#pt-body').textContent), null, { timeout: 2500 }).then(() => check('focus refresh shows the new patient within 2.5s (before the next 4 s poll)', true)).catch(() => check('focus refresh shows the new patient within 2.5s', false));
+    const before2 = await devD.evaluate(() => window.__polls);
+    await devD.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await devD.waitForTimeout(4600);
+    const hiddenPolls = (await devD.evaluate(() => window.__polls)) - before2;
+    check('no version polling while the tab is hidden', hiddenPolls === 0, hiddenPolls);
+    await devD.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); });
+    await devD.waitForFunction((n) => window.__polls > n, before2, { timeout: 1500 }).then(() => check('becoming visible polls immediately', true)).catch(() => check('becoming visible polls immediately', false));
+
+    // a refresh must not reset an open dialog or typed input
+    const a3 = await session('admitting', await newContext());
+    await go(a2, 'patients');
+    await a2.click('#reg-btn');
+    await a2.waitForSelector('#reg-form');
+    await a2.fill('[name=first_name]', 'Typed');
+    await go(a3, 'patients');
+    await registerOk(a3, { first: 'Other', last: 'Writer', birth: '1980-01-02', sex: 'Male', contact: '09170000002' });
+    await a2.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await a2.waitForFunction(() => /Other Writer/.test(document.querySelector('#pt-body').textContent), null, { timeout: 3000 }).catch(() => {});
+    check('a version-triggered refresh updates the list behind an open dialog and keeps the dialog and typed input', /Other Writer/.test(await a2.textContent('#pt-body')) && (await a2.locator('#reg-form').count()) === 1 && (await a2.inputValue('[name=first_name]')) === 'Typed');
+    await a2.keyboard.press('Escape');
+    await shot(a2, 'shared-focus');
+    await a3.close();
+
+    // reset demo data so later groups start blank
+    const adm = await session('admin', await newContext());
+    await adminReset(adm);
+    await toastText(adm, /Demo data reset/);
+    for (const p of [adm, a2, devD, dev.a, dev.b, dev.c]) await p.close().catch(() => {});
+  });
+
+  if (MODE === 'shared') await group('S8 fallback without shared storage', async () => {
+    const { spawn } = require('child_process');
+    const port = Number(process.env.NOSHARED_PORT || 8301);
+    const srv = spawn(process.execPath, [path.join(__dirname, 'shared-server.mjs')], { env: { ...process.env, PORT: String(port), NO_SHARED: '1' }, stdio: 'ignore' });
+    try {
+      const url = `http://127.0.0.1:${port}/`;
+      let up = false;
+      for (let i = 0; i < 40 && !up; i++) { try { up = (await fetch(url + 'api/health')).status === 200; } catch (e) { await new Promise((r) => setTimeout(r, 250)); } }
+      check('without the Redis env /api/health answers shared:false', up && (await (await fetch(url + 'api/health')).json()).shared === false);
+      const ctx = await newContext();
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(8000);
+      await page.goto(url);
+      await page.fill('#login-username', 'admitting');
+      await page.fill('#login-password', ACCOUNTS.admitting);
+      await page.click('#login-submit');
+      await page.waitForSelector('#user-name');
+      check('the app falls back to store mode: no shared indicator, no api/version polling', (await page.locator('#shared-note').count()) === 0);
+      await go(page, 'capacity');
+      await registerOk(page, { first: 'Local', last: 'Only', birth: '1991-01-01', sex: 'Female', contact: '09170000003' });
+      check('it works per browser (patient kept in this browser storage)', (await patientRows(page)).some((r) => /Local Only/.test(r)));
+      const other = await (await newContext()).newPage();
+      other.setDefaultTimeout(8000);
+      await other.goto(url);
+      await other.fill('#login-username', 'admitting');
+      await other.fill('#login-password', ACCOUNTS.admitting);
+      await other.click('#login-submit');
+      await other.waitForSelector('#user-name');
+      check('another browser does not see that patient', !(await patientRows(other)).some((r) => /Local Only/.test(r)));
+      await page.close(); await other.close();
+    } finally { srv.kill(); }
   });
 
   // lockout last: it locks the admitting account for 30 seconds

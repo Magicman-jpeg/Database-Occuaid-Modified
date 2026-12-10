@@ -1,0 +1,28 @@
+{
+  "id": "FEAT-003",
+  "type": "feat",
+  "description": "Front end shared mode: auto-detect the function, use fetch to it, poll the cheap version endpoint plus focus/visibility refresh, keep store and api modes working; two-context cross-device browser E2E against a local Node wrapper with the fake Redis.",
+  "status": "completed",
+  "steps": [
+    "docs/config.js: keep mode:'store' as the default (so GitHub Pages and the unconfigured Vercel site keep working), update the comment to document modes store, api, and auto-detected shared.",
+    "docs/app.js: make USE_API a `let`. Before the first api('GET','/api/auth/me') in boot(), if config mode is 'store' run `detectShared()`: fetch('api/health', {cache:'no-store'}) with a ~2.5s AbortController timeout; if status 200 and JSON `shared === true` then set USE_API = true and SHARED = true; any failure, 404, non-JSON (GitHub Pages returns HTML 404) or shared:false keeps store mode silently. Relative URL so sub-paths work. Mode 'api' (php router) is unchanged.",
+    "Polling in SHARED mode: replace the 15s refresh with a version poll: GET api/version every 4s while the tab is visible and the user is signed in; when version differs from the last seen, call state.view.refresh(true). Also poll immediately on window `focus` and `visibilitychange` to visible; no polling while hidden. After 2 minutes without user input (pointer, key, touch events) back off to 30s; any input returns to 4s. Update lastVersion after the app's own writes (response of the write already reflects state; avoid a redundant flicker re-render but a redundant refresh is acceptable if it does not reset open dialogs/forms: verify that refresh(true) does not close an open dialog or wipe typed form input, and keep that guard). Keep the 'storage' event listener for store mode only and the existing 15s refresh for api mode.",
+    "Unobtrusive indicator: in shared mode add a small, non-demo-worded text in the footer or shell (e.g. 'Shared across devices') with class and aria-label per DESIGN.md; nothing shown in store mode. Do not break existing E2E selectors or layout at 1280 and 360.",
+    "Handle 401 in shared mode when another device logs out: existing 401 handling shows 'Your session has ended. Sign in again.' Sessions are per device (cookie), so one device logging out must not log out others; test it.",
+    "E2E: add tests/shared-server.mjs (Node http server wrapper: serves docs/ statically, routes /api/* to createHandler with the fake Upstash from tests/fake-upstash.mjs, built-ins only, accepts PORT) and extend tests/e2e.browser.cjs (follow its existing mode/arg conventions) with a `shared` mode that runs the full existing suite against it, plus a new group using two separate browser contexts (separate cookie jars and storage = two devices): context A (admitting) registers a patient, context B (supervisor, already on Patients/Admissions view) sees it appear without reload within 6s; B assigns a bed, A sees updated status within 6s; admin toggles a room Under Maintenance in a third context and A's capacity view updates; logout in A leaves B signed in; focus/visibility triggers an immediate refresh; with the fake Redis env missing the same app falls back to store mode (health shared:false) and works per-browser; duplicate flow and male pediatric groups run in shared mode too.",
+    "Run E2E per mode, each in its own shell call: static (8100), sub-path (symlink /projects/sandbox/subroot/occuaid), api (8200 php router), and shared (new). Counts for existing modes must stay at 211 (plus the new group's checks). Screenshots under /projects/sandbox/.kiro/artifacts/screenshots/. Delete logs afterwards."
+  ],
+  "acceptance_criteria": [
+    "Two-context test shows cross-device propagation within the poll interval without reload",
+    "E2E passes in static, sub-path, api and shared modes",
+    "In an environment without shared storage the app behaves exactly as before (store mode, no indicator)",
+    "node tests/store.test.mjs and node tests/shared.test.mjs pass"
+  ],
+  "verification": [
+    "node tests/e2e.browser.cjs per mode (see context.json)",
+    "node tests/shared.test.mjs",
+    "node tests/store.test.mjs"
+  ],
+  "blocked_reason": null,
+  "findings": "E2E: static 211, sub-path 211, api 211, shared 227 (211 + 12 cross-device + 4 fallback). store 601, shared.test 81 pass. Background processes die when a shell call ends, so servers and E2E run in one foreground call. Shared mode uses per-role contexts like api. Nurse role has no #reg-btn (only admitting registers). Version poll refreshes after own writes too (redundant but harmless; dialogs live in #dialog-root and survive refresh, verified). Fallback check spawns tests/shared-server.mjs with NO_SHARED=1 on NOSHARED_PORT (default 8301). Shared server: PORT env (default 8300)."
+}
