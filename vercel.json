@@ -29,7 +29,8 @@
   ],
   "functions": {
     "api/[...path].js": {
-      "maxDuration": 10
+      "maxDuration": 10,
+      "includeFiles": "{server/**,docs/store.js}"
     }
   }
 }

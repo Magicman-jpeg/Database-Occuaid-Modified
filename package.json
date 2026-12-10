@@ -1,0 +1,8 @@
+{
+  "name": "occuaid",
+  "private": true,
+  "description": "Occuaid hospital bed allocation. No dependencies; this file only pins the Node.js version for the Vercel function.",
+  "engines": {
+    "node": "22.x"
+  }
+}

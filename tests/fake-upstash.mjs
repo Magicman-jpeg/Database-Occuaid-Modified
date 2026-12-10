@@ -32,7 +32,10 @@ export async function startFakeUpstash({ token = 'test-token', latencyMs = 0, ji
       case 'INCR': { const v = (live(cmd[1]) ? Number(data.get(cmd[1])) : 0) + 1; data.set(cmd[1], String(v)); return v; }
       case 'EVAL': {
         if (cmd[1] === LOAD_SCRIPT) {
-          return cmd.slice(3, 3 + Number(cmd[2])).map((k) => (live(k) ? data.get(k) : null));
+          // Like real Redis: GET inside Lua gives false for a missing key, a Lua table is returned as an
+          // array with false as null, and an array is cut at its first real nil (truncateLoad mimics that).
+          if (fake.truncateLoad) return [];
+          return cmd.slice(3, 3 + Number(cmd[2])).map((k) => (live(k) ? data.get(k) : false)).map((v) => (v === false ? null : v));
         }
         if (cmd[1] !== CAS_SCRIPT) throw new Error('unsupported script');
         const [, , , k1, k2, a1, a2] = cmd;

@@ -18,6 +18,14 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const tls = require('node:tls');
+
+// docs/store.js hashes passwords with globalThis.crypto (Web Crypto). Node 18 does not define that
+// global (Node 19 and later do), so provide it before the store module is used.
+if (!globalThis.crypto || !globalThis.crypto.subtle) {
+  try {
+    Object.defineProperty(globalThis, 'crypto', { value: crypto.webcrypto, configurable: true, writable: true });
+  } catch (e) { /* reported as crypto_unavailable on first use */ }
+}
 const store = require('../docs/store.js');
 
 const STATE_KEY = 'occuaid:state';
@@ -90,6 +98,13 @@ defineGlobal('OCCUAID_CONFIG', (ctx) => ctx.config);
 // ---------------------------------------------------------------- redis client
 
 class RedisError extends Error {}
+
+// An error with a short, safe message and a code that is returned to the client. Never put
+// secrets or state in the message.
+class AppError extends Error {
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+const cryptoReady = () => !!(globalThis.crypto && globalThis.crypto.subtle && globalThis.crypto.getRandomValues);
 
 function redisClient(url, token, fetchImpl) {
   const base = url.replace(/\/+$/, '');
@@ -373,6 +388,8 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
     const keys = token ? [STATE_KEY, VERSION_KEY, SESS_PREFIX + token] : [STATE_KEY, VERSION_KEY];
     const out = await redis.command(['EVAL', LOAD_SCRIPT, String(keys.length), ...keys]);
     if (!Array.isArray(out)) throw new RedisError('redis_bad_load');
+    // Lua nil/false becomes null, and a table is cut at its first real nil, so a short array means
+    // the missing trailing values are absent.
     const [state, version, sess] = out;
     return {
       state: state === null || state === undefined ? null : String(state),
@@ -388,17 +405,53 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
 
   /** Seed an empty Redis once. Returns after the seed is stored by us or by another instance. */
   async function seedIfEmpty() {
+    let seededNow = false;
     await withSeedLock(async () => {
+      if (!cryptoReady()) throw new AppError(500, 'crypto_unavailable', 'This server has no Web Crypto support. Set the Node.js version to 22.x in Vercel and redeploy.');
       const cur = await load(null);
       if (cur.state !== null) return;
       const map = new Map();
       const ctx = { local: shim(map), session: shim(new Map()), config };
       const out = await als.run(ctx, () => store.request('GET', '/api/health'));
       const seeded = map.get(store.STATE_KEY);
-      if (out.status !== 200 || !seeded) throw new Error('seed_failed');
-      if (Buffer.byteLength(seeded) > MAX_STATE_BYTES) throw new Error('seed_too_large');
+      if (out.status !== 200 || !seeded) throw new AppError(500, 'seed_failed', 'The first-time data could not be created.');
+      if (Buffer.byteLength(seeded) > MAX_STATE_BYTES) throw new AppError(500, 'seed_failed', 'The first-time data is too large to store.');
       await compareAndSet(seeded, cur.version); // loses harmlessly if another instance seeded first
+      seededNow = true;
     });
+    return seededNow;
+  }
+
+  /** Same load-or-seed path as the first /api/auth/me call. Returns { loaded, seeded, stage, code }. */
+  async function deepCheck() {
+    const d = { loaded: false, seeded: false, stage: 'redis', code: null };
+    try {
+      await redis.command(['PING']);
+      d.stage = 'crypto';
+      if (!cryptoReady()) { d.code = 'crypto_unavailable'; return d; }
+      d.stage = 'load';
+      let cur = await load(null);
+      if (cur.state === null) {
+        d.stage = 'seed';
+        d.seeded = await seedIfEmpty();
+        d.stage = 'load';
+        cur = await load(null);
+        if (cur.state === null) { d.code = 'seed_failed'; return d; }
+      }
+      d.stage = 'parse';
+      const parsed = JSON.parse(cur.state);
+      if (!parsed || typeof parsed !== 'object') { d.code = 'state_load_failed'; return d; }
+      d.stage = 'request';
+      const ctx = { local: shim(new Map([[store.STATE_KEY, cur.state]])), session: shim(new Map()), config };
+      const out = await als.run(ctx, () => store.request('GET', '/api/auth/me'));
+      if (out.status !== 401 && out.status !== 200) { d.code = 'internal_error'; return d; }
+      d.stage = 'done';
+      d.loaded = true;
+    } catch (e) {
+      console.error('deep health check failed at', d.stage, e && e.stack || e);
+      d.code = e instanceof AppError ? e.code : e instanceof RedisError ? 'redis_error' : (d.stage === 'parse' ? 'state_load_failed' : 'internal_error');
+    }
+    return d;
   }
 
   async function attempt(req, res, method, target, body, token) {
@@ -425,11 +478,12 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
     };
 
     const out = await als.run(ctx, () => store.request(method, target, body));
+    if (out.status === 500 && out.data && !out.data.code) out.data = { ...out.data, code: 'internal_error' };
 
     const after = stateMap.get(store.STATE_KEY);
     const changed = after !== loaded.state;
     if (changed && Buffer.byteLength(after) > MAX_STATE_BYTES) {
-      return { status: 507, data: { error: 'Changes could not be saved: shared storage is full.' } };
+      return { status: 507, data: { error: 'Changes could not be saved: shared storage is full.', code: 'state_too_large' } };
     }
 
     const headers = {};
@@ -462,7 +516,7 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
       const path = url.pathname.replace(/\/+$/, '') || '/';
 
       if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(method)) {
-        return send(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET, POST, PATCH, DELETE' });
+        return send(res, 405, { error: 'Method not allowed.', code: 'bad_request' }, { Allow: 'GET, POST, PATCH, DELETE' });
       }
       if (method === 'GET' && path === '/api/health') {
         if (!redis) return send(res, 200, { ok: true, shared: false, storage: 'none', hint: storageHint(env) });
@@ -473,18 +527,20 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
         } catch (e) {
           out.reachable = false;
           out.error = e instanceof RedisError ? e.message : 'redis_error';
+          out.code = 'redis_error';
         }
+        if (out.reachable && url.searchParams.get('deep') === '1') out.deep = await deepCheck();
         return send(res, 200, out);
       }
-      if (!redis) return send(res, 503, { error: 'shared_storage_not_configured' });
-      if (!path.startsWith('/api/')) return send(res, 404, { error: 'Not found.' });
+      if (!redis) return send(res, 503, { error: 'shared_storage_not_configured', code: 'not_configured' });
+      if (!path.startsWith('/api/')) return send(res, 404, { error: 'Not found.', code: 'not_found' });
 
       if (method === 'GET' && path === '/api/version') {
         const v = await redis.command(['GET', VERSION_KEY]);
         return send(res, 200, { version: v === null ? 0 : Number(v) });
       }
       if (method !== 'GET' && String(req.headers['x-requested-with'] || '') !== 'occuaid') {
-        return send(res, 403, { error: 'Missing X-Requested-With header.' });
+        return send(res, 403, { error: 'Missing X-Requested-With header.', code: 'bad_request' });
       }
 
       let body;
@@ -506,15 +562,19 @@ function createHandler({ env = process.env, fetchImpl = globalThis.fetch } = {})
         }
         return send(res, r.status, r.data, r.headers);
       }
-      return send(res, 503, { error: 'The system is busy. Please try again in a moment.' }, { 'Retry-After': '1' });
+      return send(res, 503, { error: 'The system is busy. Please try again in a moment.', code: 'busy' }, { 'Retry-After': '1' });
     } catch (e) {
-      if (e instanceof BodyError) return send(res, e.status, { error: e.message });
-      if (e instanceof RedisError) {
-        console.error('shared storage error:', e.message);
-        return send(res, 503, { error: 'shared_storage_unavailable' });
+      if (e instanceof BodyError) return send(res, e.status, { error: e.message, code: 'bad_request' });
+      if (e instanceof AppError) {
+        console.error('shared handler error:', e.code, e.stack);
+        return send(res, e.status, { error: e.message, code: e.code });
       }
-      console.error('shared handler error:', e && e.message);
-      return send(res, 500, { error: 'Server error.' });
+      if (e instanceof RedisError) {
+        console.error('shared storage error:', e.stack);
+        return send(res, 503, { error: 'shared_storage_unavailable', code: 'redis_error' });
+      }
+      console.error('shared handler error:', e && e.stack || e);
+      return send(res, 500, { error: 'Server error.', code: 'internal_error' });
     }
   }
   return handler;

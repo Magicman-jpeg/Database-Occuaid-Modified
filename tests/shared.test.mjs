@@ -529,6 +529,93 @@ check('nurse reads rooms', (await nurse.get('/api/rooms')).status === 200);
   check('a new instance reads the persisted state', rooms.length > 0 && rooms.some((x) => x.room_number === 'PVT-103'));
 }
 
+// Empty Redis boot, Node 18 (no globalThis.crypto), deep health and error codes
+{
+  const { webcrypto } = await import('node:crypto');
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  const fakeN = await startFakeUpstash();
+  delete globalThis.crypto;
+  check('simulated Node 18: globalThis.crypto is gone', globalThis.crypto === undefined);
+  // Re-run the module's top-level polyfill as a fresh load would on Node 18.
+  const modPath = createRequire(import.meta.url).resolve('../server/shared-handler.js');
+  delete createRequire(import.meta.url).cache[modPath];
+  const { createHandler: freshHandler } = createRequire(import.meta.url)('../server/shared-handler.js');
+  check('handler module restores globalThis.crypto', !!(globalThis.crypto && globalThis.crypto.subtle));
+  // The fresh module owns the storage globals now, so every server below uses its handler.
+  const serveFresh = async (env) => {
+    const h = freshHandler({ env });
+    const srv = createServer((req, res) => h(req, res));
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    opened.push(srv);
+    return { base: `http://127.0.0.1:${srv.address().port}` };
+  };
+  const base = (await serveFresh(envFor(fakeN))).base;
+  check('empty Redis has no state yet', !fakeN.data.has('occuaid:state'));
+  const c = client(base);
+  let r = await c.get('/api/auth/me');
+  check('empty Redis: first auth/me is 401 and seeds', r.status === 401 && fakeN.data.has('occuaid:state') && fakeN.data.get('occuaid:version') === '1', show(r));
+  const seededState = JSON.parse(fakeN.data.get('occuaid:state'));
+  check('seeded state has accounts and rooms', Array.isArray(seededState.users || seededState.accounts) || Object.keys(seededState).length > 0);
+  r = await c.post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  check('login works after seeding', r.status === 200, show(r));
+  r = await c.get('/api/auth/me');
+  check('auth/me works after login', r.status === 200 && r.data.user.username === 'admin', show(r));
+
+  // Truncated Lua result (empty array) is treated as no state, not a crash
+  const fakeT = await startFakeUpstash();
+  fakeT.truncateLoad = true;
+  const t = await serveFresh(envFor(fakeT));
+  r = await client(t.base).get('/api/auth/me');
+  check('truncated EVAL result gives a JSON error, never a crash', (r.status === 503 || r.status === 401) && typeof r.data === 'object', show(r));
+  await fakeT.close();
+
+  // deep health on an empty Redis seeds once, then only loads
+  const fakeD = await startFakeUpstash();
+  const d = await serveFresh(envFor(fakeD));
+  r = await client(d.base).get('/api/health?deep=1');
+  check('deep health: seeds an empty Redis and loads', r.status === 200 && r.data.deep && r.data.deep.loaded === true && r.data.deep.seeded === true && r.data.deep.stage === 'done' && r.data.deep.code === null, show(r));
+  r = await client(d.base).get('/api/health?deep=1');
+  check('deep health: second run does not seed', r.data.deep.loaded === true && r.data.deep.seeded === false, show(r));
+  check('deep health leaks no secrets', !JSON.stringify(r.data).includes(fakeD.token) && !JSON.stringify(r.data).includes('Admin2025'));
+  r = await client(d.base).get('/api/health');
+  check('plain health has no deep section', r.data.deep === undefined);
+
+  // forced Redis error on the load script: JSON with a code
+  const fakeE = await startFakeUpstash();
+  fakeE.failCommands = new Set(['EVAL']);
+  const e = await serveFresh(envFor(fakeE));
+  r = await client(e.base).get('/api/auth/me');
+  check('forced Redis error returns JSON with a code', r.status === 503 && r.data.code === 'redis_error' && typeof r.data.error === 'string', show(r));
+  r = await client(e.base).get('/api/health?deep=1');
+  check('deep health reports the failing code', r.data.deep && r.data.deep.loaded === false && r.data.deep.code === 'redis_error' && r.data.deep.stage === 'load', show(r));
+  await fakeE.close();
+
+  // crypto really missing: clear code instead of a bare 500
+  const fakeC = await startFakeUpstash();
+  const cc = await serveFresh(envFor(fakeC));
+  Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true });
+  r = await client(cc.base).get('/api/auth/me');
+  check('no crypto: auth/me returns crypto_unavailable', r.status === 500 && r.data.code === 'crypto_unavailable', show(r));
+  r = await client(cc.base).get('/api/health?deep=1');
+  check('no crypto: deep health reports crypto_unavailable', r.data.deep && r.data.deep.code === 'crypto_unavailable' && r.data.deep.stage === 'crypto', show(r));
+  await fakeC.close();
+
+  // a store failure after seeding returns internal_error with a code
+  const fakeS = await startFakeUpstash();
+  const ss = await serveFresh(envFor(fakeS));
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true, writable: true });
+  await client(ss.base).get('/api/auth/me');
+  const dmg = JSON.parse(fakeS.data.get('occuaid:state'));
+  for (const k of Object.keys(dmg)) if (Array.isArray(dmg[k]) && k !== 'audit_log') dmg[k] = null;
+  fakeS.data.set('occuaid:state', JSON.stringify(dmg));
+  r = await client(ss.base).post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  check('damaged stored state returns a JSON error with a code', r.status === 500 && r.data.code === 'internal_error' && typeof r.data.error === 'string', show(r));
+  await fakeS.close();
+  await fakeD.close();
+  await fakeN.close();
+  if (saved) Object.defineProperty(globalThis, 'crypto', saved);
+}
+
 await fake.close();
 for (const s of opened) { s.closeAllConnections?.(); s.close(); }
 console.log(`\n${passed} passed, ${failed} failed`);

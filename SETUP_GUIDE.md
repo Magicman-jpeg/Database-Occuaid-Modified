@@ -181,6 +181,7 @@ Both buttons are hidden when the system is not in demo mode.
 | `503 shared_storage_not_configured` | Upstash is not connected to this deployment. Do section 5 and redeploy. |
 | `/api/health` shows `{"ok":true,"shared":false,"storage":"none"}` | The site cannot see any storage setting. Read the `hint` line on that page. If it says none were found, connect a database (section 5, steps 3 to 7), make sure this project is ticked, then **redeploy** (step 8). If it lists names, the database is connected but the values are not usable. Disconnect it and connect again, then redeploy. |
 | `/api/health` says `shared:false` after connecting | The settings were added after the last deployment. Redeploy, and check that all three environments were ticked. |
+| "Cannot load Occuaid" in shared mode | Open `/api/health?deep=1` on your site and read the `deep` part. It shows the step that failed and a `code`. `crypto_unavailable` or `internal_error`: in Vercel open Settings, then General, then Node.js Version, choose 22.x, save, and redeploy. `redis_error`: Upstash is not reachable, so check the Storage tab and redeploy. `seed_failed` or `state_load_failed`: send the code to the developer. |
 | Another device does not update | In shared mode, a visible tab checks every 4 seconds, and every 30 seconds after 2 minutes of no activity. Click anywhere to wake it. In `--lan` mode the refresh is every 15 seconds. |
 | The browser shows old behavior after an update | Reload with Ctrl+Shift+R. |
 

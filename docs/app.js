@@ -463,7 +463,7 @@ async function boot() {
     renderLogin();
   } else {
     appEl.innerHTML = `<main id="main-content" class="auth-wrap"><section class="auth-card"><h1>Cannot load Occuaid</h1>
-      <p class="page-intro">${esc(errMsg(r))}</p><button type="button" class="button button--primary" id="boot-retry">Try again</button></section></main>`;
+      <p class="page-intro">${esc(errMsg(r))}</p>${r.data && r.data.code ? `<p class="page-intro">Error code: ${esc(r.data.code)}. Open /api/health?deep=1 on this site for details.</p>` : ''}<button type="button" class="button button--primary" id="boot-retry">Try again</button></section></main>`;
     $('#boot-retry').addEventListener('click', boot);
   }
 }
