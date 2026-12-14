@@ -3,7 +3,7 @@
 
 Standard library only: the .docx is hand-written OOXML inside a zip.
 Table I "Actual Result" values are read from docs/paper/test-results.txt,
-the real output of tests/run-php-tests.sh and node tests/store.test.mjs.
+the real output of tests/run-php-tests.sh, node tests/store.test.mjs and node tests/shared.test.mjs.
 
 Run:  python3 docs/paper/build_paper.py
 """
@@ -35,15 +35,18 @@ ABSTRACT = (
     "nurses assign a room first and then a bed, and administrative officers manage rooms. Each registration records a three-state condition (stable, contagious or infectious, critical), and placement rules block "
     "an action, such as a wrong-sex ward, an adult ward for a stable patient aged 18 or younger, a pediatric ward for an older patient or a room type that the condition does not allow, while a move asks the nurse to reassess the condition first. Registration warns when a patient with the same name and date of birth exists and asks whether to reuse that patient's ID or create a separate patient. "
     "The interface follows a calm clinical design system with role-aware navigation, room cards that show bed squares and amenity and status chips, "
-    "a sign-in lockout countdown and a per-patient admission history. The deployed site is a static JavaScript application in which an "
-    "in-browser data layer keeps data in localStorage and starts blank with 32 rooms and 68 beds and no patients, with an optional Load Simulated Data button that adds a sample of 19 patients, so data is per browser and sign-in is not real security. The same "
-    "routes and rules are also implemented in a PHP 8.4 and PDO backend with a nine-table schema for MySQL 8 and SQLite. "
-    "The PHP backend was tested on SQLite only; the MySQL schema was never executed. Six HTTP suites and two PHP scripts with 699 checks were run against the PHP backend, "
-    "and 601 checks were run against the in-browser data layer; all 1300 passed. A scripted headless-browser run of 211 checks passed in three modes. "
+    "a sign-in lockout countdown and a per-patient admission history. The browser application is static JavaScript in which an "
+    "in-browser data layer keeps data in localStorage and starts blank with 32 rooms and 68 beds and no patients, with an optional Load Simulated Data button that adds a sample of 19 patients. "
+    "The same routes and rules run in three modes. In the per-browser store mode, used on GitHub Pages, data stays in one browser and sign-in is not real security. "
+    "In shared mode on Vercel, the same rule engine runs in a Node.js serverless function with the state in Redis, so several devices see one copy, "
+    "and a compare-and-set write with replay keeps two devices from taking the same bed. A PHP 8.4 and PDO backend with a nine-table schema for MySQL 8 and SQLite is the reference implementation. "
+    "The PHP backend was tested on SQLite only; the MySQL schema was never executed. The shared function was tested against fake Redis servers only, and the live deployment was not tested. "
+    "Six HTTP suites and two PHP scripts with 699 checks were run against the PHP backend, "
+    "601 checks against the in-browser data layer and 144 against the shared function; all 1444 passed. "
     "User acceptance testing has not been conducted."
 )
 KEYWORDS = ("hospital room management, bed allocation, role-based access, placement history, PHP, "
-            "SQLite, MySQL, JavaScript, localStorage")
+            "SQLite, MySQL, JavaScript, localStorage, Redis, serverless")
 
 
 def load_results():
@@ -151,6 +154,12 @@ def table_rows(res):
         ("T55", "Forged patient id", "validation: existing_patient_id of another patient", "422", "validation", "forged existing_patient_id of an unrelated patient is rejected (422), that patient is untouched"),
         ("T56", "Separate new patient", "validation: Register as a New Patient", "New ID, no merge", "validation", "Register as a New Patient with every field identical: a separate record, no merge or overwrite"),
         ("T57", "Ward rename migrated", "policy: old database with old ward names", "Renamed, ids and beds kept", "policy", "rename keeps ids, ward_kind keys, room numbers, capacities, amenities, maintenance flags, beds and placements"),
+        ("T58", "Bed race on shared storage", "shared: two devices assign one bed at the same time", "Exactly one assignment wins", "shared", "bed race: exactly one assignment wins"),
+        ("T59", "Consistent read", "shared: state and version loaded for a request", "One atomic EVAL, never two GETs", "shared", "state and version are read in one atomic EVAL, never two GETs"),
+        ("T60", "Prefixed storage variables", "shared: STORAGE_KV_REST_API_* set", "Detected as the storage", "shared", "prefixed STORAGE_KV_REST_API_* is detected"),
+        ("T61", "Node 18 crypto", "shared: globalThis.crypto removed, handler loaded", "Web Crypto restored", "shared", "handler module restores globalThis.crypto"),
+        ("T62", "Rewrite routing", "shared: request rewritten to /api/handler?__path=auth/me", "Routed to auth/me", "shared", "route: rewritten __path=auth/me"),
+        ("T63", "Request header check", "shared: POST without X-Requested-With", "403", "shared", "POST without X-Requested-With is 403"),
         ("T40", "Blank default", "demo-seed: fresh database", "No patients, no maintenance", "demo-seed", "fresh database: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance"),
     ]
     rows = []
@@ -165,7 +174,7 @@ def count_checks(res):
 
 def build_content(res):
     total, passed = count_checks(res)
-    assert total == 1300, "expected 76 policy and demo-reset + 133 + 73 + 263 + 64 + 23 + 67 PHP checks and 601 store checks"
+    assert total == 1444, "expected 76 policy and demo-reset + 133 + 73 + 263 + 64 + 23 + 67 PHP checks, 601 store checks and 144 shared checks"
     rows = table_rows(res)
     B = []  # blocks
     h1 = lambda t: B.append(("h1", t))
@@ -186,8 +195,9 @@ def build_content(res):
       "calm, scannable browser view of capacity at a glance.")
     p("The design parameters of the system are JavaScript, HTML and CSS for the browser application, PHP 8.4 with PDO for the "
       "backend, MySQL 8 as the primary database, and SQLite for local development and tests. Allocation is room-first: the nurse picks a room, then a bed in that room. "
-      "The deployed site is a single static application. An in-browser data layer provides the same routes and rules as the PHP backend, so the site "
-      "needs no server. The static site starts blank, with the rooms and the three staff accounts but no patients, and a button loads a simulated sample when a demonstration needs one. Only the PHP backend on SQLite and the in-browser data layer were executed and tested for this paper.")
+      "The browser application is static, and an in-browser data layer provides the same routes and rules as the PHP backend, so it can run with no server. "
+      "On Vercel the same rule engine also runs in a Node.js function with its state in Redis, so that several devices share one copy of the data. The system starts blank, with the rooms and the three staff accounts but no patients, and a button loads a simulated sample when a demonstration needs one. "
+      "The PHP backend on SQLite, the in-browser data layer and the shared function against fake Redis servers were executed and tested for this paper. The MySQL schema and the live deployments were not.")
 
     h1("II. BACKGROUND")
     p("A room in Occuaid belongs to a room type: ICU Single, ICU Three-Bed, Isolation, Private, Semi-Private, or one of four wards "
@@ -217,7 +227,7 @@ def build_content(res):
       "through the PDO extension, which provides one interface for several database drivers and supports prepared "
       "statements [7]; the PHP backend uses it for both SQLite and MySQL. An earlier implementation of the same API used Express, a minimal web framework for Node.js [8]. "
       "Express was replaced and is no longer part of the project. Node.js, a platform that runs JavaScript outside the "
-      "browser [9], is still used as the runtime for the test scripts (node tests/*.mjs). In api mode the browser application calls the backend with the Fetch API [10].")
+      "browser [9], is the runtime of the test scripts (node tests/*.mjs) and of the Vercel function that serves shared mode. The browser application calls the backend, in api and shared mode, with the Fetch API [10].")
 
     h1("IV. METHODOLOGY")
     h2("A. Database Design")
@@ -239,20 +249,30 @@ def build_content(res):
       "The MySQL schema, its generated columns, FOR UPDATE row locks and GET_LOCK were never executed, because no MySQL server was available. All automated checks ran on SQLite.")
 
     h2("B. Architecture Design")
-    p("Occuaid has a client tier, a data-layer tier and a storage tier (Fig. 2). The browser application in docs/ is plain HTML, CSS and JavaScript "
-      "(index.html, app.js, style.css, config.js and store.js) with no build step. It is the only thing that is deployed. "
-      "GitHub Pages serves it from the main branch folder /docs, and Vercel serves it with outputDirectory set to docs in vercel.json. The Vercel project is static only and has no serverless functions.")
-    B.append(("fig", "Fig. 2.", "System hierarchy of Occuaid.", "arch"))
-    p("The deployed site uses store mode, set in docs/config.js. In this mode docs/store.js is an in-browser backend with the same routes, role checks, "
-      "validation and placement rules as the PHP API. It keeps shared data in localStorage and the signed-in session in sessionStorage [13], so each tab has its own login. "
-      "The PHP backend in php/ (auth.php, bootstrap.php, db.php, http.php, index.php, patients.php, rooms.php, allocation.php and validation.php) is optional. "
-      "php -S localhost:8000 php/router.php serves docs/ together with the API, and the router answers /config.js with api mode so that the same screens call the PHP API. "
+    p("Occuaid has a client tier, a data-layer tier and a storage tier, and the data-layer and storage tiers exist in three modes (Fig. 2). "
+      "The browser application in docs/ is plain HTML, CSS and JavaScript (index.html, app.js, style.css, config.js and store.js) with no build step. "
+      "docs/config.js selects store mode or api mode, and in store mode the application asks GET /api/health at start whether a shared function answers. "
+      "GitHub Pages serves docs/ from the main branch, and Vercel serves it with outputDirectory set to docs in vercel.json.")
+    B.append(("fig", "Fig. 2.", "System architecture of Occuaid: client, three data-layer modes and storage.", "arch"))
+    p("Per-browser store mode. docs/store.js is an in-browser backend with the same routes, role checks, "
+      "validation and placement rules as the PHP API. It keeps data in localStorage and the signed-in session in sessionStorage [13], so each tab has its own login. "
+      "This is the mode on GitHub Pages, and on Vercel before storage is connected. Data lives in one browser on one device.")
+    p("Shared mode on Vercel. Vercel's free plan cannot run PHP, so online the same rule engine, docs/store.js, runs on the server in a Node.js function [9]. "
+      "A rewrite in vercel.json sends every /api/* request to api/handler.js with the original path in a __path query value, and api/handler.js calls server/shared-handler.js. "
+      "The handler gives docs/store.js a per-request in-memory copy of localStorage and sessionStorage, loads the state from Redis, runs the request, and writes the state back if it changed. "
+      "The state is one JSON value in Upstash Redis, reached over its REST interface; for other Redis URLs the handler has a small built-in RESP client over TCP. "
+      "The storage variables are found under any prefix (KV_REST_API_*, *_REDIS_REST_*, *REDIS_URL and *KV_URL). "
+      "Older Node versions have no global Web Crypto, which the password hashing of docs/store.js needs, so the handler supplies it. "
+      "GET /api/health reports whether storage is configured and reachable, GET /api/health?deep=1 also loads the state and checks the crypto support, and neither returns a secret. Errors carry a code. "
+      "While the browser has no storage configured it stays in store mode, and once it is configured the application switches to shared mode on its own and shows a Shared across devices note. Cache revalidation headers and versioned asset URLs make a new deployment reach the browsers.")
+    p("PHP backend, the reference. The PHP backend in php/ (auth.php, bootstrap.php, db.php, http.php, index.php, patients.php, rooms.php, allocation.php and validation.php) implements the same API on PDO with MySQL 8 or SQLite. "
+      "php -S with php/router.php serves docs/ together with the API, and the router answers /config.js with api mode. "
       "index.php holds one route table in which every route lists the roles allowed to call it, and the dispatcher checks the role before the handler runs. "
-      "Sessions in the PHP backend use an HttpOnly cookie, and requests that change data need an X-Requested-With header and a JSON body. "
-      "The production site is https://my-minikit-app-vert.vercel.app and a second copy is at https://magicman-jpeg.github.io/Database-Occuaid-Modified/. Neither deployment was tested for this paper.")
-    p("The static deployment has three limits. Data lives in one browser on one device and is not shared between people or computers. "
-      "Sign-in runs in the browser, and the accounts, password hashes and role checks can be read or edited with the developer tools, so it separates roles for testing and training and is not real security. "
-      "Real patient data must not be entered.")
+      "The launchers start-occuaid.sh, run_occuaid.sh and start-occuaid.bat check for PHP and pdo_sqlite, pick the first free port from 8000, set OCCUAID_ENV=demo and a local database file, start php -S with the router and open the browser. "
+      "With the --lan option the server listens on all interfaces, so devices on the same Wi-Fi share one PHP server.")
+    p("The production site is https://my-minikit-app-vert.vercel.app and a second copy is at https://magicman-jpeg.github.io/Database-Occuaid-Modified/. Neither deployment was tested for this paper. "
+      "PHP is not run on Vercel. The static GitHub Pages site stays per browser, so its data is not shared between people or computers, and its sign-in runs in the browser, where the accounts, hashes and role checks can be read or edited with the developer tools. "
+      "That sign-in separates roles for testing and training and is not real security. Real patient data must not be entered in store mode.")
 
     h2("C. Interface Design")
     p("The interface follows a written design system (DESIGN.md) for a calm clinical look, with scanability and precision preferred over decoration. Status is never shown by color alone: every status carries an icon and a text label. "
@@ -296,12 +316,30 @@ def build_content(res):
       "failures older than 15 minutes are ignored. The gated reset (POST /api/admin/reset-demo) clears patients, admissions and placements and keeps rooms, beds, maintenance flags and users, and the load route (POST /api/demo/load-sample) adds the optional sample when no patient exists. "
       "Read endpoints give the summary, room types, rooms, beds, patients, admissions and placements.")
 
+    h2("E. Synchronization and Concurrency")
+    p("In shared mode every change goes through one version counter. Each request loads the state and the version together in one atomic Redis script, because two separate reads could straddle another write. "
+      "A request that changes the state writes it back with a compare-and-set script that stores the new state only if the version is still the one that was read, and then increments the version. "
+      "If another device wrote first, the compare-and-set fails and the whole request is replayed on the fresh state, up to six times, and then answered with 503 and the code busy. "
+      "Because the placement rules run again on the fresh state, the second of two simultaneous assignments to one bed finds the bed taken and is refused, so a bed cannot be double-booked. "
+      "The PHP backend gets the same guarantee from a transaction with a lock and from the unique indexes described above. "
+      "A state larger than about 700 KB is refused with 507, to stay below the request size limit of the Upstash free plan. "
+      "The browser asks GET /api/version every 4 seconds while the page is visible, every 30 seconds after 2 minutes without input, and not at all while the page is hidden, and it asks again when the window gets focus or becomes visible. "
+      "When the number has changed, the open view is refreshed.")
+    h2("F. Security Design")
+    p("Passwords are stored as hashes, with a salt in the in-browser and shared modes and with password_hash in the PHP backend. SQL statements in the PHP backend are prepared, and the browser application escapes every stored value before it writes it into a page. "
+      "Every route has a role allow-list that is checked before the handler runs: a missing session is 401 and a wrong role is 403. "
+      "In the PHP backend and in shared mode the session is an HttpOnly cookie. In shared mode it is named occuaid_sid and is SameSite=Lax, and Secure when the request came over https. "
+      "Its token is random and is kept in Redis with an expiry of 8 hours. Requests that change data must carry an X-Requested-With: occuaid header, and a request without it gets 403. "
+      "The sign-in lockout counters are part of the shared state, so a lock set from one device holds on every other device. "
+      "vercel.json adds the security headers X-Content-Type-Options, X-Frame-Options, Referrer-Policy and Permissions-Policy. "
+      "The health routes list only the names of storage variables and never their values, and error messages never contain the Redis token.")
+
     h1("V. EVALUATION METHOD")
-    p("The evaluation covers what was actually run. The PHP backend was tested on SQLite only. The deployed in-browser data layer was tested in Node.js. "
-      "The browser interface was checked with a scripted headless-browser run (tests/e2e.browser.cjs) against the static site at a root path and under a sub-path, and against the PHP backend on SQLite. The MySQL schema and the Vercel and GitHub Pages deployments were not tested. The test levels "
+    p("The evaluation covers what was actually run. The PHP backend was tested on SQLite only. The in-browser data layer and the shared function were tested in Node.js, the shared function against fake Redis servers. "
+      "The browser interface was checked with a scripted headless-browser run (tests/e2e.browser.cjs) against the static site at a root path and under a sub-path, and against the PHP backend on SQLite. The MySQL schema, the real Upstash service and the live Vercel and GitHub Pages deployments were not tested. The test levels "
       "used here (static checks, integration tests and a policy script) follow the usual categories and levels of software testing [14], [15].")
     h2("A. Unit Testing")
-    p("Testing follows the general guidance on software testing in [14]. Every PHP file in php/, api/ and tests/ is checked for syntax errors with php -l before any suite starts. "
+    p("Testing follows the general guidance on software testing in [14]. Every PHP file in php/, deploy/vercel-php/ and tests/ is checked for syntax errors with php -l before any suite starts. "
       "The script tests/policy.test.php checks the account seeding and the database configuration rules (for example that MySQL seeds no users unless a password or opt-in is set). "
       "No separate unit test framework was used. Database constraints and placement rules are exercised through the API suites below.")
     h2("B. Integration Testing")
@@ -313,8 +351,12 @@ def build_content(res):
     h2("C. System Testing")
     p("The script tests/run-php-tests.sh lints the PHP files, runs the policy script, creates a throwaway SQLite database for each suite with tests/prepare-db.php, starts php -S with php/router.php on each one, "
       "and runs the six suites, plus tests/demo-reset.test.php for the transactional reset. The in-browser data layer is tested separately with node tests/store.test.mjs, which runs the same kinds of checks against docs/store.js. "
-      "Both outputs are recorded in docs/paper/test-results.txt. The suites have 133, 73, 263, 64, 23 and 67 checks, the policy and demo reset scripts have 76 together, and the store suite has 601. "
-      "The script tests/e2e.browser.cjs drives headless Chromium through four scenarios: the blank start, admitting, assigning and resetting with each role then seeing zero occupied beds, loading the simulated data as a non-admin role and resetting again, and a regression pass over the lockout countdown, registration validation, duplicate detection, placement blocks, room-first selection, move, discharge, room sorting, duplicate room numbers and the occupied-room guards, plus a second-tab check after a reset, the pediatric ward rule, the duplicate patient step and the card position for each role. It made 164 checks and all passed with the static site at a root path, with the static site under a sub-path, and against the PHP backend with OCCUAID_ENV=demo on SQLite. Its output is not part of Table I.")
+      "The shared function is tested with node tests/shared.test.mjs, which loads server/shared-handler.js and runs it against a fake Upstash REST server and a fake RESP server on a local port, so no real Redis is used. "
+      "It covers storage detection under prefixed names and Redis URLs, health and deep health without secrets, routing through __path, error codes, cookie flags and sessions, lockout across instances, the role checks, atomic reads, the compare-and-set race with exactly one winner, the Node 18 crypto case and damaged or oversized state. "
+      "All three outputs are recorded in docs/paper/test-results.txt. The suites have 133, 73, 263, 64, 23 and 67 checks, the policy and demo reset scripts have 76 together, the store suite has 601 and the shared suite has 144. "
+      "The script tests/e2e.browser.cjs drives headless Chromium through four scenarios: the blank start, admitting, assigning and resetting with each role then seeing zero occupied beds, loading the simulated data as a non-admin role and resetting again, and a regression pass over the lockout countdown, registration validation, duplicate detection, placement blocks, room-first selection, move, discharge, room sorting, duplicate room numbers and the occupied-room guards, plus a second-tab check after a reset, the pediatric ward rule, the duplicate patient step and the card position for each role. The repository records 211 checks per mode, passing with the static site at a root path, with the static site under a sub-path, and against the PHP backend with OCCUAID_ENV=demo on SQLite. "
+      "The script also has a shared mode that runs against tests/shared-server.mjs, a Node wrapper around the shared function with a fake Redis, and adds a group with two separate browser contexts standing for two devices: a bed assigned on one appears as taken on the other, and a maintenance toggle on a third appears on the first, each within 6 seconds, and a fallback check without storage. "
+      "The browser script was not run again for this paper, and its output is not part of Table I.")
     h2("D. User Acceptance Testing")
     p("User acceptance testing has not been conducted. It is left as future work with hospital staff or a "
       "representative group of users.")
@@ -328,17 +370,23 @@ def build_content(res):
       "In placement, the room-first rule (T11) and the hard blocks (T12, T13) held, and the contagion, critical-care and wrong-sex ward cases were each refused as hard blocks (T14 to T16), an exact-code confirmation was accepted where a warning applied (T17). The removed warning code was not produced (T29). A registration with no condition, or with Stable and a flag, was rejected (T41, T42). A pediatric ward was open on the 18th birthday and closed on the 19th (T43, T44), and a stable minor was refused the adult ward and offered only the own pediatric ward (T52, T53). A move without a condition gave 422, a reassessed move to a forbidden room gave 409, and a reassessed move to an allowed room kept the admission and recorded the condition on the new placement (T45 to T48). "
       "A move kept the history without adding an admission (T18, T19), and discharge time was recorded in Asia/Manila time (T20). A same-name, same-birth-date registration was answered with the duplicate warning (T9), reusing the existing patient kept the ID and added an admission (T54), a forged patient id was refused (T55), and a new patient with identical details was created as a separate record (T56). Of two simultaneous assignments to one bed, exactly one succeeded in each of five rounds (T21). "
       "The lockout, its countdown, room sorting and room number uniqueness held (T30 to T33). The reset was refused for other roles and outside a demo environment (T34, T35), "
-      "a fresh database was blank (T40), the loaded sample had two admissions for the readmitted patient and valid placements (T36, T37), and a reset cleared it back to blank (T38). The in-browser store seeds 32 rooms and 68 beds (T39). A four-bed or two-bed room under maintenance counted as one room (T49), an old database gained the placement condition columns without losing rows (T50), the administrator role carried its new label under the same key (T51), and the renamed pediatric ward types kept their ids, rooms, beds and placements (T57).")
+      "a fresh database was blank (T40), the loaded sample had two admissions for the readmitted patient and valid placements (T36, T37), and a reset cleared it back to blank (T38). The in-browser store seeds 32 rooms and 68 beds (T39). A four-bed or two-bed room under maintenance counted as one room (T49), an old database gained the placement condition columns without losing rows (T50), the administrator role carried its new label under the same key (T51), and the renamed pediatric ward types kept their ids, rooms, beds and placements (T57). "
+      "In the shared function, two devices assigning the same bed at once gave exactly one winner (T58), the state and its version were read in one atomic call (T59), storage variables with a prefix were detected (T60), "
+      "a server without the Web Crypto global got it back from the handler (T61), a request rewritten to __path reached the right route (T62), and a write without the X-Requested-With header was refused with 403 (T63). These rows come from the fake Redis servers.")
     p("Limitations: the PHP tests ran on a local PHP server with SQLite, and the MySQL schema was never executed. Response times were not "
-      "measured, and the browser script ran on a single desktop browser engine only. In the deployed site data lives per browser and is not shared across devices, and client-side login is not real security.")
+      "measured, and the browser script ran on a single desktop browser engine only. "
+      "The shared function was tested against fake Upstash REST and RESP servers only, so the real Upstash service was not exercised, and the live Vercel deployment was not tested from the build environment. "
+      "PHP is not run on Vercel, so the PHP backend and the shared function are two implementations of one API that are tested separately. "
+      "GitHub Pages is static and keeps data per browser, and store-mode login is not real security. The free tiers of Vercel and Upstash have quotas on requests, function time and request size, "
+      "and the 4 second polling of each open session uses part of them, which was not measured.")
 
     h1("VII. CONCLUSION")
-    p("Occuaid combines a nine-table relational schema, a PHP backend, and a static browser application with an in-browser data layer to manage rooms, beds and patient placement for three roles. "
-      "All %d table-recorded checks passed: 699 on the PHP backend and its scripts on SQLite and 601 on the in-browser data layer, and the 211 browser checks passed in each of three modes. "
+    p("Occuaid combines a nine-table relational schema, a PHP backend, and a browser application that runs in three modes to manage rooms, beds and patient placement for three roles: the PHP backend, shared mode on Vercel with a Node.js function and Redis, and a per-browser store mode. "
+      "All %d table-recorded checks passed: 699 on the PHP backend and its scripts on SQLite, 601 on the in-browser data layer and 144 on the shared function against fake Redis servers. "
       "The checks include login, lockout and role rules, room-first assignment, hard blocks and warn-then-confirm placement, placement history, the blank default, the optional sample, the gated clearing reset and room administration. "
-      "The MySQL schema was never run, and the deployed sites were not tested." % total)
-    p("Future work includes running the PHP backend on MySQL 8, hosting it so that data is shared between users and sign-in is enforced on a server, "
-      "automated testing of the browser interface and the deployments, and user acceptance testing.")
+      "The MySQL schema was never run, Upstash was tested only against fakes, and the live deployments were not tested. GitHub Pages stays per browser." % total)
+    p("Future work includes running the PHP backend on MySQL 8, testing the shared function against a real Upstash database and the live deployment, "
+      "measuring response times and free-tier use, and user acceptance testing.")
 
     refs = [
         "J.-N. Kim and I.-H. Oh, \"Optimizing hospital bed capacity and resource allocation using inflow and outflow indices for effective healthcare management,\" INQUIRY: J. Health Care Org., Provision, Financing, vol. 61, 2024, doi: 10.1177/00469580241304244.",
@@ -381,11 +429,12 @@ FIGS = {
     ],
     "arch": [
         [("CLIENT: Browser application in docs/ (index.html, app.js, style.css, config.js, store.js)", 2)],
-        [("config.js selects the mode", 2)],
-        [("store mode (deployed): docs/store.js, same routes and rules, in the browser", 1), ("api mode (local): fetch /api/* to the PHP backend", 1)],
-        [("localStorage (data), sessionStorage (session)", 1), ("PHP 8.4 + PDO: php/index.php route table with role allow-list, auth, rooms, patients, allocation, validation", 1)],
-        [("Per browser, not shared across devices", 1), ("MySQL 8 (schema.mysql.sql, never executed) or SQLite (schema.sqlite.sql, tested)", 1)],
-        [("Hosting: GitHub Pages (main, /docs) and Vercel (outputDirectory docs, static only, no functions). php/router.php serves docs/ locally.", 2)],
+        [("GET /api/health picks the mode; in shared mode GET /api/version is polled", 2)],
+        [("Per-browser store mode: docs/store.js in the browser (GitHub Pages; Vercel before storage is connected)", 1), ("Shared mode (Vercel): /api/* rewritten to api/handler.js, then server/shared-handler.js runs docs/store.js in Node.js", 1)],
+        [("localStorage (data), sessionStorage (session). Per browser, not shared", 1), ("Upstash Redis (REST) or other Redis (RESP/TCP): occuaid:state, occuaid:version, occuaid:sess:<token>. Compare-and-set on the version, replay up to 6 times, else 503", 1)],
+        [("PHP backend (reference, local or LAN): php/router.php, php/index.php route table with role allow-list, auth, rooms, patients, allocation, validation. Started by start-occuaid.sh, run_occuaid.sh or start-occuaid.bat (--lan)", 2)],
+        [("SQLite (schema.sqlite.sql, tested)", 1), ("MySQL 8 (schema.mysql.sql, never executed)", 1)],
+        [("Hosting: GitHub Pages (main, /docs) and Vercel (outputDirectory docs, one Node function). PHP is not run on Vercel.", 2)],
     ],
     "flow": [
         [("START: nurse picks an Awaiting Placement admission; GET /api/rooms/eligible", 1)],

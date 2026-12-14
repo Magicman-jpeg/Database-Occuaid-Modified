@@ -1329,3 +1329,149 @@ PASS  old browser data (Boy Kid Ward rows): the stable boy aged 10 is offered th
 PASS  old browser data: only the name changed, the BOY_KID key and its rooms are kept
 
 601 passed, 0 failed (in-browser store)
+--- node tests/shared.test.mjs
+PASS  health unconfigured: ok, not shared, no storage
+PASS  health sends no-store
+PASS  unconfigured data route is 503 shared_storage_not_configured
+PASS  unconfigured login is 503
+PASS  unconfigured version is 503
+PASS  url without token counts as unconfigured
+PASS  health configured with KV_REST_API_*
+PASS  health pings Redis once
+PASS  health configured with UPSTASH_REDIS_REST_*
+PASS  data works with UPSTASH_REDIS_REST_* names
+PASS  health body leaks no token
+PASS  bad Redis token answers 503 shared_storage_unavailable without the token
+PASS  unreachable Redis answers 503
+PASS  prefixed STORAGE_KV_REST_API_* is detected
+PASS  prefixed UPSTASH_REDIS_REST pair is detected
+PASS  several prefixed matches: sorted, first one used
+PASS  prefixed url without its own token is not configured
+PASS  token with a different prefix does not match
+PASS  Upstash REDIS_URL derives REST url and decoded token
+PASS  prefixed KV_URL on an upstash host derives REST
+PASS  non-upstash rediss:// URL selects TCP
+PASS  REST pair is preferred over a Redis URL
+PASS  a non-redis value in REDIS_URL is ignored
+PASS  unreachable TCP store: shared true, reachable false, safe error code
+PASS  health never contains the password or url
+PASS  wrong REST token: reachable false with a safe code, no token
+PASS  hint lists variable names only
+PASS  hint tells the user to connect storage and redeploy
+PASS  hint says none were found
+PASS  configured health has no hint
+PASS  TCP health: redis-tcp, source REDIS_URL, reachable
+PASS  TCP health does not leak the password
+PASS  TCP client used no REST requests
+PASS  TCP wrong password: reachable false, redis_auth_failed
+PASS  TCP wrong password: data route is 503 shared_storage_unavailable
+PASS  TCP login succeeds
+PASS  TCP cookie works on a second instance
+PASS  TCP session stored with an expiry key
+PASS  TCP register bumps the version by one
+PASS  TCP assign on instance 2 succeeds
+PASS  TCP instance 1 sees the bed taken
+PASS  TCP bed race: exactly one wins
+PASS  TCP bed race: bed has exactly one occupant
+PASS  TCP session key exists before logout
+PASS  TCP logout deletes the session key
+PASS  TCP connections were authenticated every time
+PASS  route: original /api/auth/me
+PASS  route: rewritten __path=auth/me
+PASS  route: __path with other params kept
+PASS  route: ?deep=1 through the rewrite
+PASS  route: empty __path gives 404 JSON with a code
+PASS  rewritten /api/auth/me answers 401 JSON with a code
+PASS  rewritten health?deep=1 runs the deep check
+PASS  cold start: both first requests answer (401 without a session)
+PASS  cold start: exactly one seed was stored
+PASS  cold start: six parallel first requests all answer
+PASS  cold start: one seed only (version 1)
+PASS  login succeeds
+PASS  cookie is occuaid_sid with 64 hex chars
+PASS  cookie flags HttpOnly SameSite=Lax Path=/ Max-Age=28800
+PASS  cookie has no Secure flag over plain http
+PASS  cookie has Secure when x-forwarded-proto is https
+PASS  session stored in Redis with an expiry
+PASS  me works through the cookie
+PASS  the same cookie works on a second instance
+PASS  Redis session value is not exposed in the response body
+PASS  bad password is 401
+PASS  no cookie on a failed login
+PASS  four failures on one device, fifth on another locks (429)
+PASS  correct password is refused while locked, on the first device
+PASS  lockout status visible from any instance
+PASS  unauthenticated rooms is 401
+PASS  admitting cannot assign (403)
+PASS  nurse cannot register patients (403)
+PASS  nurse cannot create rooms (403)
+PASS  admitting cannot reset demo (403)
+PASS  admin cannot register patients (403)
+PASS  nurse reads rooms
+PASS  GET requests do not bump the version
+PASS  registering a patient bumps the version by one
+PASS  version endpoint is an integer without auth
+PASS  a rejected write does not bump the version
+PASS  a failed login bumps the version (attempt persisted)
+PASS  assign on instance 2 succeeds
+PASS  instance 1 sees the bed taken by instance 2
+PASS  move succeeds
+PASS  discharge succeeds
+PASS  admin creates a room
+PASS  admin renames the room
+PASS  rename visible to a nurse on the other instance
+PASS  admin deletes the unused room
+PASS  bed race: exactly one assignment wins
+PASS  bed race: the loser hit a compare-and-set conflict and replayed
+PASS  bed race: the bed holds exactly one occupant
+PASS  bed race: one active placement row in total
+PASS  parallel registrations: every 201 is stored
+PASS  load-sample refuses a non-empty system (409)
+PASS  admin reset-demo clears patients
+PASS  load-sample works for a nurse in demo env
+PASS  sample data is visible to another instance
+PASS  reset-demo after sample data clears patients
+PASS  patients are gone for everyone
+PASS  OCCUAID_ENV=production refuses reset (403)
+PASS  OCCUAID_ENV=production refuses load-sample (403)
+PASS  session key exists before logout
+PASS  logout is 200 and expires the cookie
+PASS  logout deletes the Redis session
+PASS  a replayed cookie is 401 after logout
+PASS  an unknown token is 401
+PASS  a malformed token is 401 and never reaches Redis keys
+PASS  POST without X-Requested-With is 403
+PASS  responses carry Cache-Control no-store
+PASS  invalid JSON is 400
+PASS  a JSON array body is 400
+PASS  body over 256KB is 413
+PASS  PUT is 405 with Allow
+PASS  unknown API route is 404 JSON
+PASS  non-API path is 404
+PASS  error and data responses never include the Redis token
+PASS  fake pipeline is non-atomic (old two-GET read is torn)
+PASS  request still succeeds while writers interleave
+PASS  state and version are read in one atomic EVAL, never two GETs
+PASS  failed session write returns 503
+PASS  failed session write commits no state (session is written first)
+PASS  logout succeeds and clears the cookie
+PASS  state over about 700KB is refused with 507
+PASS  a new instance reads the persisted state
+PASS  simulated Node 18: globalThis.crypto is gone
+PASS  handler module restores globalThis.crypto
+PASS  empty Redis has no state yet
+PASS  empty Redis: first auth/me is 401 and seeds
+PASS  seeded state has accounts and rooms
+PASS  login works after seeding
+PASS  auth/me works after login
+PASS  truncated EVAL result gives a JSON error, never a crash
+PASS  deep health: seeds an empty Redis and loads
+PASS  deep health: second run does not seed
+PASS  deep health leaks no secrets
+PASS  plain health has no deep section
+PASS  forced Redis error returns JSON with a code
+PASS  deep health reports the failing code
+PASS  no crypto: auth/me returns crypto_unavailable
+PASS  no crypto: deep health reports crypto_unavailable
+PASS  damaged stored state returns a JSON error with a code
+144 passed, 0 failed
