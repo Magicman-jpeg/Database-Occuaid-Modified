@@ -25,7 +25,7 @@
   // A stable patient aged 18 or younger uses only the sex-matched Pediatric Ward (or Private/Semi-Private); 19 and older never use a pediatric ward.
   const KID_MAX_AGE = 18;
   // The shared state keeps the newest AUDIT_MAX_ENTRIES audit rows (about 190 bytes each, so well inside the 700 KB shared-state cap).
-  // The PHP database keeps every row. Older rows are dropped when a new one is written.
+  // The PHP database keeps every row. When the cap is hit, the oldest LOGIN/LOGOUT rows are dropped first and action rows only after no session rows remain.
   const AUDIT_MAX_ENTRIES = 2000;
   // Safety net for unusually long rows: the audit rows may not serialise to more than this many characters. Whichever limit is hit first applies.
   const AUDIT_MAX_BYTES = 450 * 1024;
@@ -1388,7 +1388,7 @@
 
   /**
    * Append one audit row to the state that the caller is about to write, so the row and the change are saved together
-   * (a handler that throws never reaches the write, so a refused action leaves no row). Keeps the newest AUDIT_MAX_ENTRIES rows.
+   * (a handler that throws never reaches the write, so a refused action leaves no row). Keeps the newest AUDIT_MAX_ENTRIES rows, evicting LOGIN/LOGOUT rows first.
    * type is the action_type code, target names the thing acted on, action keeps the older lowercase code (default lower(type)).
    * Details use patient codes and room/bed numbers, never patient names, passwords or a full government ID.
    * An actor without an id (a registration from the public form) keeps actor_role and employee_id on the row.
@@ -1408,9 +1408,26 @@
       e.employee_id = user.employee_id || null;
     }
     s.audit_log.push(e);
-    if (s.audit_log.length > AUDIT_MAX_ENTRIES) s.audit_log.splice(0, s.audit_log.length - AUDIT_MAX_ENTRIES);
-    if (s.audit_log.length > 800) {
-      while (s.audit_log.length > 100 && JSON.stringify(s.audit_log).length > AUDIT_MAX_BYTES) s.audit_log.splice(0, 100);
+    auditTrim(s.audit_log);
+  }
+
+  const isSessionRow = (r) => r.action_type === 'LOGIN' || r.action_type === 'LOGOUT';
+
+  /** Drop the oldest row of the given kind (session rows first, then any row) from the log, in place. */
+  function auditEvict(log, count) {
+    // Sign-in and sign-out rows go first, so a sign-in loop can never push out a privileged action row.
+    let left = count;
+    for (let i = 0; i < log.length && left > 0;) {
+      if (isSessionRow(log[i])) { log.splice(i, 1); left--; } else i++;
+    }
+    if (left > 0) log.splice(0, left);
+  }
+
+  /** Enforce AUDIT_MAX_ENTRIES and AUDIT_MAX_BYTES, evicting LOGIN/LOGOUT rows before action rows. */
+  function auditTrim(log) {
+    if (log.length > AUDIT_MAX_ENTRIES) auditEvict(log, log.length - AUDIT_MAX_ENTRIES);
+    if (log.length > 800) {
+      while (log.length > 100 && JSON.stringify(log).length > AUDIT_MAX_BYTES) auditEvict(log, 100);
     }
   }
 

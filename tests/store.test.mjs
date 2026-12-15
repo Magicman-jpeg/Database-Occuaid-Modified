@@ -1435,5 +1435,21 @@ clearDemoData();
   check('migrate: the old @occuaid.local email no longer signs in, the username does', legacyLogin.status === 401 && (await client().post('/api/auth/login', { username: 'admin', password: 'Admin2025!' })).status === 200);
 }
 
+{
+  // Retention: sign-in/out loops must not push action rows out of the capped audit log.
+  const c = client();
+  await c.post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  const room = await c.post('/api/rooms', { room_number: 'RET-1', room_type_id: 7 });
+  const cycles = store.AUDIT_MAX_ENTRIES + 100;
+  for (let i = 0; i < cycles; i++) {
+    await c.post('/api/auth/logout');
+    await c.post('/api/auth/login', { username: 'admin', password: 'Admin2025!' });
+  }
+  const log = JSON.parse(local.getItem(store.STATE_KEY)).audit_log;
+  check('retention: the log stays at the cap after a sign-in/out loop', log.length === store.AUDIT_MAX_ENTRIES, String(log.length));
+  check('retention: an earlier ROOM_ADD row survives the sign-in/out loop', room.status === 201 && log.some((r) => r.action_type === 'ROOM_ADD' && /RET-1/.test(r.detail + r.target_entity)), `room ${room.status}`);
+  check('retention: the newest rows are the sign-in/out rows', log.at(-1).action_type === 'LOGIN');
+}
+
 console.log(`\n${passed} passed, ${failed} failed (in-browser store)`);
 process.exit(failed ? 1 : 0);
