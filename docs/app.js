@@ -40,9 +40,17 @@ function esc(v) {
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-// Sound feedback (docs/audio.js). Every call is safe when the module is missing, muted or unsupported.
+// Sound and touch feedback (docs/audio.js). Every call is safe when the module is missing, muted or unsupported.
+// A specific cue (success, error, toggle...) always wins over the generic press click: snd() stamps lastCueAt
+// and the generic click, deferred by one tick, is dropped when a specific cue played during the same activation.
+let lastCueAt = 0;
 function snd(name, arg) {
+  if (name !== 'click' && name !== 'denied') lastCueAt = performance.now();
   try { if (window.OccuAudio && typeof window.OccuAudio[name] === 'function') window.OccuAudio[name](arg); } catch (e) { /* sound is optional */ }
+  if (name === 'error') haptic(25);
+}
+function haptic(ms) {
+  try { if (window.OccuAudio && typeof window.OccuAudio.haptic === 'function') window.OccuAudio.haptic(ms); } catch (e) { /* haptics are optional */ }
 }
 const soundOn = () => { try { return !(window.OccuAudio && window.OccuAudio.isMuted()); } catch (e) { return true; } };
 function soundToggleHtml() {
@@ -63,13 +71,60 @@ document.addEventListener('click', (e) => {
 // Another tab or the toggle itself changed the mute state.
 try { if (window.OccuAudio) window.OccuAudio.onChange(paintSoundToggles); } catch (e) { /* sound is optional */ }
 document.addEventListener('change', (e) => {
-  const t = e.target;
-  if (!t || !t.matches) return;
-  if (t.matches('input[type="checkbox"]')) snd('toggle', t.checked);
-  else if (t.matches('input[type="radio"]')) snd('toggle', true);
-  else if (t.matches('select')) snd('pop');
+  if (e.target && e.target.matches && e.target.matches('select')) snd('pop');
 });
-document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.site-nav a')) snd('click'); });
+
+// Universal press feedback: one delegated set of listeners for every activatable control.
+const CHOICE_LABEL = 'label:has(input[type="checkbox"], input[type="radio"])';
+const PRESSABLE = `button, [role="button"], [role="tab"], a[href], summary, ${CHOICE_LABEL}, .dup-row--disabled`;
+const isDenied = (el) => el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true' || el.classList.contains('dup-row--disabled')
+  || (el.matches(CHOICE_LABEL) && !!el.querySelector('input:disabled'));
+const isBusy = (el) => el.getAttribute('aria-busy') === 'true';
+const PRESS_MIN_MS = 90; // keep the pressed look visible long enough to register on a quick tap
+let pressedEl = null;
+let pressedAt = 0;
+function releasePress(now) {
+  const el = pressedEl;
+  if (!el) return;
+  pressedEl = null;
+  const wait = now ? 0 : Math.max(0, PRESS_MIN_MS - (performance.now() - pressedAt));
+  setTimeout(() => el.classList.remove('is-pressed'), wait);
+}
+function startPress(el) {
+  releasePress(true);
+  pressedEl = el;
+  pressedAt = performance.now();
+  el.classList.add('is-pressed');
+}
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest && e.target.closest(PRESSABLE);
+  if (!el) return;
+  if (isDenied(el)) { if (!isBusy(el)) snd('denied'); return; }
+  startPress(el);
+  haptic(10);
+}, true);
+['pointerup', 'pointercancel'].forEach((t) => document.addEventListener(t, () => releasePress(false), true));
+document.addEventListener('pointerout', (e) => {
+  if (pressedEl && pressedEl.contains(e.target) && !pressedEl.contains(e.relatedTarget)) releasePress(false);
+}, true);
+document.addEventListener('keydown', (e) => {
+  if ((e.key !== 'Enter' && e.key !== ' ') || e.repeat) return;
+  const el = e.target.closest && e.target.closest('button, [role="button"], [role="tab"], a[href], summary');
+  if (el && !isDenied(el)) startPress(el);
+}, true);
+document.addEventListener('keyup', () => releasePress(false), true);
+window.addEventListener('blur', () => releasePress(true));
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  if (!t || !t.closest) return;
+  if (t.matches('input[type="checkbox"]')) { snd('toggle', t.checked); return; }
+  if (t.matches('input[type="radio"]')) { snd('toggle', true); return; }
+  const el = t.closest(PRESSABLE);
+  if (!el || el.matches(CHOICE_LABEL)) return; // the input's own click makes the sound
+  if (isDenied(el)) { if (e.detail === 0 && !isBusy(el)) snd('denied'); return; }
+  const at = performance.now();
+  setTimeout(() => { if (lastCueAt < at) snd('click'); }, 0);
+}, true);
 
 function toast(message, kind = 'ok') {
   snd(kind === 'err' ? 'error' : 'success');
@@ -270,7 +325,7 @@ function setFieldErrors(panel, errors) {
 const errSlot = (key) => `<p class="field-error" data-err="${key}" role="alert" hidden></p>`;
 
 /** Password input with a Show/Hide eye button. The button is a real toggle (aria-pressed) with a 44px target. */
-function passwordField(label, name, id, autocomplete) {
+function passwordField(label, name, id, autocomplete, hint = '') {
   return `<div class="field-label"><label for="${id}">${esc(label)}</label>
     <div class="pw-wrap">
       <input class="field-control" name="${name}" id="${id}" type="password" autocomplete="${autocomplete}" required />
@@ -278,7 +333,7 @@ function passwordField(label, name, id, autocomplete) {
         <svg class="pw-eye" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="pw-slash" d="M4 4l16 16"/></svg>
       </button>
     </div>
-    ${errSlot(name)}</div>`;
+    ${hint ? `<small class="subtle">${hint}</small>` : ''}${errSlot(name)}</div>`;
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('[data-pw-toggle]');
@@ -1358,7 +1413,7 @@ VIEWS.rooms = (main, token) => {
     if (btn.dataset.act === 'amen') amenitiesDialog(room, () => view.refresh(true));
     else if (btn.dataset.act === 'remove') removeRoomDialog(room, () => view.refresh(true));
     else {
-      btn.disabled = true;
+      setPending(btn, true);
       const r = await api('PATCH', `/api/rooms/${room.id}/status`, { status: room.is_maintenance ? 'available' : 'maintenance' });
       if (r.handled) return;
       if (r.status === 200) toast(`Room ${room.room_number} is now ${r.data.status}.`); else toast(errMsg(r), 'err');
@@ -1570,7 +1625,7 @@ function resetDemoDialog(onDone) {
 const REG_PENDING_MESSAGE = 'Your registration was submitted. An Administrative Officer must approve it before you can sign in.';
 const GOV_ID_TYPES = ['PhilHealth', 'SSS', 'Pag-IBIG', 'TIN', 'National ID', 'Passport', "Driver's License"];
 const GOV_ID_HINTS = {
-  PhilHealth: '12 digits.', SSS: '10 digits.', 'Pag-IBIG': '12 digits.', TIN: '9 or 12 digits.',
+  PhilHealth: '12 digits. Spaces and hyphens are allowed.', SSS: '10 digits. Hyphens are allowed, for example 34-1234567-8.', 'Pag-IBIG': '12 digits. Spaces and hyphens are allowed.', TIN: '9 or 12 digits. Spaces and hyphens are allowed.',
   'National ID': '6 to 20 letters or digits.', Passport: '6 to 20 letters or digits.', "Driver's License": '6 to 20 letters or digits.',
 };
 
@@ -1613,7 +1668,7 @@ function registerStaffDialog(onDone) {
         </div>
         <div class="form-grid">
           ${field('Username', 'username', 'autocomplete="username" autocapitalize="none" spellcheck="false"', '3 to 30 characters: lower case letters, digits, dot, underscore, hyphen.')}
-          ${passwordField('Password', 'password', 'staff-reg-password', 'new-password')}
+          ${passwordField('Password', 'password', 'staff-reg-password', 'new-password', '10 to 100 characters with a lower case letter, an upper case letter, a digit and a symbol.')}
         </div>
         ${field('Badge RFID UID (optional)', 'badge_rfid_uid', 'autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="04A3F21B04"', '8 to 20 hex characters.')}
         <label class="check-row"><input type="checkbox" name="two_factor_enabled" /> <span>Two-factor (coming soon, stored as a setting only)</span></label>

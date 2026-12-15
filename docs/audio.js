@@ -59,6 +59,17 @@
       toggle: function () { return play([{ f: 520, t: 0, d: 0.06 }, { f: 780, t: 0.06, d: 0.08 }]); },
       success: function () { return play([{ f: 523, t: 0, d: 0.1 }, { f: 659, t: 0.09, d: 0.1 }, { f: 784, t: 0.18, d: 0.16 }]); },
       warning: function () { return play([{ f: 440, t: 0, d: 0.12, type: 'triangle' }, { f: 440, t: 0.16, d: 0.12, type: 'triangle' }]); },
+      // Quiet, dull tick for a press on a disabled control.
+      denied: function () { return play([{ f: 170, to: 130, t: 0, d: 0.045, type: 'sine', g: 0.7 }]); },
+      // Haptics share the mute switch. ms: a number or a vibrate pattern. False when muted or unsupported.
+      haptic: function (ms) {
+        if (muted) return false;
+        try {
+          var nav = env.navigator;
+          if (!nav || typeof nav.vibrate !== 'function') return false;
+          return nav.vibrate(ms) !== false;
+        } catch (e) { return false; }
+      },
       error: function () { return play([{ f: 300, to: 200, t: 0, d: 0.2, type: 'triangle', g: 1.2 }]); },
       unlock: function () {
         unlocked = true;
@@ -102,6 +113,7 @@
   try { env.AudioContext = root && (root.AudioContext || root.webkitAudioContext); } catch (e) { /* ignore */ }
   try { env.localStorage = root && root.localStorage; } catch (e) { /* ignore */ }
   try { env.document = root && root.document; } catch (e) { /* ignore */ }
+  try { env.navigator = root && root.navigator; } catch (e) { /* ignore */ }
   var inst = create(env);
   inst.create = create;
   return inst;

@@ -90,6 +90,23 @@ Don't
 - Motion: `@media (prefers-reduced-motion: reduce)` removes all animation, transitions, hover lift and press transforms.
 - Content renders without JS where it did before; the hero entrance is CSS only.
 
+## 5b. Interaction and feedback (HCI)
+
+Every control gives the same feedback, so a press always registers. No palette, font or layout change.
+
+| Principle | Where it is applied |
+| --- | --- |
+| Immediate feedback | One delegated listener in `docs/app.js` plays `OccuAudio.click()` for every button, link styled as a button, nav tab, summary and checkbox or radio row (toggle cue). Select changes play pop. Keyboard Enter and Space sound too. |
+| Affordance, tactile press | `.is-pressed` (added on pointerdown, Enter or Space, kept at least 90 ms) and `:active` give translateY(1px) scale(.98), an inset shadow and a slightly darker fill in 90 ms. Tokens `--press-transform`, `--press-shadow`, `--press-ms`. Hover styles are in `@media (hover: hover)` only. |
+| Visibility of system status | `setPending()` disables the button, sets `aria-busy` and shows a spinner plus "Working" text (Signing in, Saving, Discharging, Approving and so on) until the response. Toasts announce through `aria-live`. |
+| Error prevention | Disabled controls give a quiet "denied" tick and nothing else. Busy buttons ignore repeat presses. Confirm dialogs before discharge, reset, reject and room removal. |
+| Recognition over recall | Placeholders show examples (EMP-2026-0004, 0087654, name@occuaid-hospital.ph). Hints under fields: Format EMP-YYYY-NNNN, 7 digit PRC, work email domain, the password rule, and the government ID rule for the chosen type (SSS 10 digits with hyphens allowed, TIN 9 or 12, and so on). |
+| Consistency | The same press look and the same cue on every control in all three roles. One cue per action: a specific cue (success, error, toggle) replaces the generic click. |
+| User control | Esc closes dialogs and focus returns to the control that opened them. Sound can be turned off with the header toggle, which also turns off haptics. |
+| Fitts's law | 44px minimum targets, including the password eye toggle and the Sound toggle. Primary actions sit at the end of the form row. |
+| Accessibility | `aria-pressed` on the Sound and eye toggles, `aria-busy` on working buttons, toast region `aria-live="polite"`, focus trap in dialogs, visible focus outline, reduced motion keeps the colour and shadow change but drops the movement. |
+| Haptics | `navigator.vibrate(10)` on press and 25 ms on errors, only where supported (Android browsers) and only while Sound is On. iOS Safari has no vibration API, so it gets sound and the visual press. |
+
 ## 6. Reference study
 
 Eight external references were read. Notes are in my own words; nothing was copied.

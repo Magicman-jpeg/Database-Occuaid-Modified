@@ -333,6 +333,10 @@ The bootstrap also creates `audit_log` when it is missing. The database user nee
 
 Browser E2E: `tests/e2e.browser.cjs` runs these flows in headless Chromium (it needs `playwright-core`, set `PLAYWRIGHT_CORE` and `CHROME` if the defaults do not match). Set `BASE_URL` (with a trailing slash, for example `http://localhost:8100/` or a sub-path such as `http://localhost:8101/occuaid/`) and `MODE=static` or `MODE=api`. In api mode start the PHP server on an empty database with `OCCUAID_ENV=demo` first. It reads the test account passwords from this file, takes about two minutes because it waits out the 30 second lockout, and exits non-zero on any failed check.
 
+## Interaction and feedback (HCI)
+
+Every button, link-button, nav tab, checkbox and radio row plays a sound and shows a pressed state (a small sink, inset shadow and darker fill) from one delegated listener. Disabled controls give a quiet denied tick. API actions show a spinner and `aria-busy` until the server answers. Sound has a header toggle that also controls haptics (`navigator.vibrate`, supported browsers only). Details and the principle-to-place table are in DESIGN.md section 5b. `tests/e2e.browser.cjs` group S9 covers it in all three modes.
+
 ## Limitations
 
 - In store mode (GitHub Pages, Vercel before storage is connected, any static host) state is per browser and per device. Nothing is shared between people or computers. Clearing site data, using private windows or switching browsers gives a fresh blank copy. Shared mode (Vercel with Upstash) and api mode (PHP, including `--lan`) are the ways to share data between devices.

@@ -194,6 +194,10 @@ Total: 3:15.
 
 ---
 
+## HCI talking points (optional, 1 minute)
+
+**Say:** "We applied basic human-computer interaction principles. Feedback: every press gives a sound and a visible sink, and slow actions show a spinner so nobody double-clicks. Affordance: buttons look pressable and respond like it. Consistency: every control in all three roles behaves the same. Error prevention: disabled buttons give a quiet denied tick, risky actions ask for confirmation, and the registration form shows the exact format for each field. Fitts's law: targets are at least 44 pixels. Accessibility: keyboard works, focus is visible, dialogs close with Esc, screen readers hear toasts, and reduced motion is respected. Sound and vibration can be switched off."
+
 ## Likely questions and answers
 
 **Why does the server check the rules if the browser already does?** Anyone can edit the browser. The browser checks give quick feedback. The server checks are the real protection.

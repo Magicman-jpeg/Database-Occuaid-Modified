@@ -1393,6 +1393,235 @@ async function assertBlank(role, label) {
     await page.close();
   });
 
+
+  // ---------------------------------------------------------------- HCI: universal sound, press feedback, haptics, busy state
+  await group('S9 tactile feedback (sound, press, haptics, busy)', async () => {
+    /** Record every OccuAudio cue, count real oscillators, and stub navigator.vibrate. */
+    const rig = async (page) => {
+      await page.evaluate(() => {
+        window.__cues = []; window.__osc = 0; window.__vib = [];
+        ['click', 'pop', 'toggle', 'success', 'warning', 'error', 'denied'].forEach((n) => {
+          const orig = window.OccuAudio[n];
+          window.OccuAudio[n] = function (a) { window.__cues.push(n); return orig.call(window.OccuAudio, a); };
+        });
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const co = AC.prototype.createOscillator;
+        AC.prototype.createOscillator = function () { window.__osc++; return co.apply(this, arguments); };
+        Object.defineProperty(navigator, 'vibrate', { configurable: true, value: (v) => { window.__vib.push(v); return true; } });
+      });
+    };
+    const cues = (page) => page.evaluate(() => window.__cues.slice());
+    const reset = (page) => page.evaluate(() => { window.__cues.length = 0; window.__osc = 0; window.__vib.length = 0; });
+    const settle = (page) => page.waitForTimeout(120);
+
+    // Nav, Home button and primary buttons in every role
+    for (const role of ['admitting', 'nurse', 'admin']) {
+      const page = await session(role);
+      await rig(page);
+      await go(page, 'home');
+      await settle(page);
+      await reset(page);
+      await page.click('a.button:has-text("View Current Capacity")');
+      await settle(page);
+      const c1 = await cues(page);
+      check(`${role}: "View Current Capacity" plays exactly one click`, c1.length === 1 && c1[0] === 'click', JSON.stringify(c1));
+      const routes = await page.$$eval('.site-nav a[data-route]', (as) => as.map((a) => a.dataset.route));
+      let bad = [];
+      for (const r of routes) {
+        await reset(page);
+        await page.click(`.site-nav a[data-route="${r}"]`);
+        await settle(page);
+        const c = await cues(page);
+        if (!(c.length === 1 && c[0] === 'click')) bad.push(`${r}:${JSON.stringify(c)}`);
+      }
+      check(`${role}: every nav tab (${routes.join(', ')}) plays exactly one click`, bad.length === 0, bad.join(' '));
+      // Filter tabs / primary buttons on the pages that have them
+      const targets = { patients: '#reg-btn', rooms: '#add-room' };
+      for (const [r, sel] of Object.entries(targets)) {
+        if (!routes.includes(r)) continue;
+        await go(page, r);
+        await settle(page);
+        if (!(await page.locator(sel).count())) continue;
+        await reset(page);
+        const first = page.locator(sel).first();
+        await first.click();
+        await settle(page);
+        const c = await cues(page);
+        check(`${role}: ${r} control "${sel}" makes a sound`, c.length >= 1, JSON.stringify(c));
+        { await page.keyboard.press('Escape'); await page.waitForSelector('.modal-panel', { state: 'detached' }); }
+      }
+      if (role === 'admitting') {
+        await go(page, 'patients');
+        await reset(page);
+        // Mute switch silences real audio and haptics
+        await go(page, 'home');
+        await settle(page);
+        await reset(page);
+        await page.click('a.button:has-text("View Current Capacity")');
+        await settle(page);
+        const osc = await page.evaluate(() => window.__osc);
+        const vib = await page.evaluate(() => window.__vib.slice());
+        check('unmuted: a press creates real oscillators and a short vibration', osc > 0 && vib.length >= 1 && vib[0] >= 8 && vib[0] <= 12, `osc=${osc} vib=${JSON.stringify(vib)}`);
+        await page.click('[data-sound-toggle]');
+        check('mute toggle shows aria-pressed=false and "Sound: Off"', (await page.getAttribute('[data-sound-toggle]', 'aria-pressed')) === 'false' && /Off/.test(await page.textContent('[data-sound-toggle]')));
+        await reset(page);
+        for (const r of ['home', 'capacity', 'audit']) { await page.click(`.site-nav a[data-route="${r}"]`); await settle(page); }
+        await page.keyboard.press('Tab');
+        const osc2 = await page.evaluate(() => window.__osc);
+        const vib2 = await page.evaluate(() => window.__vib.slice());
+        check('muted: nothing is synthesised and nothing vibrates', osc2 === 0 && vib2.length === 0, `osc=${osc2} vib=${JSON.stringify(vib2)}`);
+        await page.click('[data-sound-toggle]');
+        await reset(page);
+        await page.click('.site-nav a[data-route="capacity"]');
+        await settle(page);
+        check('unmuting restores sound', (await page.evaluate(() => window.__osc)) > 0);
+
+        // Keyboard activation
+        await go(page, 'home');
+        await settle(page);
+        await reset(page);
+        await page.focus('.site-nav a[data-route="audit"]');
+        await page.keyboard.press('Enter');
+        await settle(page);
+        const ck = await cues(page);
+        check('keyboard Enter on a nav link plays a click', ck.length === 1 && ck[0] === 'click', JSON.stringify(ck));
+        await reset(page);
+        await page.focus('[data-sound-toggle]');
+        await page.keyboard.press('Space');
+        await settle(page);
+        check('keyboard Space on a button sounds (toggle cue, no extra click)', JSON.stringify(await cues(page)) === '["toggle"]', JSON.stringify(await cues(page)));
+        await page.keyboard.press('Space');
+        await settle(page);
+
+        // Press state: pointerdown adds .is-pressed with a visible change, pointerup removes it
+        await go(page, 'home');
+        const btn = page.locator('a.button:has-text("View Current Capacity")');
+        await btn.waitFor();
+        const box = await btn.boundingBox();
+        const before = await btn.evaluate((e) => { const c = getComputedStyle(e); return { t: c.transform, s: c.boxShadow }; });
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.waitForTimeout(160);
+        const down = await btn.evaluate((e) => { const c = getComputedStyle(e); return { cls: e.classList.contains('is-pressed'), t: c.transform, s: c.boxShadow }; });
+        check('pointerdown adds .is-pressed', down.cls);
+        check('pressed look differs from rest (transform and inset shadow)', down.t !== before.t && down.s !== before.s, JSON.stringify({ before, down }));
+        await shot(page, 'pressed-button');
+        await page.mouse.up();
+        await page.waitForTimeout(250);
+        check('pointerup removes .is-pressed', (await page.locator('.is-pressed').count()) === 0);
+        // Dragging off the button cancels the press without activating it
+        await page.evaluate(() => { location.hash = '#home'; });
+        await btn.waitFor();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(2, 2);
+        await page.waitForTimeout(250);
+        check('leaving the button while pressed removes .is-pressed', !(await page.locator('.is-pressed').count()));
+        await page.mouse.up();
+        // Reduced motion keeps the shadow change, drops the movement
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.waitForTimeout(60);
+        const rm = await btn.evaluate((e) => { const c = getComputedStyle(e); return { t: c.transform, s: c.boxShadow }; });
+        check('reduced motion: no transform, shadow still changes', rm.t === 'none' && rm.s !== before.s, JSON.stringify(rm));
+        await page.mouse.up();
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await page.evaluate(() => { location.hash = '#home'; });
+        await btn.waitFor();
+        // Eye toggle and mute toggle meet the 44px target
+        await page.click('[data-sound-toggle]');
+        await page.click('[data-sound-toggle]');
+        const sz = await page.$eval('[data-sound-toggle]', (e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; });
+        check('mute toggle is at least 44px high', sz[1] >= 44 && sz[0] >= 44, JSON.stringify(sz));
+      }
+      await page.close();
+    }
+
+    // Logged-out screen: disabled cue, no double cue on submit + error, eye toggle size, haptics support
+    const ctx = MODE === 'static' ? sharedCtx : await newContext();
+    const lp = await ctx.newPage();
+    lp.setDefaultTimeout(8000);
+    await lp.goto(BASE);
+    await lp.waitForSelector('#login-submit');
+    await rig(lp);
+    await lp.evaluate(() => { document.getElementById('login-submit').disabled = true; });
+    await reset(lp);
+    const lb = await lp.locator('#login-submit').boundingBox();
+    await lp.mouse.click(lb.x + lb.width / 2, lb.y + lb.height / 2);
+    await settle(lp);
+    const dn = await cues(lp);
+    check('pressing a disabled button gives only the quiet denied cue', JSON.stringify(dn) === '["denied"]', JSON.stringify(dn));
+    check('a disabled press does nothing else (no vibration, no pressed class, no sign-in)', (await lp.evaluate(() => window.__vib.length)) === 0 && (await lp.locator('.is-pressed').count()) === 0 && (await lp.locator('#user-name').count()) === 0);
+    await lp.evaluate(() => { const b = document.getElementById('login-submit'); b.setAttribute('aria-busy', 'true'); });
+    await reset(lp);
+    await lp.mouse.click(lb.x + lb.width / 2, lb.y + lb.height / 2);
+    await settle(lp);
+    check('a busy button does not scold', (await cues(lp)).length === 0, JSON.stringify(await cues(lp)));
+    await lp.evaluate(() => { const b = document.getElementById('login-submit'); b.disabled = false; b.removeAttribute('aria-busy'); });
+    await reset(lp);
+    await lp.click('#staff-reg-open');
+    await lp.waitForSelector('#staff-reg-form');
+    await settle(lp);
+    await reset(lp);
+    await lp.click('#staff-reg-submit');
+    await settle(lp);
+    const sub = await cues(lp);
+    // Static mode validates in the same tick, so the error replaces the click. With a server the press click plays first and the error follows the response.
+    check('submit that fails validation plays one error cue and no repeated click', sub.filter((c) => c === 'error').length === 1 && (MODE === 'static' ? sub.length === 1 : sub.filter((c) => c === 'click').length <= 1), JSON.stringify(sub));
+    check('error also gives a longer vibration', (await lp.evaluate(() => window.__vib.some((v) => v >= 20))));
+    const eye = await lp.$eval('.modal-panel .pw-toggle', (e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; });
+    check('password eye toggle is at least 44x44', eye[0] >= 44 && eye[1] >= 44, JSON.stringify(eye));
+    const hints = await lp.$$eval('#staff-reg-form small.subtle', (ss) => ss.map((x) => x.textContent).join(' | '));
+    check('registration form shows format hints (EMP, 7 digits, domain, password rule)', /EMP-YYYY-NNNN/.test(hints) && /7 digits/.test(hints) && /occuaid-hospital\.ph/.test(hints) && /10 to 100 characters/.test(hints), hints);
+    await lp.selectOption('select[name="gov_id_type"]', 'SSS');
+    check('SSS hint says 10 digits and hyphens allowed', /10 digits.*[Hh]yphens/.test(await lp.textContent('#gov-hint')));
+    await lp.selectOption('select[name="gov_id_type"]', 'TIN');
+    check('TIN hint says 9 or 12 digits', /9 or 12 digits/.test(await lp.textContent('#gov-hint')));
+    await reset(lp);
+    await lp.click('.modal-panel .pw-toggle');
+    await settle(lp);
+    check('eye toggle plays exactly one toggle cue', JSON.stringify(await cues(lp)) === '["toggle"]', JSON.stringify(await cues(lp)));
+    await reset(lp);
+    await lp.click('#staff-reg-form [data-cancel]');
+    await settle(lp);
+    check('Cancel in the dialog makes a sound', (await cues(lp)).length >= 1);
+    check('closing returns focus to the opener', await lp.evaluate(() => document.activeElement && document.activeElement.id === 'staff-reg-open'));
+    // Haptics only when supported
+    await lp.evaluate(() => { Object.defineProperty(navigator, 'vibrate', { configurable: true, value: undefined }); });
+    let threw = false;
+    lp.on('pageerror', () => { threw = true; });
+    await lp.click('#staff-reg-open');
+    await settle(lp);
+    check('without navigator.vibrate presses still work and do not throw', !threw && (await lp.locator('#staff-reg-form').count()) === 1);
+    await lp.keyboard.press('Escape');
+    await lp.close();
+
+    // Busy state while the API is slow (api and shared modes: the request goes over the network)
+    if (MODE !== 'static') {
+      const bctx = await newContext();
+      const bp = await bctx.newPage();
+      bp.setDefaultTimeout(8000);
+      await bp.route('**/api/auth/login', async (route) => { await new Promise((r) => setTimeout(r, 1200)); await route.continue(); });
+      await bp.goto(BASE);
+      await bp.waitForSelector('#login-submit');
+      await rig(bp);
+      await bp.fill('#login-username', 'admitting');
+      await bp.fill('#login-password', ACCOUNTS.admitting);
+      await reset(bp);
+      await bp.click('#login-submit');
+      await bp.waitForTimeout(400);
+      const busy = await bp.$eval('#login-submit', (b) => ({ d: b.disabled, a: b.getAttribute('aria-busy'), t: b.textContent.trim(), spin: getComputedStyle(b, '::before').animationName }));
+      check('sign in shows a busy state while the request is slow', busy.d && busy.a === 'true' && /Signing in/.test(busy.t) && busy.spin === 'occu-spin', JSON.stringify(busy));
+      await shot(bp, 'busy-button');
+      await bp.click('#login-submit', { force: true, timeout: 500 }).catch(() => {});
+      await bp.waitForSelector('#user-name');
+      const done = await cues(bp);
+      check('after the response: one click then one success, no repeat on the held button', done.filter((c) => c === 'success').length === 1 && !done.includes('denied'), JSON.stringify(done));
+      await bp.close();
+    }
+  });
+
   await browser.close();
   const failed = results.filter((r) => !r.ok);
   console.log(`\nE2E ${MODE} ${BASE}: ${results.length - failed.length} passed, ${failed.length} failed`);

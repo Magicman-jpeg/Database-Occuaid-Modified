@@ -33,7 +33,7 @@ const mod = require('../docs/audio.js');
 check('module loads in Node without globals', typeof mod.create === 'function' && typeof mod.click === 'function');
 check('bare module is a safe no-op', mod.click() === false && mod.isMuted() === false);
 
-const prims = ['click', 'pop', 'toggle', 'success', 'warning', 'error'];
+const prims = ['click', 'pop', 'toggle', 'success', 'warning', 'error', 'denied'];
 
 {
   const { Ctx, made } = stubCtx(); const doc = stubTarget();
@@ -79,5 +79,16 @@ const prims = ['click', 'pop', 'toggle', 'success', 'warning', 'error'];
   threw = false;
   try { const c = mod.create({ AudioContext: Boom }); c.unlock(); c.success(); } catch { threw = true; }
   check('no-throw when AudioContext constructor throws', !threw);
+}
+{
+  const calls = [];
+  const nav = { vibrate: (v) => { calls.push(v); return true; } };
+  const a = mod.create({ localStorage: stubStorage(), navigator: nav });
+  check('haptic vibrates when supported and unmuted', a.haptic(10) === true && calls[0] === 10);
+  a.setMuted(true);
+  check('haptic is silent when muted', a.haptic(10) === false && calls.length === 1);
+  check('haptic is a safe no-op without navigator.vibrate', mod.create({ navigator: {} }).haptic(10) === false && mod.create({}).haptic(10) === false);
+  const boom = mod.create({ navigator: { vibrate() { throw new Error('x'); } } });
+  check('haptic never throws', boom.haptic(10) === false);
 }
 finish();
