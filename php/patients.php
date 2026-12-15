@@ -142,6 +142,9 @@ function patients_register_locked(PDO $db, array $user, array $c, ?string $resol
             }
             throw $e;
         }
+        $code = patient_code($patientId);
+        occuaid_audit($db, $user, 'ADMIT_PATIENT', "Patient $code",
+            ($existing ? "Readmitted $code" : "Admitted $code") . ' (awaiting placement).', null, $now);
         $patient = q($db, 'SELECT * FROM patients WHERE id = ?', [$patientId])->fetch();
         return [
             'patient' => patient_public($patient),
@@ -290,6 +293,8 @@ function admissions_assign(PDO $db, array $user, int $id, array $body): array
             if (occuaid_is_duplicate($e)) throw race_lost($e);
             throw $e;
         }
+        $code = patient_code((int)$adm['patient_id']);
+        occuaid_audit($db, $user, 'ASSIGN_ROOM', "Patient $code", "Assigned $code to room " . $room['room_number'] . ' bed ' . $bed['bed_number'] . '.', null, $now);
     });
     return admission_result($db, $id);
 }
@@ -308,6 +313,7 @@ function admissions_move(PDO $db, array $user, int $id, array $body): array
         }
         $cur = q($db, "SELECT id, bed_id FROM placements WHERE admission_id = ? AND status = 'ACTIVE'" . occuaid_lock_clause(), [$id])->fetch();
         if (!$cur) throw new HttpError(409, 'Admission has no active placement.');
+        $from = q($db, 'SELECT r.room_number, b.bed_number FROM beds b JOIN rooms r ON r.id = b.room_id WHERE b.id = ?', [$cur['bed_id']])->fetch();
         if ((int)$cur['bed_id'] === $bedId) throw new HttpError(409, 'The patient is already in that bed.');
         $patient = q($db, 'SELECT * FROM patients WHERE id = ?', [$adm['patient_id']])->fetch();
         // Validate against the candidate condition, then save it. A rejected move changes nothing.
@@ -326,22 +332,30 @@ function admissions_move(PDO $db, array $user, int $id, array $body): array
             if (occuaid_is_duplicate($e)) throw race_lost($e);
             throw $e;
         }
+        $code = patient_code((int)$adm['patient_id']);
+        occuaid_audit($db, $user, 'MOVE_PATIENT', "Patient $code",
+            "Moved $code from room " . $from['room_number'] . ' bed ' . $from['bed_number'] . ' to room ' . $room['room_number'] . ' bed ' . $bed['bed_number'] . '.', null, $now);
     });
     return admission_result($db, $id);
 }
 
-function admissions_discharge(PDO $db, int $id): array
+function admissions_discharge(PDO $db, array $user, int $id): array
 {
-    occuaid_tx($db, function () use ($db, $id) {
+    occuaid_tx($db, function () use ($db, $user, $id) {
         $adm = admission_lock($db, $id);
         if ($adm['status'] !== 'ADMITTED') {
             throw new HttpError(409, 'Only admitted patients can be discharged.');
         }
+        $where = q($db, "SELECT r.room_number, b.bed_number FROM placements pl JOIN beds b ON b.id = pl.bed_id JOIN rooms r ON r.id = b.room_id
+                          WHERE pl.admission_id = ? AND pl.status = 'ACTIVE'", [$id])->fetch();
         $now = occuaid_now();
         $n = q($db, "UPDATE placements SET status = 'DISCHARGED', ended_at = ? WHERE admission_id = ? AND status = 'ACTIVE'",
             [$now, $id])->rowCount();
         if ($n !== 1) throw new HttpError(409, 'Admission has no active placement.');
         q($db, "UPDATE admissions SET status = 'DISCHARGED', discharged_at = ? WHERE id = ?", [$now, $id]);
+        $code = patient_code((int)$adm['patient_id']);
+        occuaid_audit($db, $user, 'DISCHARGE', "Patient $code",
+            "Discharged $code from room " . $where['room_number'] . ' bed ' . $where['bed_number'] . '.', null, $now);
     });
     return admission_result($db, $id);
 }

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { check, finish, login, register, roomByNumber, freeBed, show } from './helpers.mjs';
 
 const rows = () => JSON.parse(execFileSync(process.env.PHP_BIN || 'php', ['-r',
-  'require "php/db.php"; echo json_encode(occuaid_db()->query("SELECT id, action, user_id, username, detail, created_at FROM audit_log ORDER BY id")->fetchAll());'],
+  'require "php/db.php"; echo json_encode(occuaid_db()->query("SELECT id, action, action_type, user_id, username, detail, created_at FROM audit_log ORDER BY id")->fetchAll());'],
   { env: { ...process.env, OCCUAID_DB: process.env.OCCUAID_DB }, encoding: 'utf8' }));
 const TIME = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
 const manilaNow = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
@@ -75,7 +75,7 @@ check('renaming a removed room (409) writes no audit row', o.res.status === 409 
 
 // Same actions and wording as docs/store.js and the shared handler (tests/store.test.mjs, tests/shared.test.mjs).
 const expected = 'room_added:Added room AUD-1 with 3 beds.|room_added:Added room AUD-2 with 2 beds.|room_renamed:Renamed room AUD-1 to AUD-1B.|room_amenities_updated:Updated amenities of room AUD-1B.|room_status_changed:Room AUD-1B set to maintenance.|room_status_changed:Room AUD-1B set to available.|room_deleted:Deleted room AUD-2 (never held a patient).|room_deactivated:Deactivated room AUD-1B (kept for patient history).';
-check('the PHP rows match the store and shared wording exactly', rows().map((x) => `${x.action}:${x.detail}`).join('|') === expected);
+check('the PHP room rows match the store and shared wording exactly', rows().filter((x) => x.action_type.startsWith('ROOM_')).map((x) => `${x.action}:${x.detail}`).join('|') === expected);
 
 // No patient data or secrets in any row.
 const all = JSON.stringify(rows());

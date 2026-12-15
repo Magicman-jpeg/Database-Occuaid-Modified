@@ -10,7 +10,8 @@ const RESET = '/api/admin/reset-demo';
 const LOAD = '/api/demo/load-sample';
 const php = (code, db = process.env.OCCUAID_DB, env = {}) => execFileSync(process.env.PHP_BIN || 'php', ['-r', code],
   { env: { ...process.env, OCCUAID_DB: db, ...env }, encoding: 'utf8' });
-const audit = () => JSON.parse(php('require "php/db.php"; echo json_encode(occuaid_db()->query("SELECT action, username, detail FROM audit_log ORDER BY id")->fetchAll());'));
+// Load and reset rows only: sign-ins and the assign in the story below write their own rows.
+const audit = () => JSON.parse(php('require "php/db.php"; echo json_encode(occuaid_db()->query("SELECT action, username, detail FROM audit_log ORDER BY id")->fetchAll());')).filter((r) => r.action === 'load_sample_data' || r.action === 'reset_demo_data');
 
 const nurse = await login('supervisor');
 const admit = await login('admitting');

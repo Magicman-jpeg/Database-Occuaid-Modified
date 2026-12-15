@@ -18,7 +18,7 @@ r = await anon.post('/api/auth/login', {});
 check('empty login body is 401', r.status === 401, show(r));
 
 const jar = client();
-r = await jar.post('/api/auth/login', { username: 'ADMIN@occuaid.local', password: ACCOUNTS.admin.password });
+r = await jar.post('/api/auth/login', { username: 'ADMIN@occuaid-hospital.ph', password: ACCOUNTS.admin.password });
 check('login with email (any case) works', r.status === 200 && r.data.user.role === 'hospital_admin', show(r));
 check('login response has no password hash', !JSON.stringify(r.data).includes('hash'));
 check('the hospital_admin role is labelled Administrative Officer, key and credentials unchanged', r.data.user.full_name === 'Administrative Officer' && r.data.user.role === 'hospital_admin' && r.data.user.username === 'admin', show(r));

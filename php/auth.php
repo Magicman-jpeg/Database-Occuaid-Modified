@@ -17,7 +17,7 @@ function auth_session_user(PDO $db): ?array
 {
     $token = $_COOKIE[SESSION_COOKIE] ?? '';
     if (!is_string($token) || !preg_match('/^[0-9a-f]{64}$/', $token)) return null;
-    $row = q($db, 'SELECT u.id, u.username, u.email, u.full_name, u.role
+    $row = q($db, 'SELECT u.id, u.username, u.email, u.full_name, u.role, u.employee_id
                      FROM sessions s JOIN users u ON u.id = s.user_id
                     WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1',
         [hash('sha256', $token), occuaid_now()])->fetch();
@@ -40,7 +40,7 @@ function require_role(PDO $db, array $roles): array
 function auth_public_user(array $u): array
 {
     return ['id' => (int)$u['id'], 'username' => $u['username'], 'email' => $u['email'],
-        'full_name' => $u['full_name'], 'role' => $u['role']];
+        'full_name' => $u['full_name'], 'role' => $u['role'], 'employee_id' => $u['employee_id'] ?? null];
 }
 
 function auth_set_cookie(string $value, int $expires): void
@@ -74,7 +74,7 @@ function auth_throttle_key(?int $userId, string $ident): string
 /** Resolve the account behind a username or email, or null. */
 function auth_find_user(PDO $db, string $ident): array|false
 {
-    return q($db, 'SELECT id, username, email, password_hash, full_name, role, is_active
+    return q($db, 'SELECT id, username, email, password_hash, full_name, role, is_active, employee_id, status
                      FROM users WHERE username = ? OR email = ?', [$ident, $ident])->fetch();
 }
 
@@ -151,21 +151,28 @@ function auth_login(PDO $db, array $body): array
         throw $remaining > 0 ? auth_locked_error($remaining) : $generic;
     }
 
-    q($db, 'DELETE FROM login_attempts WHERE username = ?', [$throttleKey]);
-    q($db, 'DELETE FROM sessions WHERE expires_at < ?', [$now->format('Y-m-d H:i:s')]);
+    // A pending registration has is_active 0, so it failed above with the same message and counted toward the lock.
     $token = bin2hex(random_bytes(32));
     $expires = $now->modify('+' . SESSION_SECONDS . ' seconds');
-    q($db, 'INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
-        [hash('sha256', $token), (int)$user['id'], $now->format('Y-m-d H:i:s'), $expires->format('Y-m-d H:i:s')]);
+    occuaid_tx($db, function () use ($db, $user, $now, $throttleKey, $token, $expires) {
+        q($db, 'DELETE FROM login_attempts WHERE username = ?', [$throttleKey]);
+        q($db, 'DELETE FROM sessions WHERE expires_at < ?', [$now->format('Y-m-d H:i:s')]);
+        q($db, 'INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+            [hash('sha256', $token), (int)$user['id'], $now->format('Y-m-d H:i:s'), $expires->format('Y-m-d H:i:s')]);
+        occuaid_audit($db, $user, 'LOGIN', 'Session', 'Signed in.', null, $now->format('Y-m-d H:i:s'));
+    });
     auth_set_cookie($token, $expires->getTimestamp());
     return ['user' => auth_public_user($user)];
 }
 
-function auth_logout(PDO $db): array
+function auth_logout(PDO $db, array $user): array
 {
     $token = $_COOKIE[SESSION_COOKIE] ?? '';
     if (is_string($token) && preg_match('/^[0-9a-f]{64}$/', $token)) {
-        q($db, 'DELETE FROM sessions WHERE token_hash = ?', [hash('sha256', $token)]);
+        occuaid_tx($db, function () use ($db, $user, $token) {
+            q($db, 'DELETE FROM sessions WHERE token_hash = ?', [hash('sha256', $token)]);
+            occuaid_audit($db, $user, 'LOGOUT', 'Session', 'Signed out.');
+        });
     }
     auth_set_cookie('', time() - 3600);
     return ['ok' => true];

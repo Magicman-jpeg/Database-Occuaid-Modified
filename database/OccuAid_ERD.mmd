@@ -19,6 +19,14 @@ erDiagram
         ENUM role
         TINYINT(1) is_active
         DATETIME created_at
+        VARCHAR(16) employee_id UK "NULL"
+        VARCHAR(7) prc_license_no "NULL"
+        DATE prc_expiry_date "NULL"
+        VARCHAR(20) gov_id_type "NULL"
+        VARCHAR(20) gov_id_number "NULL"
+        VARCHAR(40) badge_rfid_uid UK "NULL"
+        TINYINT(1) two_factor_enabled
+        VARCHAR(10) status
     }
     sessions {
         CHAR(64) token_hash PK
@@ -97,4 +105,8 @@ erDiagram
         VARCHAR(60) username
         VARCHAR(255) detail "NULL"
         DATETIME created_at
+        VARCHAR(30) actor_role "NULL"
+        VARCHAR(16) employee_id "NULL"
+        VARCHAR(30) action_type "NULL"
+        VARCHAR(80) target_entity "NULL"
     }

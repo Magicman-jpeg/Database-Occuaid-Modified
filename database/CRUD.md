@@ -13,7 +13,7 @@ Roles (the `users.role` value in brackets):
 
 | Table | Admitting Staff | Supervisor Nurse | Administrative Officer | System / unauthenticated |
 |---|---|---|---|---|
-| `users` | R | R | R | C R U |
+| `users` | R | R | R U D | C R U |
 | `sessions` | R D | R D | R D | C D |
 | `login_attempts` | - | - | - | C R D |
 | `room_types` | R | R | R | C U |
@@ -22,18 +22,18 @@ Roles (the `users.role` value in brackets):
 | `patients` | C R U | R U | (D) | (C R U) |
 | `admissions` | C R | R U | (D) | (C R U) |
 | `placements` | C R | C R U | (D) | (C R U) |
-| `audit_log` | - | - | C R | (C) |
+| `audit_log` | C R | C R | C R | C |
 
 How to read it:
 
 - Parentheses mean demo mode only (`OCCUAID_ENV=demo`): Reset Demo Data (Administrative Officer) and Load Simulated Data (System column, but any role may start it, and its audit row names the user who did).
-- `users`, `sessions`: every signed-in role reads its own user row and session row on every request (the session check). The role deletes its own session at logout. Accounts are created only by the first-run seed. The `is_active` flag is read at sign-in, but no screen or route changes it.
+- `users`, `sessions`: every signed-in role reads its own user row and session row on every request (the session check). The role deletes its own session at logout. Accounts are created by the first-run seed and by public staff registration (pending until the Administrative Officer approves: `U`, or rejects: `D` of a pending row). The `is_active` flag is read at sign-in, but no screen or route changes it.
 - `rooms`, `beds`: the Administrative Officer adds rooms (a room and its beds are created together). `U` on `rooms` means rename, amenities, maintenance and the soft delete (`is_active = 0`). `D` is a real delete, allowed only for a room that never held a patient. Beds are never updated: their number and room do not change.
 - `patients`: Admitting Staff creates a patient (new) or updates the contact, sex and condition flags of an existing one (readmission). The nurse updates the condition flags during a move. The Administrative Officer has no access to patient data.
 - `admissions`: created by Admitting Staff, updated by the nurse (assign sets ADMITTED, discharge sets DISCHARGED).
 - `placements`: created as AWAITING_PLACEMENT by Admitting Staff. The nurse updates that row to ACTIVE (assign), and a move closes the row (MOVED) and creates a new ACTIVE one. Discharge closes it.
 - Room, bed, room type and patient data are read by every role in the SQL, but the API returns patient names only to the Supervisor Nurse (`rooms_load` is called with `$user['role'] === ROLE_NURSE`).
-- `users`, `room_types` and `audit_log` have no delete path at all.
+- `room_types` and `audit_log` have no delete path at all. `users` is deleted only by rejecting a pending registration. Every role writes audit rows through its actions (login, logout and its own work), and every role can read them through `/api/audit-log`.
 
 ## 2. Soft delete and hard delete
 
@@ -44,7 +44,8 @@ How to read it:
 | `sessions` row | Hard delete | Logout, and expired sessions are purged at every successful sign-in. |
 | `login_attempts` rows | Hard delete | Cleared on a good sign-in, purged when older than 15 minutes, restarted when a lock has run out. |
 | `placements`, `admissions`, `patients` | Hard delete | **Only** Reset Demo Data (demo mode, Administrative Officer). The normal workflow never deletes them. Discharge and move change `status`, they do not delete. |
-| `users`, `room_types`, `audit_log` | Never deleted | No route does it. Reset Demo Data keeps the audit log. |
+| `users` | Hard delete, pending rows only | Reject Registration. Active accounts are never deleted. |
+| `room_types`, `audit_log` | Never deleted | No route does it. Reset Demo Data keeps the audit log and every staff account. |
 
 ## 3. Routes and roles
 
@@ -54,6 +55,8 @@ From the route table in `php/index.php`. The dispatcher calls `require_role()` b
 |---|---|---|
 | `GET /api/health` | public | 4.1 |
 | `POST /api/auth/login` | public | 4.2 |
+| `POST /api/register` | public | 4.5 |
+| `POST /api/auth/badge` | public (demo mode) | 4.7 |
 | `GET /api/auth/lockout` | public | 4.3 |
 | `POST /api/auth/logout` | all three | 4.4 |
 | `GET /api/auth/me` | all three | 4.1 (session check only) |
@@ -64,7 +67,9 @@ From the route table in `php/index.php`. The dispatcher calls `require_role()` b
 | `GET /api/patients/:id/history`, `/api/admissions/:id/placements` | Admitting Staff, Supervisor Nurse | 6.4 |
 | `POST /api/admissions/:id/assign`, `/move`, `/discharge` | Supervisor Nurse | 7.1, 7.2, 7.3 |
 | `POST /api/rooms`, `PATCH /api/rooms/:id`, `PATCH .../amenities`, `PATCH .../status`, `DELETE /api/rooms/:id` | Administrative Officer | 8.1 to 8.5 |
+| `GET /api/audit-log` | all three | 8.6 |
 | `GET /api/admin/audit-log` | Administrative Officer | 8.6 |
+| `GET /api/admin/staff`, `POST /api/admin/staff/:id/approve`, `/reject` | Administrative Officer | 4.6 |
 | `POST /api/admin/reset-demo` | Administrative Officer (demo mode) | 9.2 |
 | `POST /api/demo/load-sample` | all three (demo mode) | 9.1 |
 
@@ -78,7 +83,7 @@ Runs before every handler except health and login. The cookie token is hashed wi
 
 ```sql
 -- auth_session_user(): reads sessions and users
-SELECT u.id, u.username, u.email, u.full_name, u.role
+SELECT u.id, u.username, u.email, u.full_name, u.role, u.employee_id
                      FROM sessions s JOIN users u ON u.id = s.user_id
                     WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1
 
@@ -94,7 +99,7 @@ Reads `users`, reads and writes `login_attempts`, writes `sessions`. The throttl
 
 ```sql
 -- 1. find the account by username or email
-SELECT id, username, email, password_hash, full_name, role, is_active
+SELECT id, username, email, password_hash, full_name, role, is_active, employee_id, status
                      FROM users WHERE username = ? OR email = ?
 
 -- 2. is the key locked? Counts failures in the last 15 minutes
@@ -110,11 +115,13 @@ DELETE FROM login_attempts WHERE username = ?
 
 INSERT INTO login_attempts (username, attempted_at) VALUES (?, ?)
 
--- 3b. correct password: clear the failures (same statement as above), purge expired sessions, create the session
+-- 3b. correct password, in one transaction: clear the failures (same statement as above), purge expired sessions, create the session, write the LOGIN audit row (see 8)
 DELETE FROM sessions WHERE expires_at < ?
 
 INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)
 ```
+
+A registration that an Administrative Officer has not approved yet has `is_active = 0` and `status = 'pending'`. It fails at step 3a with the same message as a wrong password and counts toward the lock. Failed sign-ins write no audit row, so anyone could not fill the audit log; the failures in `login_attempts` are their record.
 
 Rule: 5 failures within 15 minutes lock the key for 30 seconds from the latest failure (HTTP 429). The session lasts 8 hours. Soft or hard delete: the two `DELETE` statements are housekeeping (hard delete). Protected by: `ix_login_attempts_user (username, attempted_at)` for the count, `ix_sessions_expires` for the purge, `fk_sessions_user`, and the primary key on `token_hash`.
 
@@ -128,7 +135,59 @@ Read only. It runs statements 1 and 2 above, so the sign-in page can restore the
 DELETE FROM sessions WHERE token_hash = ?
 ```
 
-Hard delete of the caller's own session row.
+Hard delete of the caller's own session row. It runs in one transaction with the `LOGOUT` audit row.
+
+### 4.5 Staff registration: `POST /api/register` (public)
+
+Creates a pending account: `status = 'pending'`, `is_active = 0`, so it cannot sign in. Validation (all server side) is in `php/staff.php`: employee ID `EMP-YYYY-NNNN`, hospital email ending `@occuaid-hospital.ph`, a password of 10 or more characters with upper case, lower case, digit and symbol, a 7-digit PRC license with an unexpired date for a Supervisor Nurse (Asia/Manila), a government ID type and a number that matches its pattern. The rate limit reuses `login_attempts` with the key `reg|<client address>`: 10 registrations per 15 minutes. The checks, the insert, the counter and the `REGISTER_STAFF` audit row run in one transaction.
+
+```sql
+-- rate limit
+SELECT COUNT(*) FROM login_attempts WHERE username = ? AND attempted_at >= ?
+
+-- duplicates, case-insensitive for username and email (409 with the field name)
+SELECT id FROM users WHERE LOWER(username) = ?
+
+SELECT id FROM users WHERE LOWER(email) = ?
+
+SELECT id FROM users WHERE employee_id = ?
+
+SELECT id FROM users WHERE badge_rfid_uid = ?
+
+-- the pending account
+INSERT INTO users (username, email, password_hash, full_name, role, is_active, created_at, employee_id, prc_license_no, prc_expiry_date, gov_id_type, gov_id_number, badge_rfid_uid, two_factor_enabled, status)
+                    VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+
+INSERT INTO login_attempts (username, attempted_at) VALUES (?, ?)
+
+DELETE FROM login_attempts WHERE username = ? AND attempted_at < ?
+```
+
+Protected by: unique keys `uq_users_username`, `uq_users_email`, `uq_users_employee_id`, `uq_users_badge_rfid` and the checks `ck_users_status` and `ck_users_2fa`.
+
+### 4.6 Staff approval (Administrative Officer): `GET /api/admin/staff`, `POST /api/admin/staff/:id/approve`, `POST /api/admin/staff/:id/reject`
+
+The list returns pending accounts first, with the government ID masked to its last 4 characters (`gov_id_masked`). Approve and reject lock the row, accept only a pending account (409 otherwise), and write `APPROVE_STAFF` or `REJECT_STAFF` in the same transaction. Reject deletes the pending row, so its employee ID and email can be used again. Its audit rows stay: they keep the username, role and employee ID as text.
+
+```sql
+-- (dynamic) the list adds an optional status filter and orders pending first
+SELECT id, employee_id, username, full_name, email, role, status, is_active, prc_license_no, prc_expiry_date,
+       gov_id_type, gov_id_number, badge_rfid_uid, two_factor_enabled, created_at FROM users ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, id
+
+-- approve
+UPDATE users SET status = 'active', is_active = 1 WHERE id = ?
+
+-- reject (hard delete of a pending account only)
+DELETE FROM users WHERE id = ?
+```
+
+### 4.7 Quick Tap badge lookup: `POST /api/auth/badge` (public, demo environment only)
+
+Resolves a badge UID to a username so the sign-in form can fill it in. It never signs anyone in and returns nothing but the username. Outside `OCCUAID_ENV=demo` it answers 403.
+
+```sql
+SELECT username FROM users WHERE badge_rfid_uid = ? AND status = 'active' AND is_active = 1
+```
 
 ## 5. Reading rooms
 
@@ -380,8 +439,11 @@ Each action is one transaction. The audit row is written inside that transaction
 -- room_lock(): locking read. 404 when missing, 409 when already removed
 SELECT id, room_number, is_maintenance, is_active FROM rooms WHERE id = ?
 
--- occuaid_audit(): called inside each action below
-INSERT INTO audit_log (action, user_id, username, detail, created_at) VALUES (?, ?, ?, ?, ?)
+-- occuaid_audit(): called inside each action below. The role and employee ID of the actor are read first when the caller did not pass them
+SELECT role, employee_id FROM users WHERE id = ?
+
+INSERT INTO audit_log (action, user_id, username, detail, created_at, actor_role, employee_id, action_type, target_entity)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 
 -- the result of every action is read back with the three room reads of 5.1
 ```
@@ -451,16 +513,20 @@ UPDATE rooms SET is_active = 0 WHERE id = ?
 
 Audit action `room_deleted` for the hard delete and `room_deactivated` for the soft delete. Protected by: `fk_placements_room` and `fk_placements_bed_room`. Even without the PHP check, the database would refuse to delete a room or bed that a placement still points to, so history cannot be orphaned. A removed room keeps its number reserved (`uq_rooms_number_key` covers removed rooms too).
 
-### 8.6 Audit log: `GET /api/admin/audit-log?limit=`
+### 8.6 Audit log: `GET /api/audit-log` (Administrative Officer and Supervisor Nurse), `GET /api/admin/audit-log` (Administrative Officer)
 
-Read only, newest first. The limit is cast to a number from 1 to 200 (default 50) before it is added to the text, so it is not a parameter.
+Read only, newest first, no route edits or deletes a row. Every signed-in role can read `/api/audit-log`; an anonymous caller gets 401. The old `/api/admin/audit-log` route stays and keeps its administrator-only guard. The limit is cast to a number from 1 to 200 (default 50) before it is added to the text, so it is not a parameter. Optional filters, all bound parameters: `action_type`, `actor_role`, `since_id` (rows newer than an id, for live refresh) and `q` (text in the detail, username, employee ID or target, with `%` and `_` escaped). The screen shows the id as `AUD-000123`. The actor name, and the role and employee ID of rows from before the v2 migration, come from a join to `users`.
 
 ```sql
--- (dynamic) the limit is an integer between 1 and 200, shown here as 50
-SELECT id, action, username, detail, created_at FROM audit_log ORDER BY id DESC LIMIT 50
+-- (dynamic) the filters are optional AND conditions and the limit is an integer between 1 and 200, shown here as 50
+SELECT a.id, a.action, a.username, a.detail, a.created_at, a.actor_role, a.employee_id, a.action_type, a.target_entity,
+       u.full_name AS actor_name, u.role AS user_role, u.employee_id AS user_employee_id
+  FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 50
 ```
 
-Index `ix_audit_log_created` is on `created_at`. Entries hold no patient data.
+Index `ix_audit_log_created` is on `created_at`. Entries hold patient codes and room and bed numbers, never patient names, and a government ID only as its last 4 characters.
+
+Audit action types: `LOGIN`, `LOGOUT`, `REGISTER_STAFF`, `APPROVE_STAFF`, `REJECT_STAFF`, `ADMIT_PATIENT`, `ASSIGN_ROOM`, `MOVE_PATIENT`, `DISCHARGE`, `ROOM_ADD`, `ROOM_MAINTENANCE`, `ROOM_UPDATE`, `ROOM_REMOVE`, `LOAD_SAMPLE`, `RESET_DEMO`. Each is written in the transaction of the change it records, so a refused action leaves no row. Failed sign-ins are not logged (see 4.2). Load Simulated Data writes one `LOAD_SAMPLE` row, not one per sample patient.
 
 ## 9. Demo mode operations
 
@@ -504,18 +570,19 @@ DELETE FROM admissions
 -- (dynamic)
 DELETE FROM patients
 
-INSERT INTO audit_log (action, user_id, username, detail, created_at) VALUES (?, ?, ?, ?, ?)
+INSERT INTO audit_log (action, user_id, username, detail, created_at, actor_role, employee_id, action_type, target_entity)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ```
 
-The audit action is `reset_demo_data`. Kept: `beds`, `rooms`, `room_types`, `users`, `sessions`, `login_attempts` and `audit_log`. The delete order is forced by `fk_placements_admission` and `fk_admissions_patient`: a parent cannot go before its children.
+The audit action is `reset_demo_data` (`action_type` `RESET_DEMO`). Kept: `beds`, `rooms`, `room_types`, `users`, `sessions`, `login_attempts` and `audit_log`. The delete order is forced by `fk_placements_admission` and `fk_admissions_patient`: a parent cannot go before its children.
 
 ## 10. First run: seeding and migrations (System)
 
 `occuaid_bootstrap()` runs on the first request of a new connection. The schema is applied from the `.sql` file when the tables are missing. Seeding runs only when `users` or `room_types` is empty. On MySQL, accounts are seeded only when `OCCUAID_SEED_PASSWORD` or `OCCUAID_SEED_ACCOUNTS=1` is set. The seed creates 3 accounts, 9 room types, 32 rooms and 68 beds, and never any patient.
 
 ```sql
-INSERT INTO users (username, email, password_hash, full_name, role, is_active, created_at)
-                    VALUES (?, ?, ?, ?, ?, 1, ?)
+INSERT INTO users (username, email, password_hash, full_name, role, is_active, created_at, employee_id, prc_license_no, prc_expiry_date, badge_rfid_uid, status)
+                    VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 'active')
 
 INSERT INTO room_types (name, category, ward_kind, default_beds, default_amenities, is_isolation_unit)
                     VALUES (?, ?, ?, ?, ?, ?)
@@ -526,7 +593,7 @@ INSERT INTO rooms (room_number, room_type_id, bed_capacity, amenities, is_mainte
 INSERT INTO beds (room_id, bed_number) VALUES (?, ?)
 ```
 
-Older databases are migrated in place without deleting rows: two renames (`UPDATE users SET full_name = 'Administrative Officer' ...` and the pediatric ward names in `room_types`), the `placements.is_contagious` and `is_critical` columns, the `audit_log` table, the indexes and the composite foreign key (see `database/ERD.md`, section 9).
+Older databases are migrated in place without deleting rows. The v2 migration (`occuaid_migrate_staff_audit()`) adds the `users` columns `employee_id`, `prc_license_no`, `prc_expiry_date`, `gov_id_type`, `gov_id_number`, `badge_rfid_uid`, `two_factor_enabled` and `status`, and the `audit_log` columns `actor_role`, `employee_id`, `action_type` and `target_entity`; it moves the three seeded accounts to `@occuaid-hospital.ph` emails with employee IDs `EMP-2026-0001` to `0003` (usernames and passwords unchanged) and back-fills the new audit columns of old rows from the old `action` code. Other migrations: two renames (`UPDATE users SET full_name = 'Administrative Officer' ...` and the pediatric ward names in `room_types`), the `placements.is_contagious` and `is_critical` columns, the `audit_log` table, the indexes and the composite foreign key (see `database/ERD.md`, section 9).
 
 ## 11. What protects the data, in one list
 

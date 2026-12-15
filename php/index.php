@@ -9,6 +9,7 @@ require_once __DIR__ . '/validation.php';
 require_once __DIR__ . '/allocation.php';
 require_once __DIR__ . '/rooms.php';
 require_once __DIR__ . '/patients.php';
+require_once __DIR__ . '/staff.php';
 require_once __DIR__ . '/demo.php';
 
 function route_id(array $m, int $i = 1): int
@@ -34,8 +35,10 @@ function api_routes(): array
             return ['ok' => true];
         }],
         ['POST', '#^/api/auth/login$#', null, fn(PDO $db, $m, $body) => auth_login($db, $body)],
+        ['POST', '#^/api/register$#', null, fn(PDO $db, $m, $body) => [201, staff_register($db, $body)]],
+        ['POST', '#^/api/auth/badge$#', null, fn(PDO $db, $m, $body) => staff_badge_lookup($db, $body)],
         ['GET', '#^/api/auth/lockout$#', null, fn(PDO $db) => auth_lockout_status($db, $_GET)],
-        ['POST', '#^/api/auth/logout$#', $any, fn(PDO $db) => auth_logout($db)],
+        ['POST', '#^/api/auth/logout$#', $any, fn(PDO $db, $m, $body, $user) => auth_logout($db, $user)],
         ['GET', '#^/api/auth/me$#', $any, fn(PDO $db, $m, $body, $user) => ['user' => auth_public_user($user)]],
 
         ['GET', '#^/api/summary$#', $any, fn(PDO $db) => rooms_summary($db)],
@@ -54,7 +57,13 @@ function api_routes(): array
         ['PATCH', '#^/api/rooms/([^/]+)/status$#', $admin, fn(PDO $db, $m, $body, $user) => rooms_set_status($db, $user, route_id($m), $body)],
         ['DELETE', '#^/api/rooms/([^/]+)$#', $admin, fn(PDO $db, $m, $body, $user) => rooms_remove($db, $user, route_id($m))],
 
+        // Audit log: read-only, visible to every signed-in role (all three), so the website can show who did what.
+        // /api/admin/audit-log is the older administrator-only route and stays as it was.
+        ['GET', '#^/api/audit-log$#', $any, fn(PDO $db) => audit_log_list($db, $_GET)],
         ['GET', '#^/api/admin/audit-log$#', $admin, fn(PDO $db) => audit_log_list($db, $_GET)],
+        ['GET', '#^/api/admin/staff$#', $admin, fn(PDO $db) => staff_list($db, $_GET)],
+        ['POST', '#^/api/admin/staff/([^/]+)/approve$#', $admin, fn(PDO $db, $m, $body, $user) => staff_approve($db, $user, route_id($m))],
+        ['POST', '#^/api/admin/staff/([^/]+)/reject$#', $admin, fn(PDO $db, $m, $body, $user) => staff_reject($db, $user, route_id($m))],
         ['POST', '#^/api/admin/reset-demo$#', $admin, fn(PDO $db, $m, $body, $user) => demo_reset($db, $user)],
         ['POST', '#^/api/demo/load-sample$#', $any, fn(PDO $db, $m, $body, $user) => demo_load_sample($db, $user)],
 
@@ -65,7 +74,7 @@ function api_routes(): array
         ['GET', '#^/api/admissions/([^/]+)/placements$#', $clinical, fn(PDO $db, $m) => admission_placements($db, route_id($m))],
         ['POST', '#^/api/admissions/([^/]+)/assign$#', $nurse, fn(PDO $db, $m, $body, $user) => admissions_assign($db, $user, route_id($m), $body)],
         ['POST', '#^/api/admissions/([^/]+)/move$#', $nurse, fn(PDO $db, $m, $body, $user) => admissions_move($db, $user, route_id($m), $body)],
-        ['POST', '#^/api/admissions/([^/]+)/discharge$#', $nurse, fn(PDO $db, $m) => admissions_discharge($db, route_id($m))],
+        ['POST', '#^/api/admissions/([^/]+)/discharge$#', $nurse, fn(PDO $db, $m, $body, $user) => admissions_discharge($db, $user, route_id($m))],
     ];
 }
 

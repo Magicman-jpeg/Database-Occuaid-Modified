@@ -24,6 +24,23 @@
   const LOGIN_WINDOW_SECONDS = 900;
   // A stable patient aged 18 or younger uses only the sex-matched Pediatric Ward (or Private/Semi-Private); 19 and older never use a pediatric ward.
   const KID_MAX_AGE = 18;
+  // The shared state keeps the newest AUDIT_MAX_ENTRIES audit rows (about 190 bytes each, so well inside the 700 KB shared-state cap).
+  // The PHP database keeps every row. Older rows are dropped when a new one is written.
+  const AUDIT_MAX_ENTRIES = 2000;
+  // Safety net for unusually long rows: the audit rows may not serialise to more than this many characters. Whichever limit is hit first applies.
+  const AUDIT_MAX_BYTES = 450 * 1024;
+  const STAFF_EMAIL_DOMAIN = '@occuaid-hospital.ph';
+  const GOV_ID_TYPES = ['PhilHealth', 'SSS', 'Pag-IBIG', 'TIN', 'National ID', 'Passport', "Driver's License"];
+  // Registrations allowed per window. Browsers and the shared server have no client address here, so the budget is global.
+  const REGISTER_MAX = 10;
+  const REGISTER_WINDOW_SECONDS = 900;
+  const REGISTERED_MESSAGE = 'Your registration was submitted. An Administrative Officer must approve it before you can sign in.';
+  // username, email, name, role, employee id, PRC license, PRC expiry, badge UID, password. Same accounts as php/bootstrap.php occuaid_demo_accounts().
+  const DEMO_ACCOUNTS = [
+    ['admitting', 'admitting@occuaid-hospital.ph', 'Admitting Staff', 'admitting_staff', 'EMP-2026-0001', null, null, '04A3F21B01', 'Admitting2025!'],
+    ['supervisor', 'supervisor@occuaid-hospital.ph', 'Supervisor Nurse', 'supervisor_nurse', 'EMP-2026-0002', '0087654', '2035-12-31', '04A3F21B02', 'Supervisor2025!'],
+    ['admin', 'admin@occuaid-hospital.ph', 'Administrative Officer', 'hospital_admin', 'EMP-2026-0003', null, null, '04A3F21B03', 'Admin2025!'],
+  ];
 
   class HttpError extends Error {
     constructor(status, message, payload = {}) {
@@ -40,6 +57,8 @@
 
   // Set only while the demo dataset is built, so the real rule functions stamp seeded rows in the past.
   let seedClock = null;
+  // True while the demo dataset is built: the per-admission audit rows are skipped.
+  let auditMuted = false;
 
   const manilaFmt = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -101,19 +120,16 @@
     const now = nowManila();
     const s = {
       version: DATA_VERSION,
-      seq: { user: 0, room_type: 0, room: 0, bed: 0, patient: 0, admission: 0, placement: 0 },
+      seq: { user: 0, room_type: 0, room: 0, bed: 0, patient: 0, admission: 0, placement: 0, audit: 0 },
       users: [], room_types: [], rooms: [], beds: [], patients: [], admissions: [], placements: [], login_attempts: [], audit_log: [],
     };
-    const accounts = [
-      ['admitting', 'admitting@occuaid.local', 'Admitting Staff', ROLE_ADMITTING, 'Admitting2025!'],
-      ['supervisor', 'supervisor@occuaid.local', 'Supervisor Nurse', ROLE_NURSE, 'Supervisor2025!'],
-      ['admin', 'admin@occuaid.local', 'Administrative Officer', ROLE_ADMIN, 'Admin2025!'],
-    ];
-    for (const [username, email, full_name, role, password] of accounts) {
+    for (const [username, email, full_name, role, employee_id, prc, prcExpiry, badge, password] of DEMO_ACCOUNTS) {
       const salt = randomSalt();
       s.users.push({
         id: ++s.seq.user, username, email, full_name, role, salt,
         password_hash: await hashPassword(salt, password), is_active: 1, created_at: now,
+        employee_id, prc_license_no: prc, prc_expiry_date: prcExpiry, gov_id_type: null, gov_id_number: null,
+        badge_rfid_uid: badge, two_factor_enabled: 0, status: 'active',
       });
     }
     for (const [name, category, ward_kind, beds, amen, iso, prefix, first, count] of ROOM_TYPE_SEED) {
@@ -203,6 +219,8 @@
     const nurse = s.users.find((u) => u.role === ROLE_NURSE);
     const base = Date.now();
     let skipped = 0;
+    // The loader writes one summary audit row (demoLoadSample), not one per sample admission.
+    auditMuted = true;
     try {
       for (const [first, last, sex, age, extraDays, contact, flags, steps] of DEMO_PATIENTS) {
         if (!demoStoryPossible(s, steps)) {
@@ -222,7 +240,7 @@
             admissionId = res.admission_id;
             patientId = res.patient_id;
           } else if (action === 'discharge') {
-            admissionsDischarge(s, admissionId);
+            admissionsDischarge(s, nurse, admissionId);
           } else {
             const room = demoRoom(s, roomKey);
             const target = {
@@ -235,6 +253,7 @@
       }
     } finally {
       seedClock = null;
+      auditMuted = false;
     }
     return skipped;
   }
@@ -261,6 +280,66 @@
     }
   }
 
+  /**
+   * v2 migration (staff registration and audit trail), the same steps as php/bootstrap.php occuaid_migrate_staff_audit().
+   * Adds the new user fields, gives the seeded accounts employee IDs, @occuaid-hospital.ph emails, a PRC license (supervisor)
+   * and a demo badge UID, and gives old audit rows an action_type. Idempotent. Returns true when something changed.
+   */
+  function migrateStaffAudit(s) {
+    let changed = false;
+    const set = (o, k, v) => {
+      if (o[k] === undefined) {
+        o[k] = v;
+        changed = true;
+      }
+    };
+    for (const u of s.users) {
+      set(u, 'employee_id', null);
+      set(u, 'prc_license_no', null);
+      set(u, 'prc_expiry_date', null);
+      set(u, 'gov_id_type', null);
+      set(u, 'gov_id_number', null);
+      set(u, 'badge_rfid_uid', null);
+      set(u, 'two_factor_enabled', 0);
+      set(u, 'status', 'active');
+    }
+    for (const [username, email, , role, empId, prc, prcExpiry, badge] of DEMO_ACCOUNTS) {
+      const u = s.users.find((x) => x.username === username && x.role === role);
+      if (!u) continue;
+      if (u.employee_id === null && !s.users.some((x) => x.employee_id === empId)) {
+        u.employee_id = empId;
+        changed = true;
+      }
+      const old = email.replace(STAFF_EMAIL_DOMAIN, '@occuaid.local');
+      if (u.email === old && !s.users.some((x) => x.email === email)) {
+        u.email = email;
+        changed = true;
+      }
+      if (prc !== null && u.prc_license_no === null) {
+        u.prc_license_no = prc;
+        u.prc_expiry_date = prcExpiry;
+        changed = true;
+      }
+      if (u.badge_rfid_uid === null && !s.users.some((x) => x.badge_rfid_uid === badge)) {
+        u.badge_rfid_uid = badge;
+        changed = true;
+      }
+    }
+    const legacy = { room_added: 'ROOM_ADD', room_status_changed: 'ROOM_MAINTENANCE', room_renamed: 'ROOM_UPDATE', room_amenities_updated: 'ROOM_UPDATE',
+      room_deleted: 'ROOM_REMOVE', room_deactivated: 'ROOM_REMOVE', reset_demo_data: 'RESET_DEMO', load_sample_data: 'LOAD_SAMPLE' };
+    for (const e of s.audit_log) {
+      if (e.action_type !== undefined) continue;
+      e.action_type = legacy[e.action] || String(e.action || '').toUpperCase();
+      changed = true;
+    }
+    const last = s.audit_log.length ? s.audit_log[s.audit_log.length - 1].id : 0;
+    if (typeof s.seq.audit !== 'number' || s.seq.audit < last) {
+      s.seq.audit = last;
+      changed = true;
+    }
+    return changed;
+  }
+
   /** Create the seed on first use, or replace data written by an older version. */
   /** In-place migration of stored data from an earlier build. No DATA_VERSION bump, nothing is removed. */
   function migrateState() {
@@ -277,6 +356,7 @@
         changed = true;
       }
     }
+    if (migrateStaffAudit(s)) changed = true;
     // Pediatric ward rename: only the name changes (ids, ward_kind keys, room numbers, beds and placements stay).
     for (const [oldName, newName, kind] of [['Girl Kid Ward', 'Female Pediatric Ward', 'GIRL_KID'], ['Boy Kid Ward', 'Male Pediatric Ward', 'BOY_KID']]) {
       const t = s.room_types.find((x) => x.name === oldName && x.ward_kind === kind);
@@ -791,6 +871,8 @@
       id: ++s.seq.placement, admission_id: adm.id, bed_id: null, room_id: null, status: 'AWAITING_PLACEMENT',
       placed_at: now, ended_at: null, created_by: user.id,
     });
+    const code = patientCode(patient.id);
+    auditLog(s, user, 'ADMIT_PATIENT', `Patient ${code}`, `${existing ? 'Readmitted' : 'Admitted'} ${code} (awaiting placement).`, undefined, now);
     return {
       patient: patientPublic(patient), patient_id: patient.id, patient_code: patientCode(patient.id), admission_id: adm.id, status: 'AWAITING_PLACEMENT',
       admitted_at: now, admissions_count: s.admissions.filter((a) => a.patient_id === patient.id).length, existing_patient: existing,
@@ -820,7 +902,7 @@
       throw new HttpError(409, 'Only admissions awaiting placement can be assigned. Use move for admitted patients.');
     }
     const patient = byId(s.patients, adm.patient_id);
-    const [room, , occupants] = lockTarget(s, roomId, bedId, id);
+    const [room, bed, occupants] = lockTarget(s, roomId, bedId, id);
     requirePermitted(patient, room);
     requireConfirmation(allocWarnings(patient, room, occupants), body);
     const pl = s.placements.find((x) => x.admission_id === id && x.status === 'AWAITING_PLACEMENT');
@@ -830,6 +912,8 @@
       is_contagious: patient.is_contagious, is_critical: patient.is_critical,
     });
     adm.status = 'ADMITTED';
+    const code = patientCode(patient.id);
+    auditLog(s, user, 'ASSIGN_ROOM', `Patient ${code}`, `Assigned ${code} to room ${room.room_number} bed ${bed.bed_number}.`);
     return admissionRow(s, adm);
   }
 
@@ -847,9 +931,11 @@
     const saved = byId(s.patients, adm.patient_id);
     // Validate against the candidate condition, then save it. A rejected move changes nothing.
     const patient = { ...saved, is_contagious: contagious, is_critical: critical };
-    const [room, , occupants] = lockTarget(s, roomId, bedId, id);
+    const [room, bed, occupants] = lockTarget(s, roomId, bedId, id);
     requirePermitted(patient, room);
     requireConfirmation(allocWarnings(patient, room, occupants), body);
+    const fromBed = byId(s.beds, cur.bed_id);
+    const fromRoom = byId(s.rooms, cur.room_id);
     const now = nowManila();
     saved.is_contagious = contagious;
     saved.is_critical = critical;
@@ -859,14 +945,20 @@
       id: ++s.seq.placement, admission_id: id, bed_id: bedId, room_id: roomId, status: 'ACTIVE',
       placed_at: now, ended_at: null, created_by: user.id, is_contagious: contagious, is_critical: critical,
     });
+    const code = patientCode(saved.id);
+    auditLog(s, user, 'MOVE_PATIENT', `Patient ${code}`,
+      `Moved ${code} from room ${fromRoom.room_number} bed ${fromBed.bed_number} to room ${room.room_number} bed ${bed.bed_number}.`);
     return admissionRow(s, adm);
   }
 
-  function admissionsDischarge(s, id) {
+  function admissionsDischarge(s, user, id) {
     const adm = admissionLock(s, id);
     if (adm.status !== 'ADMITTED') throw new HttpError(409, 'Only admitted patients can be discharged.');
     const cur = s.placements.find((x) => x.admission_id === id && x.status === 'ACTIVE');
     if (!cur) throw new HttpError(409, 'Admission has no active placement.');
+    const code = patientCode(adm.patient_id);
+    auditLog(s, user, 'DISCHARGE', `Patient ${code}`,
+      `Discharged ${code} from room ${byId(s.rooms, cur.room_id).room_number} bed ${byId(s.beds, cur.bed_id).bed_number}.`);
     const now = nowManila();
     cur.status = 'DISCHARGED';
     cur.ended_at = now;
@@ -949,7 +1041,7 @@
     assertRoomUnique(s, number, id);
     const oldNumber = room.room_number;
     room.room_number = number;
-    demoAudit(s, user, 'room_renamed', `Renamed room ${oldNumber} to ${number}.`, nowManila(clock()));
+    auditLog(s, user, 'ROOM_UPDATE', `Room ${number}`, `Renamed room ${oldNumber} to ${number}.`, 'room_renamed');
     return roomById(s, id);
   }
 
@@ -973,7 +1065,7 @@
     if (type.default_beds === 1 && beds !== 1) throw invalid({ bed_capacity: 'This room type has exactly 1 bed.' });
     assertRoomUnique(s, number, null);
     const room = addRoom(s, number, typeId, beds, amenities === null || amenities === '' ? type.default_amenities : amenities, nowManila());
-    demoAudit(s, user, 'room_added', `Added room ${number} with ${beds} bed${beds === 1 ? '' : 's'}.`, nowManila(clock()));
+    auditLog(s, user, 'ROOM_ADD', `Room ${number}`, `Added room ${number} with ${beds} bed${beds === 1 ? '' : 's'}.`, 'room_added');
     return roomById(s, room.id);
   }
 
@@ -989,7 +1081,7 @@
     const room = roomLock(s, id);
     if (room.is_active !== 1) throw new HttpError(409, 'Room has been removed.');
     room.amenities = text;
-    demoAudit(s, user, 'room_amenities_updated', `Updated amenities of room ${room.room_number}.`, nowManila(clock()));
+    auditLog(s, user, 'ROOM_UPDATE', `Room ${room.room_number}`, `Updated amenities of room ${room.room_number}.`, 'room_amenities_updated');
     return roomById(s, id);
   }
 
@@ -1002,7 +1094,7 @@
       throw new HttpError(409, `Room ${room.room_number} has patients in it. Move or discharge them before maintenance.`);
     }
     room.is_maintenance = status === 'maintenance' ? 1 : 0;
-    demoAudit(s, user, 'room_status_changed', `Room ${room.room_number} set to ${status}.`, nowManila(clock()));
+    auditLog(s, user, 'ROOM_MAINTENANCE', `Room ${room.room_number}`, `Room ${room.room_number} set to ${status}.`, 'room_status_changed');
     return roomById(s, id);
   }
 
@@ -1014,11 +1106,11 @@
     if (!s.placements.some((pl) => pl.room_id === id)) {
       s.beds = s.beds.filter((b) => b.room_id !== id);
       s.rooms = s.rooms.filter((r) => r.id !== id);
-      demoAudit(s, user, 'room_deleted', `Deleted room ${room.room_number} (never held a patient).`, nowManila(clock()));
+      auditLog(s, user, 'ROOM_REMOVE', `Room ${room.room_number}`, `Deleted room ${room.room_number} (never held a patient).`, 'room_deleted');
       return { ok: true, result: 'deleted' };
     }
     room.is_active = 0;
-    demoAudit(s, user, 'room_deactivated', `Deactivated room ${room.room_number} (kept for patient history).`, nowManila(clock()));
+    auditLog(s, user, 'ROOM_REMOVE', `Room ${room.room_number}`, `Deactivated room ${room.room_number} (kept for patient history).`, 'room_deactivated');
     return { ok: true, result: 'deactivated' };
   }
 
@@ -1039,7 +1131,7 @@
     const u = byId(s.users, sess.user_id);
     return u && u.is_active === 1 ? u : null;
   }
-  const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, full_name: u.full_name, role: u.role });
+  const publicUser = (u) => ({ id: u.id, username: u.username, email: u.email, full_name: u.full_name, role: u.role, employee_id: u.employee_id || null });
 
   const authIdent = (raw) => (typeof raw === 'string' ? raw.trim().toLowerCase() : '');
 
@@ -1079,6 +1171,9 @@
     if (remaining > 0) throw lockedError(remaining);
     const digest = await hashPassword(user ? user.salt : 'occuaid-timing-pad', password);
     const valid = user !== null && digest === user.password_hash;
+    // A pending registration has is_active 0, so it fails here with the same message and counts toward the lock.
+    // Failed sign-ins write no audit row: anyone can send them, so they could push real entries out of the capped log.
+    // The lock counter above is their record.
     if (!user || !valid || user.is_active !== 1) {
       // Hashing yielded to other tabs, so apply the attempt to freshly read state, not the stale snapshot.
       const fresh = readState();
@@ -1096,9 +1191,192 @@
     const fresh = readState();
     if (!fresh) throw new Error('Stored data could not be read.');
     fresh.login_attempts = fresh.login_attempts.filter((a) => a.key !== key);
+    auditLog(fresh, user, 'LOGIN', 'Session', 'Signed in.', undefined, nowManila(nowMs));
     writeState(fresh);
     storage('sessionStorage').setItem(SESSION_KEY, JSON.stringify({ user_id: user.id, expires: nowMs + SESSION_SECONDS * 1000 }));
     return { user: publicUser(user) };
+  }
+
+  // ------------------------------------------------------------------ staff registration
+
+  /** Last four characters behind asterisks. Mirrors staff_mask_gov_id in php/staff.php. Never returns the full number. */
+  function maskGovId(number) {
+    const n = String(number || '');
+    if (n === '') return '';
+    const tail = n.length > 4 ? n.slice(-4) : '';
+    return '*'.repeat(Math.max(n.length - tail.length, 4)) + tail;
+  }
+
+  /** [number, error]. Spaces and hyphens are dropped. PhilHealth 12 digits, SSS 10, Pag-IBIG 12, TIN 9 or 12; the rest 6 to 20 letters or digits. */
+  function cleanGovId(type, raw) {
+    const n = typeof raw === 'string' ? raw.replace(/[\s-]/g, '').toUpperCase() : '';
+    if (n === '') return ['', 'Government ID number is required.'];
+    const digits = { PhilHealth: [12], SSS: [10], 'Pag-IBIG': [12], TIN: [9, 12] };
+    if (digits[type]) {
+      if (!/^\d+$/.test(n) || !digits[type].includes(n.length)) return [n, `${type} number must be ${digits[type].join(' or ')} digits.`];
+      return [n, null];
+    }
+    if (!/^[A-Z0-9]{6,20}$/.test(n)) return [n, `${type} number must be 6 to 20 letters or digits.`];
+    return [n, null];
+  }
+
+  function passwordError(password) {
+    if (typeof password !== 'string' || password === '') return 'Password is required.';
+    if (password.length < 10 || password.length > 100) return 'Password must be 10 to 100 characters.';
+    if (!/[a-z]/.test(password) || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+      return 'Password needs an upper case letter, a lower case letter, a digit and a symbol.';
+    }
+    return null;
+  }
+
+  /** Mirrors staff_validate_registration in php/staff.php. Returns [clean values, errors by field]. */
+  function validateStaffRegistration(body) {
+    const errors = {};
+    const c = {};
+    c.full_name = vName(body.full_name, 'Full name', errors, 'full_name');
+    c.username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    if (!/^[a-z0-9][a-z0-9._-]{2,29}$/.test(c.username)) errors.username = 'Username must be 3 to 30 characters: lower case letters, digits, dot, underscore or hyphen.';
+    c.email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (c.email.length > 120 || !/^[a-z0-9][a-z0-9._+-]*@occuaid-hospital\.ph$/.test(c.email)) {
+      errors.email = `Use your hospital work email, which ends with ${STAFF_EMAIL_DOMAIN}.`;
+    }
+    c.employee_id = typeof body.employee_id === 'string' ? body.employee_id.trim().toUpperCase() : '';
+    if (!/^EMP-20\d{2}-\d{4}$/.test(c.employee_id)) errors.employee_id = 'Employee ID must look like EMP-2026-0001.';
+    c.password = typeof body.password === 'string' ? body.password : '';
+    const pwErr = passwordError(body.password);
+    if (pwErr) errors.password = pwErr;
+
+    const role = body.role === undefined ? ROLE_ADMITTING : body.role;
+    c.role = typeof role === 'string' ? role : '';
+    if (!ALL_ROLES.includes(c.role)) errors.role = 'Select a valid role.';
+
+    const prcRaw = body.prc_license_no;
+    const prc = typeof prcRaw === 'string' || Number.isInteger(prcRaw) ? String(prcRaw).trim() : '';
+    const exp = typeof body.prc_expiry_date === 'string' ? body.prc_expiry_date.trim() : '';
+    c.prc_license_no = prc === '' ? null : prc;
+    c.prc_expiry_date = exp === '' ? null : exp;
+    const needsPrc = c.role === ROLE_NURSE;
+    if (prc === '' && needsPrc) errors.prc_license_no = 'A Supervisor Nurse needs a PRC license number.';
+    else if (prc !== '' && !/^\d{7}$/.test(prc)) errors.prc_license_no = 'PRC license number must be 7 digits.';
+    if (exp === '' && (needsPrc || prc !== '')) {
+      errors.prc_expiry_date = 'PRC license expiry date is required.';
+    } else if (exp !== '') {
+      let ok = /^\d{4}-\d{2}-\d{2}$/.test(exp);
+      if (ok) {
+        const [y, m, d] = exp.split('-').map(Number);
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        ok = dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+      }
+      if (!ok) errors.prc_expiry_date = 'Enter a valid expiry date (YYYY-MM-DD).';
+      else if (exp < todayManila()) errors.prc_expiry_date = 'The PRC license has expired. Renew it before registering.';
+    }
+
+    c.gov_id_type = typeof body.gov_id_type === 'string' ? body.gov_id_type.trim() : '';
+    if (!GOV_ID_TYPES.includes(c.gov_id_type)) {
+      errors.gov_id_type = 'Select a government ID type.';
+      c.gov_id_number = '';
+    } else {
+      let err;
+      [c.gov_id_number, err] = cleanGovId(c.gov_id_type, body.gov_id_number);
+      if (err) errors.gov_id_number = err;
+    }
+
+    const badge = typeof body.badge_rfid_uid === 'string' ? body.badge_rfid_uid.replace(/[\s:-]/g, '').toUpperCase() : '';
+    if (badge !== '' && !/^[0-9A-F]{8,20}$/.test(badge)) errors.badge_rfid_uid = 'Badge UID must be 8 to 20 hex characters.';
+    c.badge_rfid_uid = badge === '' ? null : badge;
+    const tf = body.two_factor_enabled;
+    c.two_factor_enabled = tf === true || tf === 1 || tf === '1' || tf === 'true' ? 1 : 0;
+    return [c, errors];
+  }
+
+  /** Staff row for the administrator: gov ID masked, no password material. */
+  function staffPublic(u) {
+    return {
+      id: u.id, employee_id: u.employee_id || null, username: u.username, full_name: u.full_name, email: u.email, role: u.role,
+      status: u.status || 'active', is_active: u.is_active === 1, prc_license_no: u.prc_license_no || null, prc_expiry_date: u.prc_expiry_date || null,
+      gov_id_type: u.gov_id_type || null, gov_id_masked: maskGovId(u.gov_id_number), badge_rfid_uid: u.badge_rfid_uid || null,
+      two_factor_enabled: u.two_factor_enabled === 1, created_at: u.created_at,
+    };
+  }
+
+  function registerBudgetLeft(s, nowMs) {
+    const recent = (s.login_attempts || []).filter((a) => a.key === 'reg' && a.at >= nowMs - REGISTER_WINDOW_SECONDS * 1000);
+    return recent.length < REGISTER_MAX;
+  }
+  const registerLimited = () => new HttpError(429, 'Too many registrations from this device. Try again later.', { retry_after_seconds: REGISTER_WINDOW_SECONDS });
+
+  /** POST /api/register (public). Creates a pending account that cannot sign in until an Administrative Officer approves it. */
+  async function staffRegister(s, body) {
+    const nowMs = clock();
+    if (!registerBudgetLeft(s, nowMs)) throw registerLimited();
+    const [c, errors] = validateStaffRegistration(body);
+    if (Object.keys(errors).length) throw invalid(errors);
+    const salt = randomSalt();
+    const passwordHash = await hashPassword(salt, c.password);
+    // Hashing yielded to other tabs, so check again and write on freshly read state.
+    const fresh = readState();
+    if (!fresh) throw new Error('Stored data could not be read.');
+    if (!registerBudgetLeft(fresh, nowMs)) throw registerLimited();
+    const dups = {};
+    if (fresh.users.some((u) => String(u.username).toLowerCase() === c.username)) dups.username = 'That username is already taken.';
+    if (fresh.users.some((u) => String(u.email).toLowerCase() === c.email)) dups.email = 'That email is already registered.';
+    if (fresh.users.some((u) => u.employee_id === c.employee_id)) dups.employee_id = 'That employee ID is already registered.';
+    if (c.badge_rfid_uid !== null && fresh.users.some((u) => u.badge_rfid_uid === c.badge_rfid_uid)) dups.badge_rfid_uid = 'That badge is already registered.';
+    if (Object.keys(dups).length) throw new HttpError(409, 'Some details are already registered.', { errors: dups });
+    const now = nowManila(nowMs);
+    const user = {
+      id: ++fresh.seq.user, username: c.username, email: c.email, full_name: c.full_name, role: c.role, salt, password_hash: passwordHash,
+      is_active: 0, created_at: now, employee_id: c.employee_id, prc_license_no: c.prc_license_no, prc_expiry_date: c.prc_expiry_date,
+      gov_id_type: c.gov_id_type, gov_id_number: c.gov_id_number, badge_rfid_uid: c.badge_rfid_uid, two_factor_enabled: c.two_factor_enabled, status: 'pending',
+    };
+    fresh.users.push(user);
+    fresh.login_attempts = (fresh.login_attempts || []).filter((a) => a.key !== 'reg' || a.at >= nowMs - REGISTER_WINDOW_SECONDS * 1000);
+    fresh.login_attempts.push({ key: 'reg', at: nowMs });
+    // The actor is the applicant, who has no session. The row keeps the requested role and employee id itself, so it survives a rejection.
+    auditLog(fresh, { id: null, username: c.username, role: c.role, employee_id: c.employee_id }, 'REGISTER_STAFF', `Staff ${c.employee_id}`,
+      `Registration submitted for ${c.employee_id} (requested role ${c.role}). Gov ID ${c.gov_id_type} ${maskGovId(c.gov_id_number)}.`, undefined, now);
+    writeState(fresh);
+    return { ok: true, status: 'pending', message: REGISTERED_MESSAGE };
+  }
+
+  function staffList(s, query) {
+    const status = (query.get('status') || '').trim();
+    if (status !== '' && status !== 'pending' && status !== 'active') throw new HttpError(422, 'Unknown status filter.', { errors: { status: 'Use pending or active.' } });
+    const rank = (u) => ((u.status || 'active') === 'pending' ? 0 : 1);
+    return s.users.filter((u) => status === '' || (u.status || 'active') === status)
+      .sort((a, b) => rank(a) - rank(b) || a.id - b.id).map(staffPublic);
+  }
+
+  function staffPendingLocked(s, id) {
+    const u = byId(s.users, id);
+    if (!u) throw new HttpError(404, 'Staff account not found.');
+    if (u.status !== 'pending') throw new HttpError(409, 'Only pending registrations can be approved or rejected.');
+    return u;
+  }
+
+  function staffApprove(s, admin, id) {
+    const u = staffPendingLocked(s, id);
+    u.status = 'active';
+    u.is_active = 1;
+    auditLog(s, admin, 'APPROVE_STAFF', `Staff ${u.employee_id}`, `Approved ${u.employee_id} as ${u.role}.`);
+    return staffPublic(u);
+  }
+
+  /** Rejecting deletes the pending account, so its employee ID and email can be used again. The audit rows stay. */
+  function staffReject(s, admin, id) {
+    const u = staffPendingLocked(s, id);
+    s.users = s.users.filter((x) => x.id !== id);
+    auditLog(s, admin, 'REJECT_STAFF', `Staff ${u.employee_id}`, `Rejected the registration of ${u.employee_id}.`);
+    return { ok: true, result: 'rejected' };
+  }
+
+  /** POST /api/auth/badge (public, demo environment only). Resolves a badge UID to a username for Quick Tap. It never signs anyone in. */
+  function staffBadgeLookup(s, body) {
+    if (!isDemoEnv()) throw new HttpError(403, 'Quick Tap is available in the demo environment only.');
+    const uid = typeof body.uid === 'string' ? body.uid.replace(/[\s:-]/g, '').toUpperCase() : '';
+    const u = /^[0-9A-F]{8,20}$/.test(uid) ? s.users.find((x) => x.badge_rfid_uid === uid && x.status !== 'pending' && x.is_active === 1) : null;
+    if (!u) throw new HttpError(404, 'Badge not recognised.');
+    return { username: u.username };
   }
 
   // ------------------------------------------------------------------ demo reset
@@ -1108,17 +1386,69 @@
 
   const demoCounts = (s) => ({ placements: s.placements.length, admissions: s.admissions.length, patients: s.patients.length });
 
-  function demoAudit(s, user, action, detail, at) {
+  /**
+   * Append one audit row to the state that the caller is about to write, so the row and the change are saved together
+   * (a handler that throws never reaches the write, so a refused action leaves no row). Keeps the newest AUDIT_MAX_ENTRIES rows.
+   * type is the action_type code, target names the thing acted on, action keeps the older lowercase code (default lower(type)).
+   * Details use patient codes and room/bed numbers, never patient names, passwords or a full government ID.
+   * An actor without an id (a registration from the public form) keeps actor_role and employee_id on the row.
+   */
+  function auditLog(s, user, type, target, detail, action, at) {
+    if (auditMuted) return;
     s.audit_log = s.audit_log || [];
-    s.audit_log.push({ id: s.audit_log.length + 1, action, user_id: user.id, username: user.username, created_at: at, detail });
+    s.seq = s.seq || {};
+    const last = s.audit_log.length ? s.audit_log[s.audit_log.length - 1].id : 0;
+    s.seq.audit = Math.max(s.seq.audit || 0, last) + 1;
+    const e = {
+      id: s.seq.audit, action: action || type.toLowerCase(), action_type: type, user_id: user.id === undefined ? null : user.id,
+      username: user.username, target_entity: String(target).slice(0, 80), detail: String(detail).slice(0, 255), created_at: at || nowManila(clock()),
+    };
+    if (e.user_id === null) {
+      e.actor_role = user.role || null;
+      e.employee_id = user.employee_id || null;
+    }
+    s.audit_log.push(e);
+    if (s.audit_log.length > AUDIT_MAX_ENTRIES) s.audit_log.splice(0, s.audit_log.length - AUDIT_MAX_ENTRIES);
+    if (s.audit_log.length > 800) {
+      while (s.audit_log.length > 100 && JSON.stringify(s.audit_log).length > AUDIT_MAX_BYTES) s.audit_log.splice(0, 100);
+    }
   }
 
-  /** Newest audit entries first (default 50, at most 200). Same fields as php/rooms.php audit_log_list(). */
+  /** AUD-000123 for audit row 123. */
+  const auditDisplayId = (id) => `AUD-${String(id).padStart(6, '0')}`;
+
+  /**
+   * Newest audit entries first (default 50, at most 200). Read only: no route edits or deletes a row.
+   * Filters: action_type, actor_role (exact), since_id (rows newer than that id), q (text in detail, actor, employee id or target).
+   * Same fields as php/rooms.php audit_log_list(). Actor role and employee id come from the account unless the row kept its own.
+   */
   function auditLogList(s, query) {
     const n = Number.parseInt(query.get('limit'), 10);
     const limit = Math.min(200, Math.max(1, Number.isFinite(n) ? n : 50));
-    return (s.audit_log || []).slice(-limit).reverse()
-      .map((r) => ({ id: r.id, action: r.action, username: r.username, detail: r.detail, created_at: r.created_at }));
+    const actionType = (query.get('action_type') || '').trim();
+    const role = (query.get('actor_role') || '').trim();
+    const since = vPositiveInt(query.get('since_id')) || 0;
+    const text = (query.get('q') || '').trim().toLowerCase();
+    const out = [];
+    const rows = s.audit_log || [];
+    for (let i = rows.length - 1; i >= 0 && out.length < limit; i--) {
+      const r = rows[i];
+      const u = r.user_id === null || r.user_id === undefined ? null : byId(s.users, r.user_id);
+      const username = r.username === undefined ? (u ? u.username : '') : r.username;
+      const row = {
+        id: r.id, log_id: auditDisplayId(r.id), action: r.action, username, actor_name: u ? u.full_name : username,
+        actor_role: r.actor_role !== undefined ? r.actor_role : (u ? u.role : null),
+        employee_id: r.employee_id !== undefined ? r.employee_id : (u ? u.employee_id || null : null),
+        action_type: r.action_type || String(r.action || '').toUpperCase(), target_entity: r.target_entity === undefined ? null : r.target_entity,
+        detail: r.detail === undefined ? null : r.detail, created_at: r.created_at, timestamp: r.created_at,
+      };
+      if (actionType !== '' && row.action_type !== actionType) continue;
+      if (role !== '' && row.actor_role !== role) continue;
+      if (since && row.id <= since) continue;
+      if (text !== '' && ![row.detail, row.username, row.employee_id, row.target_entity].some((v) => v && String(v).toLowerCase().includes(text))) continue;
+      out.push(row);
+    }
+    return out;
   }
 
   /** Clear patients, admissions and placements. Rooms, types, capacities, amenities, maintenance flags, users, sessions and the audit log stay. */
@@ -1132,7 +1462,7 @@
     s.admissions = [];
     s.patients = [];
     s.seq.patient = s.seq.admission = s.seq.placement = 0;
-    demoAudit(s, user, 'reset_demo_data', `Cleared ${cleared.patients} patients, ${cleared.admissions} admissions, ${cleared.placements} placements.`, at);
+    auditLog(s, user, 'RESET_DEMO', 'System', `Cleared ${cleared.patients} patients, ${cleared.admissions} admissions, ${cleared.placements} placements.`, 'reset_demo_data', at);
     return { ok: true, cleared, reset_at: at, reset_by: user.username };
   }
 
@@ -1147,8 +1477,8 @@
     const at = nowManila(clock());
     const skipped = seedDemoData(s);
     const loaded = demoCounts(s);
-    demoAudit(s, user, 'load_sample_data',
-      `Loaded ${loaded.patients} patients, ${loaded.admissions} admissions, ${loaded.placements} placements${skipped ? `; skipped ${skipped} whose rooms are unavailable` : ''}.`, at);
+    auditLog(s, user, 'LOAD_SAMPLE', 'System',
+      `Loaded ${loaded.patients} patients, ${loaded.admissions} admissions, ${loaded.placements} placements${skipped ? `; skipped ${skipped} whose rooms are unavailable` : ''}.`, 'load_sample_data', at);
     return { ok: true, loaded, skipped, loaded_at: at, loaded_by: user.username };
   }
 
@@ -1163,8 +1493,11 @@
   const ROUTES = [
     ['GET', /^\/api\/health$/, null, () => ({ ok: true })],
     ['POST', /^\/api\/auth\/login$/, null, (s, m, body) => authLogin(s, body)],
+    ['POST', /^\/api\/register$/, null, async (s, m, body) => [201, await staffRegister(s, body)]],
+    ['POST', /^\/api\/auth\/badge$/, null, (s, m, body) => staffBadgeLookup(s, body)],
     ['GET', /^\/api\/auth\/lockout$/, null, (s, m, body, user, q) => authLockoutStatus(s, q)],
-    ['POST', /^\/api\/auth\/logout$/, ALL_ROLES, () => {
+    ['POST', /^\/api\/auth\/logout$/, ALL_ROLES, (s, m, body, user) => {
+      auditLog(s, user, 'LOGOUT', 'Session', 'Signed out.');
       storage('sessionStorage').removeItem(SESSION_KEY);
       return { ok: true };
     }],
@@ -1186,7 +1519,13 @@
     ['PATCH', /^\/api\/rooms\/([^/]+)\/status$/, ADMIN, (s, m, body, user) => roomsSetStatus(s, user, routeId(m), body)],
     ['DELETE', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m, body, user) => roomsRemove(s, user, routeId(m))],
 
+    // Audit log: read only, visible to every signed-in role, so the website can show who did what.
+    // /api/admin/audit-log is the older administrator-only route and stays as it was.
+    ['GET', /^\/api\/audit-log$/, ALL_ROLES, (s, m, body, user, q) => auditLogList(s, q)],
     ['GET', /^\/api\/admin\/audit-log$/, ADMIN, (s, m, body, user, q) => auditLogList(s, q)],
+    ['GET', /^\/api\/admin\/staff$/, ADMIN, (s, m, body, user, q) => staffList(s, q)],
+    ['POST', /^\/api\/admin\/staff\/([^/]+)\/approve$/, ADMIN, (s, m, body, user) => staffApprove(s, user, routeId(m))],
+    ['POST', /^\/api\/admin\/staff\/([^/]+)\/reject$/, ADMIN, (s, m, body, user) => staffReject(s, user, routeId(m))],
     ['POST', /^\/api\/admin\/reset-demo$/, ADMIN, (s, m, body, user) => demoReset(s, user)],
     ['POST', /^\/api\/demo\/load-sample$/, ALL_ROLES, (s, m, body, user) => demoLoadSample(s, user)],
 
@@ -1197,7 +1536,7 @@
     ['GET', /^\/api\/admissions\/([^/]+)\/placements$/, CLINICAL, (s, m) => admissionPlacements(s, routeId(m))],
     ['POST', /^\/api\/admissions\/([^/]+)\/assign$/, NURSE, (s, m, body, user) => admissionsAssign(s, user, routeId(m), body)],
     ['POST', /^\/api\/admissions\/([^/]+)\/move$/, NURSE, (s, m, body, user) => admissionsMove(s, user, routeId(m), body)],
-    ['POST', /^\/api\/admissions\/([^/]+)\/discharge$/, NURSE, (s, m) => admissionsDischarge(s, routeId(m))],
+    ['POST', /^\/api\/admissions\/([^/]+)\/discharge$/, NURSE, (s, m, body, user) => admissionsDischarge(s, user, routeId(m))],
   ];
 
   async function handle(method, rawPath, rawBody) {
@@ -1225,7 +1564,7 @@
       const result = await handler(s, m, body, user, query);
       // Handlers run synchronously on the loaded state, so the write below is the whole transaction.
       // Login persists its own change to freshly read state (it awaits, so s may be stale by then).
-      if (method !== 'GET' && path !== '/api/auth/login') writeState(s);
+      if (method !== 'GET' && path !== '/api/auth/login' && path !== '/api/register') writeState(s);
       if (Array.isArray(result) && result.length === 2 && Number.isInteger(result[0])) return { status: result[0], data: result[1] };
       return { status: 200, data: result };
     }
@@ -1255,7 +1594,7 @@
     clock = typeof fn === 'function' ? fn : () => Date.now();
   }
 
-  const api = { request, reset, setClock, STATE_KEY, SESSION_KEY };
+  const api = { request, reset, setClock, STATE_KEY, SESSION_KEY, AUDIT_MAX_ENTRIES, AUDIT_MAX_BYTES };
   root.OccuaidStore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

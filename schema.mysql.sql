@@ -12,10 +12,22 @@ CREATE TABLE IF NOT EXISTS users (
   role          ENUM('admitting_staff','supervisor_nurse','hospital_admin') NOT NULL,
   is_active     TINYINT(1)   NOT NULL DEFAULT 1,
   created_at    DATETIME     NOT NULL,
+  employee_id   VARCHAR(16)  NULL,
+  prc_license_no VARCHAR(7)  NULL,
+  prc_expiry_date DATE       NULL,
+  gov_id_type   VARCHAR(20)  NULL,
+  gov_id_number VARCHAR(20)  NULL,
+  badge_rfid_uid VARCHAR(40) NULL,
+  two_factor_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  status        VARCHAR(10)  NOT NULL DEFAULT 'active',
   PRIMARY KEY (id),
   UNIQUE KEY uq_users_username (username),
   UNIQUE KEY uq_users_email (email),
-  CONSTRAINT ck_users_active CHECK (is_active IN (0, 1))
+  UNIQUE KEY uq_users_employee_id (employee_id),
+  UNIQUE KEY uq_users_badge_rfid (badge_rfid_uid),
+  CONSTRAINT ck_users_active CHECK (is_active IN (0, 1)),
+  CONSTRAINT ck_users_2fa CHECK (two_factor_enabled IN (0, 1)),
+  CONSTRAINT ck_users_status CHECK (status IN ('active', 'pending'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -157,6 +169,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
   username   VARCHAR(60)  NOT NULL,
   detail     VARCHAR(255) NULL,
   created_at DATETIME     NOT NULL,
+  actor_role    VARCHAR(30) NULL,
+  employee_id   VARCHAR(16) NULL,
+  action_type   VARCHAR(30) NULL,
+  target_entity VARCHAR(80) NULL,
   PRIMARY KEY (id),
   KEY ix_audit_log_created (created_at),
   CONSTRAINT fk_audit_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL

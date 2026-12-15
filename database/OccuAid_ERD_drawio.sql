@@ -7,6 +7,14 @@ CREATE TABLE users (
   role VARCHAR(20) NOT NULL,
   is_active TINYINT NOT NULL,
   created_at DATETIME NOT NULL,
+  employee_id VARCHAR(16),
+  prc_license_no VARCHAR(7),
+  prc_expiry_date DATE,
+  gov_id_type VARCHAR(20),
+  gov_id_number VARCHAR(20),
+  badge_rfid_uid VARCHAR(40),
+  two_factor_enabled TINYINT NOT NULL,
+  status VARCHAR(10) NOT NULL,
   PRIMARY KEY (id)
 );
 
@@ -103,5 +111,9 @@ CREATE TABLE audit_log (
   username VARCHAR(60) NOT NULL,
   detail VARCHAR(255),
   created_at DATETIME NOT NULL,
+  actor_role VARCHAR(30),
+  employee_id VARCHAR(16),
+  action_type VARCHAR(30),
+  target_entity VARCHAR(80),
   PRIMARY KEY (id)
 );

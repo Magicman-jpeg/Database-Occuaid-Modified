@@ -273,7 +273,7 @@ function rooms_create(PDO $db, array $user, array $body): array
         for ($b = 1; $b <= $beds; $b++) {
             q($db, 'INSERT INTO beds (room_id, bed_number) VALUES (?, ?)', [$roomId, $b]);
         }
-        occuaid_audit($db, $user, 'room_added', "Added room $number with $beds bed" . ($beds === 1 ? '' : 's') . '.');
+        occuaid_audit($db, $user, 'ROOM_ADD', "Room $number", "Added room $number with $beds bed" . ($beds === 1 ? '' : 's') . '.', 'room_added');
         return $roomId;
     });
     return room_by_id($db, $id);
@@ -294,7 +294,7 @@ function rooms_rename(PDO $db, array $user, int $id, array $body): array
             if (occuaid_is_duplicate($e)) throw rooms_duplicate_error();
             throw $e;
         }
-        occuaid_audit($db, $user, 'room_renamed', 'Renamed room ' . $room['room_number'] . " to $number.");
+        occuaid_audit($db, $user, 'ROOM_UPDATE', "Room $number", 'Renamed room ' . $room['room_number'] . " to $number.", 'room_renamed');
     });
     return room_by_id($db, $id);
 }
@@ -314,7 +314,7 @@ function rooms_set_amenities(PDO $db, array $user, int $id, array $body): array
         $room = room_lock($db, $id);
         if ((int)$room['is_active'] !== 1) throw new HttpError(409, 'Room has been removed.');
         q($db, 'UPDATE rooms SET amenities = ? WHERE id = ?', [$text, $id]);
-        occuaid_audit($db, $user, 'room_amenities_updated', 'Updated amenities of room ' . $room['room_number'] . '.');
+        occuaid_audit($db, $user, 'ROOM_UPDATE', 'Room ' . $room['room_number'], 'Updated amenities of room ' . $room['room_number'] . '.', 'room_amenities_updated');
     });
     return room_by_id($db, $id);
 }
@@ -332,7 +332,7 @@ function rooms_set_status(PDO $db, array $user, int $id, array $body): array
             throw new HttpError(409, 'Room ' . $room['room_number'] . ' has patients in it. Move or discharge them before maintenance.');
         }
         q($db, 'UPDATE rooms SET is_maintenance = ? WHERE id = ?', [$status === 'maintenance' ? 1 : 0, $id]);
-        occuaid_audit($db, $user, 'room_status_changed', 'Room ' . $room['room_number'] . ' set to ' . $status . '.');
+        occuaid_audit($db, $user, 'ROOM_MAINTENANCE', 'Room ' . $room['room_number'], 'Room ' . $room['room_number'] . ' set to ' . $status . '.', 'room_status_changed');
     });
     return room_by_id($db, $id);
 }
@@ -350,20 +350,62 @@ function rooms_remove(PDO $db, array $user, int $id): array
         if ($history === 0) {
             q($db, 'DELETE FROM beds WHERE room_id = ?', [$id]);
             q($db, 'DELETE FROM rooms WHERE id = ?', [$id]);
-            occuaid_audit($db, $user, 'room_deleted', 'Deleted room ' . $room['room_number'] . ' (never held a patient).');
+            occuaid_audit($db, $user, 'ROOM_REMOVE', 'Room ' . $room['room_number'], 'Deleted room ' . $room['room_number'] . ' (never held a patient).', 'room_deleted');
             return ['ok' => true, 'result' => 'deleted'];
         }
         q($db, 'UPDATE rooms SET is_active = 0 WHERE id = ?', [$id]);
-        occuaid_audit($db, $user, 'room_deactivated', 'Deactivated room ' . $room['room_number'] . ' (kept for patient history).');
+        occuaid_audit($db, $user, 'ROOM_REMOVE', 'Room ' . $room['room_number'], 'Deactivated room ' . $room['room_number'] . ' (kept for patient history).', 'room_deactivated');
         return ['ok' => true, 'result' => 'deactivated'];
     });
 }
 
-/** Newest audit entries first. Administrative Officer only (route-level). Entries hold no patient data. */
+/** Display id of an audit row: AUD-000123. */
+function audit_display_id(int $id): string
+{
+    return 'AUD-' . str_pad((string)$id, 6, '0', STR_PAD_LEFT);
+}
+
+/**
+ * Newest audit entries first (default 50, at most 200). Read-only: there is no route that edits or deletes a row.
+ * Allowed roles are set by the route (hospital_admin and supervisor_nurse). Entries hold patient codes and room/bed
+ * numbers, never patient names or a full government ID.
+ * Filters: action_type (exact), actor_role (exact), since_id (rows newer than that id, for live polling),
+ * q (text in detail, actor, employee id or target).
+ */
 function audit_log_list(PDO $db, array $query): array
 {
-    $limit = min(200, max(1, (int)($query['limit'] ?? 50)));
-    $rows = q($db, 'SELECT id, action, username, detail, created_at FROM audit_log ORDER BY id DESC LIMIT ' . $limit)->fetchAll();
-    return array_map(fn($r) => ['id' => (int)$r['id'], 'action' => $r['action'], 'username' => $r['username'],
-        'detail' => $r['detail'], 'created_at' => $r['created_at']], $rows);
+    $n = $query['limit'] ?? 50;
+    $limit = min(200, max(1, is_numeric($n) ? (int)$n : 50));
+    $where = [];
+    $params = [];
+    foreach (['action_type', 'actor_role'] as $col) {
+        $v = $query[$col] ?? '';
+        if (is_string($v) && trim($v) !== '') {
+            $where[] = "a.$col = ?";
+            $params[] = trim($v);
+        }
+    }
+    $since = v_positive_int($query['since_id'] ?? null);
+    if ($since) {
+        $where[] = 'a.id > ?';
+        $params[] = $since;
+    }
+    $text = $query['q'] ?? '';
+    if (is_string($text) && trim($text) !== '') {
+        $like = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower(trim($text))) . '%';
+        $where[] = "(LOWER(COALESCE(a.detail, '')) LIKE ? ESCAPE '!' OR LOWER(a.username) LIKE ? ESCAPE '!' OR LOWER(COALESCE(a.employee_id, '')) LIKE ? ESCAPE '!' OR LOWER(COALESCE(a.target_entity, '')) LIKE ? ESCAPE '!')";
+        array_push($params, $like, $like, $like, $like);
+    }
+    $rows = q($db, 'SELECT a.id, a.action, a.username, a.detail, a.created_at, a.actor_role, a.employee_id, a.action_type, a.target_entity,
+                           u.full_name AS actor_name, u.role AS user_role, u.employee_id AS user_employee_id
+                      FROM audit_log a LEFT JOIN users u ON u.id = a.user_id'
+        . ($where ? ' WHERE ' . implode(' AND ', $where) : '') . ' ORDER BY a.id DESC LIMIT ' . $limit, $params)->fetchAll();
+    return array_map(function ($r) {
+        $id = (int)$r['id'];
+        return ['id' => $id, 'log_id' => audit_display_id($id), 'action' => $r['action'], 'username' => $r['username'],
+            'actor_name' => $r['actor_name'] ?? $r['username'], 'actor_role' => $r['actor_role'] ?? $r['user_role'],
+            'employee_id' => $r['employee_id'] ?? $r['user_employee_id'],
+            'action_type' => $r['action_type'] ?? strtoupper((string)$r['action']), 'target_entity' => $r['target_entity'],
+            'detail' => $r['detail'], 'created_at' => $r['created_at'], 'timestamp' => $r['created_at']];
+    }, $rows);
 }

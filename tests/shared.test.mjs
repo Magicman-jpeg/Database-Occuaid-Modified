@@ -3,6 +3,7 @@
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { startFakeUpstash, startFakeResp } from './fake-upstash.mjs';
+import { staffRules } from './staff-rules.mjs';
 
 const { createHandler, resolveRoute } = createRequire(import.meta.url)('../server/shared-handler.js');
 
@@ -586,15 +587,69 @@ check('nurse reads rooms', (await nurse.get('/api/rooms')).status === 200);
   await nurseA.post(`/api/admissions/${regA.admission_id}/discharge`, {});
   await adminA.del(`/api/rooms/${a1.id}`);
   await adminA.post('/api/rooms', { room_number: 'AUD-1B', room_type_id: semiType.id }); // duplicate: 409, no row
-  const auditRows = (await Promise.resolve(JSON.parse(auditFake.data.get('occuaid:state')).audit_log || [])).slice(startRows);
+  const allRows = (await Promise.resolve(JSON.parse(auditFake.data.get('occuaid:state')).audit_log || [])).slice(startRows);
+  const auditRows = allRows.filter((x) => x.action_type.startsWith('ROOM_')); // admit, assign and discharge rows are checked in the staff section
   check('audit: every room action wrote exactly one row, in order, with the PHP wording', auditRows.map((x) => `${x.action}:${x.detail}`).join('|') === AUDIT_EXPECTED, auditRows.map((x) => `${x.action}:${x.detail}`).join('|'));
-  check('audit: refused actions (409) wrote nothing', refused.status === 409 && refusedDel.status === 409 && auditRows.length === 8);
+  check('audit: refused actions (409) wrote nothing', refused.status === 409 && refusedDel.status === 409 && auditRows.length === 8 && allRows.length === 11);
   check('audit: each row names admin and has an Asia/Manila time', auditRows.every((x) => x.username === 'admin' && TIME.test(x.created_at)), JSON.stringify(auditRows[0]));
   check('audit: no patient data in the rows', !auditRows.some((x) => /Test|fan/.test(x.detail)));
   const listed = await adminA.get('/api/admin/audit-log?limit=3');
   check('audit: GET /api/admin/audit-log returns the newest entries first', listed.status === 200 && listed.data.length === 3 && listed.data[0].action === 'room_deactivated' && !('user_id' in listed.data[0]), show(listed));
   check('audit: the nurse and admitting staff cannot read it', (await nurseA.get('/api/admin/audit-log')).status === 403 && (await admA.get('/api/admin/audit-log')).status === 403);
   await auditFake.close();
+}
+
+// ---- staff registration, approval and audit trail on the shared handler (same rules as the PHP API and the store)
+{
+  const sf = await startFakeUpstash();
+  const si = await serve(envFor(sf));
+  await staffRules({ check, show, anon: () => client(si.base), login: (role) => login(si.base, role), demo: true, label: 'shared' });
+  // Two devices: a registration made on one is visible to the administrator on another, and approval lets the applicant sign in on a third.
+  const t = Date.now() % 100000;
+  const reg = { full_name: 'Two Device', username: `dev${t}`, email: `dev${t}@occuaid-hospital.ph`, employee_id: `EMP-2028-${String(t % 10000).padStart(4, '0')}`,
+    password: 'Str0ng!Passw0rd', role: 'admitting_staff', gov_id_type: 'TIN', gov_id_number: '123456789' };
+  // The rule suite filled the registration budget: clear the counter the way a new window would.
+  const stDirty = JSON.parse(sf.data.get('occuaid:state'));
+  stDirty.login_attempts = stDirty.login_attempts.filter((a) => a.key !== 'reg');
+  sf.data.set('occuaid:state', JSON.stringify(stDirty));
+  const deviceB = await login(si.base, 'admin');
+  const deviceA = client(si.base);
+  let r = await deviceA.post('/api/register', reg);
+  check('shared: a registration on device A succeeds', r.status === 201, show(r));
+  const seen = (await deviceB.get('/api/admin/staff?status=pending')).data.find((x) => x.employee_id === reg.employee_id);
+  check('shared: the administrator on device B sees it at once', !!seen, show(r));
+  r = await client(si.base).post('/api/auth/login', { username: reg.username, password: reg.password });
+  check('shared: the pending account cannot sign in', r.status === 401, show(r));
+  await deviceB.post(`/api/admin/staff/${seen.id}/approve`);
+  r = await client(si.base).post('/api/auth/login', { username: reg.username, password: reg.password });
+  check('shared: after approval it signs in on any device', r.status === 200, show(r));
+  const live = (await (await login(si.base, 'supervisor')).get('/api/audit-log?action_type=APPROVE_STAFF&limit=1')).data;
+  check('shared: the supervisor nurse on another device reads the new audit row', live.length === 1 && live[0].detail.includes(reg.employee_id), JSON.stringify(live));
+
+  // 2000 audit rows in Redis: the state stays under the 700 KB cap and the log stays capped.
+  const st = JSON.parse(sf.data.get('occuaid:state'));
+  const base = st.seq.audit;
+  const kinds = [['ASSIGN_ROOM', 'Patient P-000123', 'Assigned P-000123 to room PVT-101 bed 1.'], ['MOVE_PATIENT', 'Patient P-000124', 'Moved P-000124 from room ICU-T1 bed 2 to room SP-4 bed 1.'],
+    ['LOGIN', 'Session', 'Signed in.'], ['REGISTER_STAFF', 'Staff EMP-2026-0099', 'Registration submitted for EMP-2026-0099 (requested role supervisor_nurse). Gov ID Passport ******567A.']];
+  st.audit_log = Array.from({ length: 1990 }, (_, i) => {
+    const [type, target, detail] = kinds[i % kinds.length];
+    return { id: base + i + 1, action: type.toLowerCase(), action_type: type, user_id: 2, username: 'supervisor', target_entity: target, detail, created_at: '2026-01-01 08:00:00' };
+  });
+  st.seq.audit = base + 1990;
+  sf.data.set('occuaid:state', JSON.stringify(st));
+  const nurseDev = client(si.base);
+  for (let i = 0; i < 20; i++) {
+    await nurseDev.post('/api/auth/login', { username: 'supervisor', password: 'Supervisor2025!' });
+    await nurseDev.post('/api/auth/logout');
+  }
+  const after = JSON.parse(sf.data.get('occuaid:state'));
+  const size = Buffer.byteLength(sf.data.get('occuaid:state'));
+  check('shared: the audit log is capped at 2000 rows', after.audit_log.length === 2000 && after.audit_log.at(-1).id === base + 1990 + 40, String(after.audit_log.length));
+  check('shared: the state is under the 700 KB cap with 2000 audit rows', size < 700 * 1024, `${size} bytes`);
+  console.log(`INFO  shared state size with 2000 audit rows: ${size} bytes (cap ${700 * 1024})`);
+  r = await (await login(si.base, 'admin')).post('/api/rooms', { room_number: 'SZ-1', room_type_id: 7 });
+  check('shared: writes still succeed at 2000 rows (no 507)', r.status === 201, show(r));
+  await sf.close();
 }
 
 {

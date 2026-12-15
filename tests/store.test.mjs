@@ -2,6 +2,7 @@
 // with in-memory localStorage and sessionStorage. No server needed: node tests/store.test.mjs
 import { createRequire } from 'node:module';
 import { webcrypto } from 'node:crypto';
+import { staffRules } from './staff-rules.mjs';
 
 const mem = () => {
   const m = new Map();
@@ -110,7 +111,7 @@ r = await anon.post('/api/auth/login', { username: 'nobody', password: 'x' });
 check('unknown user: same generic 401', r.status === 401 && r.data.error === 'Invalid username or password.', show(r));
 r = await anon.post('/api/auth/login', {});
 check('empty login body is 401', r.status === 401);
-r = await anon.post('/api/auth/login', { username: 'ADMIN@Occuaid.local', password: 'Admin2025!' });
+r = await anon.post('/api/auth/login', { username: 'ADMIN@Occuaid-Hospital.PH', password: 'Admin2025!' });
 check('login by email works', r.status === 200 && r.data.user.role === 'hospital_admin' && !JSON.stringify(r.data).includes('hash'), show(r));
 check('/me returns the user after login', (await anon.get('/api/auth/me')).data.user.username === 'admin');
 const stored = JSON.parse(local.getItem(store.STATE_KEY));
@@ -286,7 +287,7 @@ last = await t.post('/api/auth/login', { username: 'ghost', password: 'bad4' });
 check('5th failure returns 429 with retry_after_seconds <= 30', last.status === 429 && last.data.retry_after_seconds >= 1 && last.data.retry_after_seconds <= 30, show(last));
 const th = client();
 for (let i = 0; i < 4; i++) await th.post('/api/auth/login', { username: 'admitting', password: 'bad' + i });
-r = await th.post('/api/auth/login', { username: 'admitting@occuaid.local', password: 'bad' });
+r = await th.post('/api/auth/login', { username: 'admitting@occuaid-hospital.ph', password: 'bad' });
 check('username and email share one lockout budget', r.status === 429, show(r));
 r = await th.post('/api/auth/login', { username: 'supervisor', password: 'Supervisor2025!' });
 check('locking one account does not lock another', r.status === 200, show(r));
@@ -1335,14 +1336,103 @@ clearDemoData();
   await nurseA.post(`/api/admissions/${regA.admission_id}/discharge`, {});
   await adminA.del(`/api/rooms/${a1.id}`);
   await adminA.post('/api/rooms', { room_number: 'AUD-1B', room_type_id: semiType.id }); // duplicate: 409, no row
-  const auditRows = (await Promise.resolve(JSON.parse(local.getItem(store.STATE_KEY)).audit_log || [])).slice(startRows);
+  const allRows = (await Promise.resolve(JSON.parse(local.getItem(store.STATE_KEY)).audit_log || [])).slice(startRows);
+  // Patient workflow rows (admit, assign, discharge) sit between the room rows and are checked in the staff and audit section below.
+  const auditRows = allRows.filter((x) => x.action_type.startsWith('ROOM_'));
   check('audit: every room action wrote exactly one row, in order, with the PHP wording', auditRows.map((x) => `${x.action}:${x.detail}`).join('|') === AUDIT_EXPECTED, auditRows.map((x) => `${x.action}:${x.detail}`).join('|'));
-  check('audit: refused actions (409) wrote nothing', refused.status === 409 && refusedDel.status === 409 && auditRows.length === 8);
+  check('audit: refused actions (409) wrote nothing', refused.status === 409 && refusedDel.status === 409 && auditRows.length === 8 && allRows.length === 11);
   check('audit: each row names admin and has an Asia/Manila time', auditRows.every((x) => x.username === 'admin' && TIME.test(x.created_at)), JSON.stringify(auditRows[0]));
   check('audit: no patient data in the rows', !auditRows.some((x) => /Test|fan/.test(x.detail)));
   const listed = await adminA.get('/api/admin/audit-log?limit=3');
   check('audit: GET /api/admin/audit-log returns the newest entries first', listed.status === 200 && listed.data.length === 3 && listed.data[0].action === 'room_deactivated' && !('user_id' in listed.data[0]), show(listed));
   check('audit: the nurse and admitting staff cannot read it', (await nurseA.get('/api/admin/audit-log')).status === 403 && (await admA.get('/api/admin/audit-log')).status === 403);
+}
+
+// ---- staff registration, approval and the audit trail (rules shared with the PHP and shared-handler suites)
+{
+  const config0 = globalThis.OCCUAID_CONFIG;
+  globalThis.OCCUAID_CONFIG = { mode: 'store', env: 'demo' };
+  await staffRules({ check, show, anon: client, login, demo: true, label: 'store' });
+  // Quick Tap is refused outside a demo environment.
+  globalThis.OCCUAID_CONFIG = { mode: 'store', env: 'production' };
+  const noDemo = await client().post('/api/auth/badge', { uid: '04A3F21B01' });
+  check('store: Quick Tap is refused outside a demo environment (403)', noDemo.status === 403, show(noDemo));
+  globalThis.OCCUAID_CONFIG = config0;
+
+  // Retention: the newest AUDIT_MAX_ENTRIES rows are kept, and the state stays far below the 700 KB shared-state cap.
+  const cap = store.AUDIT_MAX_ENTRIES;
+  check('store: the retention cap is 2000 entries', cap === 2000);
+  const adminR = await login('admin');
+  const nurseR = await login('supervisor');
+  const stateNow = () => JSON.parse(local.getItem(store.STATE_KEY));
+  const startSeq = stateNow().seq.audit;
+  // 1,000 sign-in/out pairs of the nurse and 300 room actions by the administrator: well over 2,000 events.
+  const nurseTab = client();
+  for (let i = 0; i < 1000; i++) {
+    await nurseTab.post('/api/auth/login', { username: 'supervisor', password: 'Supervisor2025!' });
+    await nurseTab.post('/api/auth/logout');
+  }
+  const semiR = (await adminR.get('/api/room-types')).data.find((t) => t.name === 'Semi-Private');
+  const longRoom = 'X'.repeat(20);
+  for (let i = 0; i < 100; i++) {
+    const c = await adminR.post('/api/rooms', { room_number: `${longRoom.slice(0, 6)}-${i}`, room_type_id: semiR.id });
+    await adminR.patch(`/api/rooms/${c.data.id}`, { room_number: longRoom.slice(0, 19) + (i % 10) });
+    await adminR.del(`/api/rooms/${c.data.id}`);
+  }
+  const big = stateNow();
+  const bytes = Buffer.byteLength(localStorage.getItem(store.STATE_KEY));
+  check('store: after 2,000+ events the log holds exactly the newest 2000 rows', big.audit_log.length === 2000 && big.seq.audit >= startSeq + 2300, `${big.audit_log.length} seq ${big.seq.audit - startSeq}`);
+  check('store: audit ids stay strictly increasing and the newest row is kept', big.audit_log.every((x, i) => i === 0 || big.audit_log[i - 1].id < x.id) && big.audit_log.at(-1).id === big.seq.audit);
+  check('store: the full state is under 700 KB with 2000 audit rows', bytes < 700 * 1024, `${bytes} bytes`);
+  console.log(`INFO  state size with 2000 audit rows: ${bytes} bytes (cap ${700 * 1024})`);
+  const top = (await adminR.get('/api/audit-log?limit=200')).data;
+  check('store: the read route still returns 200 rows, newest first', top.length === 200 && top[0].id === big.seq.audit);
+  void nurseR;
+  // Worst case: 2000 rows with maximum-length details must still leave the state under the cap (the byte limit trims the oldest rows).
+  const fat = stateNow();
+  fat.audit_log = Array.from({ length: 2000 }, (_, i) => ({ id: big.seq.audit + i + 1, action: 'x', action_type: 'ROOM_UPDATE', user_id: 3, username: 'admin',
+    target_entity: 'T'.repeat(80), detail: 'D'.repeat(255), created_at: '2026-01-01 00:00:00' }));
+  fat.seq.audit = big.seq.audit + 2000;
+  local.setItem(store.STATE_KEY, JSON.stringify(fat));
+  await adminR.post('/api/rooms', { room_number: 'FAT-1', room_type_id: semiR.id });
+  const fatBytes = Buffer.byteLength(local.getItem(store.STATE_KEY));
+  check('store: 2000 rows of maximum-length text are trimmed by the byte limit and the state stays under 700 KB', fatBytes < 700 * 1024 && stateNow().audit_log.length < 2000 && stateNow().audit_log.at(-1).action === 'room_added', `${fatBytes} bytes, ${stateNow().audit_log.length} rows`);
+}
+
+// ---- migration of browser data written before the staff and audit changes (no data wipe)
+{
+  const old = JSON.parse(local.getItem('occuaid.state'));
+  const adminU = old.users.find((u) => u.username === 'admin');
+  const supU = old.users.find((u) => u.username === 'supervisor');
+  // Rewind the three accounts and the audit rows to the shape of the previous release.
+  for (const u of old.users) {
+    for (const k of ['employee_id', 'prc_license_no', 'prc_expiry_date', 'gov_id_type', 'gov_id_number', 'badge_rfid_uid', 'two_factor_enabled', 'status']) delete u[k];
+    if (['admitting', 'supervisor', 'admin'].includes(u.username)) u.email = `${u.username}@occuaid.local`;
+  }
+  old.users = old.users.filter((u) => ['admitting', 'supervisor', 'admin'].includes(u.username));
+  old.audit_log = [
+    { id: 1, action: 'room_added', user_id: adminU.id, username: 'admin', detail: 'Added room Q-1 with 1 bed.', created_at: '2024-01-01 00:00:00' },
+    { id: 2, action: 'room_status_changed', user_id: adminU.id, username: 'admin', detail: 'Room Q-1 set to maintenance.', created_at: '2024-01-01 00:00:01' },
+    { id: 3, action: 'load_sample_data', user_id: supU.id, username: 'supervisor', detail: 'Loaded 19 patients, 20 admissions, 23 placements.', created_at: '2024-01-01 00:00:02' },
+  ];
+  delete old.seq.audit;
+  local.setItem('occuaid.state', JSON.stringify(old));
+  const c = await login('admin');
+  const st = JSON.parse(local.getItem('occuaid.state'));
+  const byName = Object.fromEntries(st.users.map((u) => [u.username, u]));
+  check('migrate: seeded emails move to @occuaid-hospital.ph and usernames are kept', byName.admin.email === 'admin@occuaid-hospital.ph' && byName.admitting.email === 'admitting@occuaid-hospital.ph' && byName.supervisor.email === 'supervisor@occuaid-hospital.ph');
+  check('migrate: employee IDs EMP-2026-0001..0003', byName.admitting.employee_id === 'EMP-2026-0001' && byName.supervisor.employee_id === 'EMP-2026-0002' && byName.admin.employee_id === 'EMP-2026-0003');
+  check('migrate: supervisor gets a 7-digit PRC license and a future expiry', /^\d{7}$/.test(byName.supervisor.prc_license_no) && byName.supervisor.prc_expiry_date > new Date().toISOString().slice(0, 10));
+  check('migrate: accounts are active and passwords still work (login above succeeded)', byName.admin.status === 'active' && byName.admin.two_factor_enabled === 0 && (await c.get('/api/auth/me')).status === 200);
+  const rows = (await c.get('/api/audit-log')).data.filter((x) => x.id <= 3);
+  check('migrate: old audit rows get action_type, actor role and employee id', rows.map((x) => x.action_type).sort().join() === 'LOAD_SAMPLE,ROOM_ADD,ROOM_MAINTENANCE'
+    && rows.find((x) => x.id === 1).actor_role === 'hospital_admin' && rows.find((x) => x.id === 3).employee_id === 'EMP-2026-0002', JSON.stringify(rows));
+  check('migrate: new rows continue after the old ids', JSON.parse(local.getItem('occuaid.state')).audit_log.at(-1).id > 3);
+  const snap = JSON.stringify(JSON.parse(local.getItem('occuaid.state')).users);
+  await client().get('/api/health');
+  check('migrate: running it again changes nothing', JSON.stringify(JSON.parse(local.getItem('occuaid.state')).users) === snap);
+  const legacyLogin = await client().post('/api/auth/login', { username: 'admin@occuaid.local', password: 'Admin2025!' });
+  check('migrate: the old @occuaid.local email no longer signs in, the username does', legacyLogin.status === 401 && (await client().post('/api/auth/login', { username: 'admin', password: 'Admin2025!' })).status === 200);
 }
 
 console.log(`\n${passed} passed, ${failed} failed (in-browser store)`);

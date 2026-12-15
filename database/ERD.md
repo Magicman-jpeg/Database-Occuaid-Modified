@@ -74,6 +74,14 @@ erDiagram
         ENUM role
         TINYINT(1) is_active
         DATETIME created_at
+        VARCHAR(16) employee_id UK "NULL"
+        VARCHAR(7) prc_license_no "NULL"
+        DATE prc_expiry_date "NULL"
+        VARCHAR(20) gov_id_type "NULL"
+        VARCHAR(20) gov_id_number "NULL"
+        VARCHAR(40) badge_rfid_uid UK "NULL"
+        TINYINT(1) two_factor_enabled
+        VARCHAR(10) status
     }
     sessions {
         CHAR(64) token_hash PK
@@ -152,6 +160,10 @@ erDiagram
         VARCHAR(60) username
         VARCHAR(255) detail "NULL"
         DATETIME created_at
+        VARCHAR(30) actor_role "NULL"
+        VARCHAR(16) employee_id "NULL"
+        VARCHAR(30) action_type "NULL"
+        VARCHAR(80) target_entity "NULL"
     }
 ```
 <!-- END GENERATED:mermaid -->
@@ -211,6 +223,14 @@ One table per database table. Type (MySQL) is the type in `schema.mysql.sql`, Ty
 | `role` | ENUM('admitting_staff','supervisor_nurse','hospital_admin') | TEXT | NO |  | Role key: admitting_staff, supervisor_nurse or hospital_admin (Administrative Officer). |
 | `is_active` | TINYINT(1) | INTEGER | NO |  | 1 = may sign in, 0 = blocked. No screen changes it, accounts are seeded. |
 | `created_at` | DATETIME | TEXT | NO |  | When the account was created (Asia/Manila). |
+| `employee_id` | VARCHAR(16) | TEXT | YES | UK | Hospital employee number such as EMP-2026-0001, unique. NULL only for accounts created before staff registration existed. |
+| `prc_license_no` | VARCHAR(7) | TEXT | YES |  | PRC license number, 7 digits. Required for a Supervisor Nurse. Simulated data. |
+| `prc_expiry_date` | DATE | TEXT | YES |  | PRC license expiry date. Must not be in the past when the registration is made. |
+| `gov_id_type` | VARCHAR(20) | TEXT | YES |  | Government ID type: PhilHealth, SSS, Pag-IBIG, TIN, National ID, Passport or Driver's License. |
+| `gov_id_number` | VARCHAR(20) | TEXT | YES |  | Government ID number, checked against the pattern of its type. Screens and the audit log show only the last 4 characters. |
+| `badge_rfid_uid` | VARCHAR(40) | TEXT | YES | UK | RFID badge UID for the demo Quick Tap helper, unique when set. It only fills in a username and never signs anyone in. |
+| `two_factor_enabled` | TINYINT(1) | INTEGER | NO |  | 1 = the account chose two-factor sign-in. A stored flag only: no second factor is checked yet. |
+| `status` | VARCHAR(10) | TEXT | NO |  | active, or pending while an Administrative Officer has not approved the registration. A pending account has is_active 0. |
 
 ### `sessions` (Auth & Security)
 
@@ -316,6 +336,10 @@ One table per database table. Type (MySQL) is the type in `schema.mysql.sql`, Ty
 | `username` | VARCHAR(60) | TEXT | NO |  | Username copied at the time, so the entry stays readable if user_id is NULL. |
 | `detail` | VARCHAR(255) | TEXT | YES |  | Short text. Never patient data or secrets. |
 | `created_at` | DATETIME | TEXT | NO |  | When it happened. |
+| `actor_role` | VARCHAR(30) | TEXT | YES |  | Role of the account when it acted, copied so the entry stays readable if the account is deleted. |
+| `employee_id` | VARCHAR(16) | TEXT | YES |  | Employee ID of the actor, copied the same way. |
+| `action_type` | VARCHAR(30) | TEXT | YES |  | Upper-case action code, for example LOGIN, ADMIT_PATIENT, ASSIGN_ROOM, ROOM_ADD or APPROVE_STAFF. The screen shows the id as AUD-000123. |
+| `target_entity` | VARCHAR(80) | TEXT | YES |  | What was acted on, for example Patient P-000123 or Room ICU-S1. Patient codes and room numbers only, never names. |
 <!-- END GENERATED:dictionary -->
 
 ## 4. Unique keys
@@ -325,6 +349,8 @@ One table per database table. Type (MySQL) is the type in `schema.mysql.sql`, Ty
 |---|---|---|---|
 | `users` | `uq_users_username` | `username` | No two accounts share a username. |
 | `users` | `uq_users_email` | `email` | No two accounts share an email. |
+| `users` | `uq_users_employee_id` | `employee_id` | No two accounts share an employee ID. Many NULLs are allowed. |
+| `users` | `uq_users_badge_rfid` | `badge_rfid_uid` | No two accounts share a badge UID. Many NULLs are allowed. |
 | `room_types` | `uq_room_types_name` | `name` | Room type names are unique. |
 | `rooms` | `uq_rooms_number_key` | `room_number_key` | One room per normalised number (trimmed, case-insensitive). Removed rooms keep their number. |
 | `beds` | `uq_beds_room_number` | `room_id`, `bed_number` | Bed numbers do not repeat inside a room. |
@@ -342,6 +368,8 @@ One table per database table. Type (MySQL) is the type in `schema.mysql.sql`, Ty
 | Table | Constraint | Rule in SQL | In plain words |
 |---|---|---|---|
 | `users` | `ck_users_active` | `is_active IN (0, 1)` | is_active is 0 or 1. |
+| `users` | `ck_users_2fa` | `two_factor_enabled IN (0, 1)` | two_factor_enabled is 0 or 1. |
+| `users` | `ck_users_status` | `status IN ('active', 'pending')` | status is active or pending. |
 | `room_types` | `ck_room_types_beds` | `default_beds BETWEEN 1 AND 8` | A type has 1 to 8 default beds. |
 | `room_types` | `ck_room_types_iso` | `is_isolation_unit IN (0, 1)` | is_isolation_unit is 0 or 1. |
 | `rooms` | `ck_rooms_capacity` | `bed_capacity BETWEEN 1 AND 8` | A room has 1 to 8 beds. |

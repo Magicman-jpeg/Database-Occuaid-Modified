@@ -11,8 +11,20 @@ CREATE TABLE IF NOT EXISTS users (
   full_name     TEXT NOT NULL,
   role          TEXT NOT NULL CHECK (role IN ('admitting_staff','supervisor_nurse','hospital_admin')),
   is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-  created_at    TEXT NOT NULL
+  created_at    TEXT NOT NULL,
+  employee_id   TEXT NULL,
+  prc_license_no TEXT NULL,
+  prc_expiry_date TEXT NULL,
+  gov_id_type   TEXT NULL,
+  gov_id_number TEXT NULL,
+  badge_rfid_uid TEXT NULL,
+  two_factor_enabled INTEGER NOT NULL DEFAULT 0 CHECK (two_factor_enabled IN (0, 1)),
+  status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending'))
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_employee_id ON users (employee_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_badge_rfid ON users (badge_rfid_uid);
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
@@ -133,7 +145,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
   user_id    INTEGER NULL REFERENCES users (id) ON DELETE SET NULL,
   username   TEXT NOT NULL,
   detail     TEXT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  actor_role    TEXT NULL,
+  employee_id   TEXT NULL,
+  action_type   TEXT NULL,
+  target_entity TEXT NULL
 );
 
 CREATE INDEX IF NOT EXISTS ix_audit_log_created ON audit_log (created_at);

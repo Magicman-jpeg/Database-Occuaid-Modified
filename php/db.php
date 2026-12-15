@@ -128,14 +128,38 @@ function occuaid_db(): PDO
     return $pdo;
 }
 
+/** While true, occuaid_audit() writes nothing. Used by the sample-data loader, which writes one summary row instead. */
+function occuaid_audit_mute(?bool $set = null): bool
+{
+    static $muted = false;
+    if ($set !== null) $muted = $set;
+    return $muted;
+}
+
 /**
  * Append one audit_log row. Call it inside the transaction of the change it records, so both commit or
- * neither does. $at defaults to occuaid_now() (Asia/Manila). $detail is a short text: never patient data or secrets.
+ * neither does. $type is the action_type code (ROOM_ADD, ADMIT_PATIENT, ...), $target names the thing acted on
+ * ("Room ICU-S1", "Patient P-000123"). $action keeps the older lowercase code and defaults to lower($type).
+ * $at defaults to occuaid_now() (Asia/Manila). $detail is a short text: patient codes and room/bed numbers only,
+ * never patient names, passwords or a full government ID.
+ * $user needs id and username. role and employee_id are read from the account when missing.
  */
-function occuaid_audit(PDO $db, array $user, string $action, string $detail, ?string $at = null): void
+function occuaid_audit(PDO $db, array $user, string $type, string $target, string $detail, ?string $action = null, ?string $at = null): void
 {
-    q($db, 'INSERT INTO audit_log (action, user_id, username, detail, created_at) VALUES (?, ?, ?, ?, ?)',
-        [$action, $user['id'], $user['username'], $detail, $at ?? occuaid_now()]);
+    if (occuaid_audit_mute()) return;
+    $role = $user['role'] ?? null;
+    $emp = $user['employee_id'] ?? null;
+    if (!empty($user['id']) && ($role === null || !array_key_exists('employee_id', $user))) {
+        $row = q($db, 'SELECT role, employee_id FROM users WHERE id = ?', [$user['id']])->fetch();
+        if ($row) {
+            $role = $role ?? $row['role'];
+            $emp = $row['employee_id'];
+        }
+    }
+    q($db, 'INSERT INTO audit_log (action, user_id, username, detail, created_at, actor_role, employee_id, action_type, target_entity)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [$action ?? strtolower($type), $user['id'] ?? null, $user['username'], mb_substr($detail, 0, 255), $at ?? occuaid_now(),
+            $role, $emp, $type, mb_substr($target, 0, 80)]);
 }
 
 function occuaid_begin(PDO $db): void

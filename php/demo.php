@@ -100,6 +100,8 @@ function demo_seed_data(PDO $db, array $fallbackUser): int
     $nurse = demo_user_by_role($db, ROLE_NURSE, $fallbackUser);
     $base = new DateTimeImmutable('now', new DateTimeZone('Asia/Manila'));
     $skipped = 0;
+    // The loader writes one summary audit row (demo_load_sample), not one per sample admission.
+    occuaid_audit_mute(true);
     try {
         foreach (demo_patients() as [$first, $last, $sex, $age, $extraDays, $contact, $flags, $steps]) {
             if (!demo_story_possible($db, $steps)) {
@@ -123,7 +125,7 @@ function demo_seed_data(PDO $db, array $fallbackUser): int
                     $admissionId = $res['admission_id'];
                     $patientId = $res['patient_id'];
                 } elseif ($action === 'discharge') {
-                    admissions_discharge($db, $admissionId);
+                    admissions_discharge($db, $nurse, $admissionId);
                 } else {
                     $roomId = demo_room($db, $room);
                     $target = ['room_id' => $roomId, 'bed_id' => demo_bed($db, $roomId, $step[4]),
@@ -135,6 +137,7 @@ function demo_seed_data(PDO $db, array $fallbackUser): int
         }
     } finally {
         occuaid_clock_override(true, null);
+        occuaid_audit_mute(false);
     }
     return $skipped;
 }
@@ -151,9 +154,9 @@ function demo_ensure_audit_table(PDO $db): void
     occuaid_ensure_audit_table($db, occuaid_driver());
 }
 
-function demo_audit(PDO $db, array $user, string $action, string $detail, string $at): void
+function demo_audit(PDO $db, array $user, string $type, string $action, string $detail, string $at): void
 {
-    occuaid_audit($db, $user, $action, $detail, $at);
+    occuaid_audit($db, $user, $type, 'System', $detail, $action, $at);
 }
 
 function demo_reset(PDO $db, array $user): array
@@ -167,7 +170,7 @@ function demo_reset(PDO $db, array $user): array
         $counts = demo_counts($db);
         foreach (['placements', 'admissions', 'patients'] as $table) q($db, "DELETE FROM $table");
         $at = occuaid_now();
-        demo_audit($db, $user, 'reset_demo_data',
+        demo_audit($db, $user, 'RESET_DEMO', 'reset_demo_data',
             sprintf('Cleared %d patients, %d admissions, %d placements.', $counts['patients'], $counts['admissions'], $counts['placements']), $at);
         return ['ok' => true, 'cleared' => $counts, 'reset_at' => $at, 'reset_by' => $user['username']];
     });
@@ -187,7 +190,7 @@ function demo_load_sample(PDO $db, array $user): array
         $skipped = demo_seed_data($db, $user);
         $loaded = demo_counts($db);
         $at = occuaid_now();
-        demo_audit($db, $user, 'load_sample_data',
+        demo_audit($db, $user, 'LOAD_SAMPLE', 'load_sample_data',
             sprintf('Loaded %d patients, %d admissions, %d placements%s.', $loaded['patients'], $loaded['admissions'], $loaded['placements'],
                 $skipped ? "; skipped $skipped whose rooms are unavailable" : ''), $at);
         return ['ok' => true, 'loaded' => $loaded, 'skipped' => $skipped, 'loaded_at' => $at, 'loaded_by' => $user['username']];

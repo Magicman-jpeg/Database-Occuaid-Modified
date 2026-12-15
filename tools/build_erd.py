@@ -139,6 +139,14 @@ DESC = {
     ("users", "role"): "Role key: admitting_staff, supervisor_nurse or hospital_admin (Administrative Officer).",
     ("users", "is_active"): "1 = may sign in, 0 = blocked. No screen changes it, accounts are seeded.",
     ("users", "created_at"): "When the account was created (Asia/Manila).",
+    ("users", "employee_id"): "Hospital employee number such as EMP-2026-0001, unique. NULL only for accounts created before staff registration existed.",
+    ("users", "prc_license_no"): "PRC license number, 7 digits. Required for a Supervisor Nurse. Simulated data.",
+    ("users", "prc_expiry_date"): "PRC license expiry date. Must not be in the past when the registration is made.",
+    ("users", "gov_id_type"): "Government ID type: PhilHealth, SSS, Pag-IBIG, TIN, National ID, Passport or Driver's License.",
+    ("users", "gov_id_number"): "Government ID number, checked against the pattern of its type. Screens and the audit log show only the last 4 characters.",
+    ("users", "badge_rfid_uid"): "RFID badge UID for the demo Quick Tap helper, unique when set. It only fills in a username and never signs anyone in.",
+    ("users", "two_factor_enabled"): "1 = the account chose two-factor sign-in. A stored flag only: no second factor is checked yet.",
+    ("users", "status"): "active, or pending while an Administrative Officer has not approved the registration. A pending account has is_active 0.",
     ("sessions", "token_hash"): "SHA-256 of the session cookie token. The raw token is never stored.",
     ("sessions", "user_id"): "Account the session belongs to. Deleting the user deletes its sessions.",
     ("sessions", "created_at"): "When the session started.",
@@ -199,6 +207,10 @@ DESC = {
     ("audit_log", "username"): "Username copied at the time, so the entry stays readable if user_id is NULL.",
     ("audit_log", "detail"): "Short text. Never patient data or secrets.",
     ("audit_log", "created_at"): "When it happened.",
+    ("audit_log", "actor_role"): "Role of the account when it acted, copied so the entry stays readable if the account is deleted.",
+    ("audit_log", "employee_id"): "Employee ID of the actor, copied the same way.",
+    ("audit_log", "action_type"): "Upper-case action code, for example LOGIN, ADMIT_PATIENT, ASSIGN_ROOM, ROOM_ADD or APPROVE_STAFF. The screen shows the id as AUD-000123.",
+    ("audit_log", "target_entity"): "What was acted on, for example Patient P-000123 or Room ICU-S1. Patient codes and room numbers only, never names.",
 }
 
 # SQLite has no stored generated columns in this schema. Partial or expression indexes do the same job.
@@ -224,6 +236,8 @@ REL_WORDS = {
 
 CHECK_WORDS = {
     "ck_users_active": "is_active is 0 or 1.",
+    "ck_users_2fa": "two_factor_enabled is 0 or 1.",
+    "ck_users_status": "status is active or pending.",
     "ck_room_types_beds": "A type has 1 to 8 default beds.",
     "ck_room_types_iso": "is_isolation_unit is 0 or 1.",
     "ck_rooms_capacity": "A room has 1 to 8 beds.",
@@ -347,6 +361,8 @@ def gen_unique(my, lite):
     words = {
         "uq_users_username": "No two accounts share a username.",
         "uq_users_email": "No two accounts share an email.",
+        "uq_users_employee_id": "No two accounts share an employee ID. Many NULLs are allowed.",
+        "uq_users_badge_rfid": "No two accounts share a badge UID. Many NULLs are allowed.",
         "uq_room_types_name": "Room type names are unique.",
         "uq_rooms_number_key": "One room per normalised number (trimmed, case-insensitive). Removed rooms keep their number.",
         "uq_beds_room_number": "Bed numbers do not repeat inside a room.",
