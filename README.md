@@ -69,17 +69,40 @@ Created automatically in each browser (store mode), in the shared Redis database
 
 The role formerly labelled Hospital Administrator is now Administrative Officer. Only the label changed; the role key, permissions, username and password are the same.
 
-| Role | Username | Password |
-|---|---|---|
-| Admitting Staff | `admitting` | `Admitting2025!` |
-| Supervisor Nurse | `supervisor` | `Supervisor2025!` |
-| Administrative Officer (role key `hospital_admin`) | `admin` | `Admin2025!` |
+| Role | Username | Password | Employee ID | Work email |
+|---|---|---|---|---|
+| Admitting Staff | `admitting` | `Admitting2025!` | `EMP-2026-0001` | `admitting@occuaid-hospital.ph` |
+| Supervisor Nurse | `supervisor` | `Supervisor2025!` | `EMP-2026-0002` | `supervisor@occuaid-hospital.ph` |
+| Administrative Officer (role key `hospital_admin`) | `admin` | `Admin2025!` | `EMP-2026-0003` | `admin@occuaid-hospital.ph` |
+
+The passwords did not change. The demo Supervisor Nurse also has PRC license `0087654` that expires `2035-12-31`. Existing databases get the new employee IDs and emails on the first request (rows that already have an employee ID are not touched).
 
 Passwords are stored as SHA-256 hashes in the static site (PHP uses `password_hash`).
 
 **Sign-in lockout.** Five consecutive failed sign-ins for one account lock it for 30 seconds. The fifth failure and every attempt during the lock (even with the correct password) answer `429` with `retry_after_seconds` and a `Retry-After` header. The login page shows a live countdown, keeps the sign-in button disabled until it ends, and resumes the countdown after a reload. The username and its email form share one count, a successful sign-in clears it, and `GET /api/auth/lockout?username=...` reports the seconds left. The PHP backend stores attempts in the database, so the lock holds across browsers and devices. The static site stores them in that browser only.
 
 **Welcome banner.** Home greets the signed-in role: Welcome, Admitting Staff, Welcome, Supervisor Nurse or Welcome, Administrative Officer.
+
+### Staff registration and approval
+
+On the login page, **Register as staff** opens a simulated Philippine healthcare registration form. A new account is created as `pending` and cannot sign in until an Administrative Officer approves it under **Staff Approvals** (`GET /api/admin/staff`, `POST /api/admin/staff/:id/approve` or `reject`). Rejecting deletes the pending account. Audit rows keep the actor's role and employee ID as they were.
+
+| Field | Rule |
+|---|---|
+| Employee ID | `EMP-YYYY-NNNN`, for example `EMP-2026-0004`. Must be unique. |
+| Work email | Must end in `@occuaid-hospital.ph`. Must be unique. |
+| PRC license and expiry | Required for Supervisor Nurse: exactly 7 digits and an expiry date that is not in the past. Not required for the other roles. |
+| Government ID | One type and number. PhilHealth 12 digits, SSS 10 digits, Pag-IBIG 12 digits, TIN 9 or 12 digits, other types 6 to 20 letters or digits. Only the last 4 characters are shown (masked) after saving. |
+| Two-factor | A saved flag only (`two_factor_enabled`). No second step is asked at sign-in. |
+| Password | Same strength rule as before, shown or hidden with the eye button. |
+
+All data is simulated. Do not enter real license or government ID numbers.
+
+**Quick Tap (demo only).** In a demo environment the login page shows a Quick Tap button. It reads a simulated RFID badge (`04A3F21B01`, `04A3F21B02`, `04A3F21B03`) through `POST /api/auth/badge` and only fills in the username. The password is still required. Outside a demo environment the button and route are off.
+
+### Sound feedback
+
+`docs/audio.js` makes short click, pop, toggle, success, warning and error sounds with the Web Audio API. It has no files and no dependencies. The browser only starts audio after the first tap or key press. A speaker button in the header (and on the login page) mutes it. The choice is saved in `localStorage` as `occuaid.sound.muted`. Sound is on by default.
 
 ## Role guide
 
@@ -94,6 +117,8 @@ Passwords are stored as SHA-256 hashes in the static site (PHP uses `password_ha
 | Load Simulated Data (demo environments only, while no patient exists) | yes | yes | yes |
 | Reset Demo Data (demo environments only) | no | no | yes |
 | Admission history (View History on Admissions) | yes | yes | no |
+| Audit Log tab (read only, filters, CSV export) | yes | yes | yes |
+| Approve or reject staff registrations | no | no | yes |
 
 Every route checks the role: a missing session is rejected as 401 and a wrong role as 403, in both the in-browser data layer and the PHP backend. In the static site this check runs in the browser, so it guards the screens and not the data (see Limitations).
 
@@ -188,19 +213,21 @@ The static site declares itself a demo in `docs/config.js` (`env: 'demo'`). Set 
 
 ## Audit log
 
-The `audit_log` table records who did what and when (action, user, Asia/Manila time, short detail). It is written in the same transaction as the change it records, so a refused or failed action leaves no row. It holds no patient data and no secrets.
+The `audit_log` table records who did what and when. Every role sees it in the **Audit Log** tab (read only): admitting staff, supervisor nurse and administrative officer. Each entry shows the time (Asia/Manila), the person (name, role and employee ID), the action, the target and a short detail. The tab can filter by role, action and text, and can download the shown rows as CSV. It updates by itself: other devices in shared and API mode through the normal polling, other tabs of the same browser in static mode. A row is written in the same transaction as the change it records, so a refused or failed action leaves no row. Rows hold no patient data beyond the patient code and no secrets.
 
-| Action | Written when | Detail example |
-| --- | --- | --- |
-| `room_added` | Administrative Officer adds a room | `Added room SP-7 with 2 beds.` |
-| `room_renamed` | Room number changed | `Renamed room SP-7 to SP-8.` |
-| `room_amenities_updated` | Amenities edited | `Updated amenities of room SP-8.` |
-| `room_status_changed` | Set under maintenance or available | `Room SP-8 set to maintenance.` |
-| `room_deleted` | Remove, and the room never held a patient (row deleted) | `Deleted room SP-8 (never held a patient).` |
-| `room_deactivated` | Remove, and the room has history (row kept, `is_active = 0`) | `Deactivated room SP-8 (kept for patient history).` |
-| `reset_demo_data`, `load_sample_data` | Demo reset and sample load | counts of patients, admissions and placements |
+| Action type | Written when |
+| --- | --- |
+| `LOGIN`, `LOGOUT` | A successful sign-in and a sign-out |
+| `REGISTER_STAFF`, `APPROVE_STAFF`, `REJECT_STAFF` | A staff registration and the administrator's decision |
+| `ADMIT_PATIENT`, `ASSIGN_ROOM`, `MOVE_PATIENT`, `DISCHARGE` | Patient registration, placement, move and discharge (patient code only) |
+| `ROOM_ADD`, `ROOM_UPDATE`, `ROOM_MAINTENANCE`, `ROOM_REMOVE` | Room changes by the Administrative Officer |
+| `RESET_DEMO`, `LOAD_SAMPLE` | Demo reset and sample load, with counts |
 
-Patient actions (register, assign, move, discharge) are not logged: they already keep their own history in `admissions` and `placements`. The Administrative Officer sees the latest 50 entries under **Audit Log** in Room Management, read from `GET /api/admin/audit-log` (administrator only, optional `?limit=` up to 200). The static site and shared mode keep the same rows in the `audit_log` array of the stored state, with the same actions and wording. Reset Demo Data never deletes audit rows.
+**Failed sign-ins are not logged.** Anyone can send them without signing in, and they would push real entries out of the capped log. `login_attempts` (and the lockout counter) is the record of failed attempts.
+
+**Routes.** `GET /api/audit-log` (every signed-in role; optional `limit`, `action_type`, `actor_role`, `since_id`, `q`). `GET /api/admin/audit-log` stays administrator only and feeds the older audit list in Room Management. Reset Demo Data never deletes audit rows.
+
+**Retention.** The static site and shared mode keep the newest 2000 entries (plus a 450 KB size guard) in the stored state. At 2000 entries the per-browser state is about 377 KB and the shared state about 476 KB. The PHP database keeps every row.
 
 ## Database design documents
 
@@ -214,6 +241,7 @@ The database design is in the `database/` folder. It is generated from the two s
   3. Mermaid: copy [OccuAid_ERD.mmd](https://github.com/Magicman-jpeg/Database-Occuaid-Modified/blob/main/database/OccuAid_ERD.mmd), then Arrange > Insert > Mermaid, paste. It becomes one shape.
 - [CRUD reference](database/CRUD.md): role by table matrix, and for each operation the route, allowed roles, exact SQL, locking and the constraints that protect it.
 - Word version of both: `OccuAid_ERD_and_CRUD.docx`.
+- **ERD downloads, all in `database/`:** `OccuAid_ERD.png` and `OccuAid_ERD.svg` (pictures, open in any browser or image viewer), `OccuAid_ERD.drawio` (File > Open from > Device in draw.io), `OccuAid_ERD_paste.xml` (copy the text, paste on the draw.io canvas), `OccuAid_ERD_drawio.sql` (Arrange > Insert > Advanced > SQL), `OccuAid_ERD.mmd` (Mermaid text, paste into draw.io or mermaid.live) and `ERD.md` (the diagram plus the data dictionary, which GitHub draws). On GitHub open a file and use the download button, or click Raw and save.
 
 Rebuild after a schema change: `python3 tools/build_erd.py` (diagram files and generated tables, with a consistency check), then `python3 tools/build_word_docs.py`. The PNG is rendered from the SVG with a browser.
 
@@ -251,12 +279,33 @@ ALTER TABLE beds ADD UNIQUE KEY uq_beds_id_room (id, room_id);
 ALTER TABLE placements ADD CONSTRAINT fk_placements_bed_room FOREIGN KEY (bed_id, room_id) REFERENCES beds (id, room_id);
 ```
 
+**Staff registration and audit trail (v2).** The migration was reviewed by hand and never executed on MySQL. The bootstrap runs each statement only when the column or key is missing and skips a step it is not allowed to run. Add the columns first, then the keys and checks. Existing rows are not changed, so seeded accounts get their employee IDs from the bootstrap on the next request (or set them yourself).
+
+```sql
+ALTER TABLE users ADD COLUMN employee_id VARCHAR(16) NULL;
+ALTER TABLE users ADD COLUMN prc_license_no VARCHAR(7) NULL;
+ALTER TABLE users ADD COLUMN prc_expiry_date DATE NULL;
+ALTER TABLE users ADD COLUMN gov_id_type VARCHAR(20) NULL;
+ALTER TABLE users ADD COLUMN gov_id_number VARCHAR(20) NULL;
+ALTER TABLE users ADD COLUMN badge_rfid_uid VARCHAR(40) NULL;
+ALTER TABLE users ADD COLUMN two_factor_enabled TINYINT(1) NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN status VARCHAR(10) NOT NULL DEFAULT 'active';
+ALTER TABLE users ADD UNIQUE KEY uq_users_employee_id (employee_id);
+ALTER TABLE users ADD UNIQUE KEY uq_users_badge_rfid (badge_rfid_uid);
+ALTER TABLE users ADD CONSTRAINT ck_users_2fa CHECK (two_factor_enabled IN (0, 1));
+ALTER TABLE users ADD CONSTRAINT ck_users_status CHECK (status IN ('active', 'pending'));
+ALTER TABLE audit_log ADD COLUMN actor_role VARCHAR(30) NULL;
+ALTER TABLE audit_log ADD COLUMN employee_id VARCHAR(16) NULL;
+ALTER TABLE audit_log ADD COLUMN action_type VARCHAR(30) NULL;
+ALTER TABLE audit_log ADD COLUMN target_entity VARCHAR(80) NULL;
+```
+
 The bootstrap also creates `audit_log` when it is missing. The database user needs ALTER and CREATE for this. Without them the application still runs, and the messages appear in the PHP error log.
 
 ## Step-by-step QA
 
 1. Open the site signed out (a fresh browser profile or cleared site data). Only the login page shows. Enter a wrong password and see the error. Submit empty fields and see inline messages.
-2. Sign in as `admitting`. The nav shows Home, Capacity, Patients, Admissions. Home shows six totals. Capacity shows no occupant names.
+2. Sign in as `admitting`. The nav shows Home, Capacity, Patients, Admissions, Audit Log. Home shows six totals. Capacity shows no occupant names.
 3. Register a patient: submit empty and see each field error. Enter an invalid contact number and see the error. Leave every condition box unchecked and see the condition error. Register a valid contagious patient (Contagious / Infectious checked). The patient appears on Patients as Awaiting Placement, room and bed Not Assigned. The Home Awaiting Placement count rises.
 4. Register the same patient again (try upper case or extra spaces in the name and another contact number). The duplicate step shows the warning and the patient with its Patient ID, birthday, contact and an Open Admission badge; it cannot be selected. Choose Register as a New Patient and confirm: a second patient with a new Patient ID appears. Register the same surname and birth date with another first name, and the same name with another birth date: neither shows a warning. Discharge the first patient, register the name again, pick that patient under Select an Existing Patient and confirm: the Patients row keeps its Patient ID and Admissions rises to 2.
 5. Open a second tab of the same browser and sign in as `supervisor`. Each tab keeps its own session, and both share the data. The patient is in Patients. Choose Assign Room, pick an ICU room and a bed. Warnings appear. Cancel and confirm nothing changed. Repeat and confirm with the warning button. The patient is Admitted.
@@ -343,7 +392,7 @@ In-browser data layer (Node only, no PHP):
 node tests/store.test.mjs
 ```
 
-The PHP run includes `tests/demo-seed.test.mjs` (67 checks): a fresh server is blank, `OCCUAID_SEED_DEMO=1` is ignored, Load Simulated Data works for every role in a demo environment and is refused (403) elsewhere and (409) when patients exist, the sample composition, policy validity of every placement and timestamps, and Reset Demo Data clearing back to blank. Latest run: rbac 133, validation 73, workflow 263, rooms-admin 64, reset 23, demo-seed 67, audit 48 on SQLite; policy, demo-reset and schema scripts 120; store 609; shared 150. Browser E2E (`tests/e2e.browser.cjs`): 212 checks per mode, passing on the static site at a root path, on the static site under a sub-path, and against the PHP backend on SQLite. The MySQL path is not executed here.
+The PHP run includes `tests/demo-seed.test.mjs` (67 checks): a fresh server is blank, `OCCUAID_SEED_DEMO=1` is ignored, Load Simulated Data works for every role in a demo environment and is refused (403) elsewhere and (409) when patients exist, the sample composition, policy validity of every placement and timestamps, and Reset Demo Data clearing back to blank. Latest run: rbac 133, validation 73, workflow 263, rooms-admin 64, reset 23, demo-seed 67, audit 49 on SQLite; policy, demo-reset and schema scripts 120; store 752; shared 286; audio 24. Browser E2E (`tests/e2e.browser.cjs`): 250 checks per mode (266 in shared mode), passing on the static site, the PHP backend on SQLite and the shared (Vercel-style) handler. The MySQL path is not executed here.
 
 `tests/schema.test.php` checks the indexes and the placement rule directly in SQL on a fresh database and on a database built from the earlier schema (`tests/fixtures/schema.sqlite.before-dba-review.sql`). `tests/audit.test.mjs` checks the audit rows written by each room action.
 

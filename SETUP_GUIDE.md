@@ -157,6 +157,14 @@ Example: five devices in use for one hour make about 4,500 checks plus the actio
 | Supervisor Nurse | `supervisor` | `Supervisor2025!` |
 | Administrative Officer (role key `hospital_admin`) | `admin` | `Admin2025!` |
 
+Each account also has an employee ID (`EMP-2026-0001` for admitting, `EMP-2026-0002` for supervisor, `EMP-2026-0003` for admin) and a work email like `admin@occuaid-hospital.ph`. The passwords are the same as before.
+
+New staff can use **Register as staff** on the login page. The account waits as pending until the Administrative Officer approves it in **Staff Approvals**. Quick Tap (demo only) fills in the username from a simulated badge, but you still type the password. The eye button shows or hides the password.
+
+Every role can open the **Audit Log** tab to see who did what. The speaker button in the header turns the sounds on or off, and the browser remembers your choice.
+
+The ERD pictures and draw.io files are in the `database/` folder (see the README for how to open each one).
+
 The Administrative Officer used to be called Hospital Administrator. Only the label changed. The role key `hospital_admin`, the username and the password are the same.
 
 Five wrong sign-ins on one account lock it for 30 seconds. A countdown shows and the **Sign in** button stays off. Even the correct password is refused until the countdown ends.

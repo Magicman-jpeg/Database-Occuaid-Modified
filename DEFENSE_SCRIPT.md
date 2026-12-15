@@ -63,6 +63,10 @@ Also prepare these:
 
 **Click:** In Window B, type `#rooms` at the end of the address and show that it returns to Home.
 
+**Say (new features, 20 seconds):** "New staff register with an employee ID, a work email and, for the Supervisor Nurse, a PRC license. The account stays pending until the Administrative Officer approves it. Government ID numbers are checked and shown masked. The two-factor box is only a saved flag, and the badge button only fills the username. Every role can open the Audit Log tab to see who signed in, registered, placed, moved, discharged, or changed a room, and it updates on other devices. The speaker button turns sounds off."
+
+**Click:** Open the Audit Log tab, then press the speaker button.
+
 ## 3. The 7-step hospital flow, live (3:15)
 
 Go through the steps in order. First say the real-life step, then show the screen.
@@ -215,6 +219,8 @@ Total: 3:15.
 **What if two devices use GitHub Pages?** They will not share data, because Pages only shows fixed files. Use the launcher with `--lan`, or the Vercel site with Upstash.
 
 **What time zone do you use?** Asia/Manila for all business times.
+
+**Who can see the audit log?** All three roles, read only. Failed sign-ins are not logged, because anyone could flood the log. They are in `login_attempts`. The browser and shared copy keep the newest 2000 entries. PHP keeps all of them.
 
 **Can the administrator see patients?** No. This is on purpose.
 
