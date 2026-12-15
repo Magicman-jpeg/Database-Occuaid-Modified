@@ -45,7 +45,7 @@
       ]
     },
     {
-      "source": "/(app|store)\\.js",
+      "source": "/(app|store|audio)\\.js",
       "headers": [
         {
           "key": "Cache-Control",
