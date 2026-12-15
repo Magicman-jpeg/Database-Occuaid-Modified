@@ -41,8 +41,8 @@ ABSTRACT = (
     "In shared mode on Vercel, the same rule engine runs in a Node.js serverless function with the state in Redis, so several devices see one copy, "
     "and a compare-and-set write with replay keeps two devices from taking the same bed. A PHP 8.4 and PDO backend with a nine-table schema for MySQL 8 and SQLite is the reference implementation. "
     "The PHP backend was tested on SQLite only; the MySQL schema was never executed. The shared function was tested against fake Redis servers only, and the live deployment was not tested. "
-    "Six HTTP suites and two PHP scripts with 699 checks were run against the PHP backend, "
-    "601 checks against the in-browser data layer and 144 against the shared function; all 1444 passed. "
+    "Seven HTTP suites and three PHP scripts with 792 checks were run against the PHP backend, "
+    "609 checks against the in-browser data layer and 150 against the shared function; all 1551 passed. "
     "User acceptance testing has not been conducted."
 )
 KEYWORDS = ("hospital room management, bed allocation, role-based access, placement history, PHP, "
@@ -160,6 +160,11 @@ def table_rows(res):
         ("T61", "Node 18 crypto", "shared: globalThis.crypto removed, handler loaded", "Web Crypto restored", "shared", "handler module restores globalThis.crypto"),
         ("T62", "Rewrite routing", "shared: request rewritten to /api/handler?__path=auth/me", "Routed to auth/me", "shared", "route: rewritten __path=auth/me"),
         ("T63", "Request header check", "shared: POST without X-Requested-With", "403", "shared", "POST without X-Requested-With is 403"),
+        ("T64", "Room must match bed", "policy: new database, bed from another room", "Rejected by the database", "policy", "fresh: a placement with a bed from another room is rejected on INSERT"),
+        ("T65", "Room must match bed, migrated", "policy: database from the earlier schema", "Rejected by a migration trigger", "policy", "old, migrated: a placement with a bed from another room is rejected on INSERT"),
+        ("T66", "Old index retired", "policy: database from the earlier schema", "ix_patients_lookup dropped", "policy", "old, migrated: ix_patients_lookup is gone"),
+        ("T67", "Room action audited", "audit: Administrative Officer adds a room", "One row, admin, Manila time", "audit", "add room: action room_added, user admin, Asia/Manila time format"),
+        ("T68", "Reset keeps audit rows", "audit: Reset Demo Data after room actions", "Earlier rows unchanged", "audit", "reset keeps all earlier audit rows unchanged and adds exactly one"),
         ("T40", "Blank default", "demo-seed: fresh database", "No patients, no maintenance", "demo-seed", "fresh database: 0 patients, 0 admissions, 68 of 68 beds vacant, no maintenance"),
     ]
     rows = []
@@ -174,7 +179,7 @@ def count_checks(res):
 
 def build_content(res):
     total, passed = count_checks(res)
-    assert total == 1444, "expected 76 policy and demo-reset + 133 + 73 + 263 + 64 + 23 + 67 PHP checks, 601 store checks and 144 shared checks"
+    assert total == 1551, "expected 120 policy, demo-reset and schema + 133 + 73 + 263 + 64 + 23 + 67 + 49 PHP checks, 609 store checks and 150 shared checks"
     rows = table_rows(res)
     B = []  # blocks
     h1 = lambda t: B.append(("h1", t))
@@ -246,6 +251,10 @@ def build_content(res):
       "so a patient has at most one open admission. A bed has at most one Active placement (uq_placements_one_active_bed), and an admission has at most one open placement (uq_placements_one_open). "
       "SQLite expresses these as partial unique indexes. MySQL has no partial indexes, so the MySQL schema uses stored generated columns "
       "(open_patient_id, active_bed_id, open_admission_id) that are NULL when the row is not open, with a unique key on each. A CHECK constraint requires a placement without a bed and room to be Awaiting Placement. "
+      "A placement stores both bed_id and room_id, so the database also keeps them consistent: beds has a unique key on (id, room_id) and placements has a composite foreign key (bed_id, room_id) to it (fk_placements_bed_room), "
+      "which rejects a room that is not the bed's room and is skipped while either column is NULL. A database created before this key gets two named triggers with the same effect, because SQLite cannot add a foreign key to an existing table without rebuilding it. "
+      "The duplicate-patient search runs WHERE birth_date = ? and compares names in PHP, so it is served by the index ix_patients_identity on (birth_date, last_name, first_name). "
+      "Both schemas carry the same secondary indexes, and the PHP bootstrap migrates existing databases in place without removing data. "
       "The MySQL schema, its generated columns, FOR UPDATE row locks and GET_LOCK were never executed, because no MySQL server was available. All automated checks ran on SQLite.")
 
     h2("B. Architecture Design")
@@ -289,7 +298,7 @@ def build_content(res):
       "The Administrative Officer can add a room (the type fills in beds and amenities), edit amenities, rename a room, toggle maintenance on an empty room, and remove a room. "
       "A room with placement history is deactivated instead of deleted. The administrator also has a Reset Demo Data control that returns the system to blank. "
       "On the static site and in the PHP backend it is limited to the administrator role, and the PHP backend also refuses it unless OCCUAID_ENV is demo. "
-      "The reset clears all patients, admissions and placements, keeps rooms, room types, capacities, amenities, maintenance settings, user accounts and the audit log, and writes one audit row. Interface screenshots were taken in a headless browser during development and are not part of this paper.")
+      "The reset clears all patients, admissions and placements, keeps rooms, room types, capacities, amenities, maintenance settings, user accounts and the audit log, and writes one audit row. The Administrative Officer's room actions (add, rename, amenities, maintenance, delete or deactivate) also write one audit row each, in the same transaction as the change, with the user and an Asia/Manila time and no patient data. Interface screenshots were taken in a headless browser during development and are not part of this paper.")
 
     h2("D. Module Design")
     p("The central module is room-first assignment, implemented in POST /api/admissions/:id/assign in php/index.php and php/allocation.php, and in the same form in docs/store.js (Fig. 3). "
@@ -350,11 +359,11 @@ def build_content(res):
       "The PHP code, PDO and SQLite are exercised together.")
     h2("C. System Testing")
     p("The script tests/run-php-tests.sh lints the PHP files, runs the policy script, creates a throwaway SQLite database for each suite with tests/prepare-db.php, starts php -S with php/router.php on each one, "
-      "and runs the six suites, plus tests/demo-reset.test.php for the transactional reset. The in-browser data layer is tested separately with node tests/store.test.mjs, which runs the same kinds of checks against docs/store.js. "
+      "and runs the seven suites, plus tests/demo-reset.test.php for the transactional reset and tests/schema.test.php for the indexes and the bed and room rule. The in-browser data layer is tested separately with node tests/store.test.mjs, which runs the same kinds of checks against docs/store.js. "
       "The shared function is tested with node tests/shared.test.mjs, which loads server/shared-handler.js and runs it against a fake Upstash REST server and a fake RESP server on a local port, so no real Redis is used. "
       "It covers storage detection under prefixed names and Redis URLs, health and deep health without secrets, routing through __path, error codes, cookie flags and sessions, lockout across instances, the role checks, atomic reads, the compare-and-set race with exactly one winner, the Node 18 crypto case and damaged or oversized state. "
-      "All three outputs are recorded in docs/paper/test-results.txt. The suites have 133, 73, 263, 64, 23 and 67 checks, the policy and demo reset scripts have 76 together, the store suite has 601 and the shared suite has 144. "
-      "The script tests/e2e.browser.cjs drives headless Chromium through four scenarios: the blank start, admitting, assigning and resetting with each role then seeing zero occupied beds, loading the simulated data as a non-admin role and resetting again, and a regression pass over the lockout countdown, registration validation, duplicate detection, placement blocks, room-first selection, move, discharge, room sorting, duplicate room numbers and the occupied-room guards, plus a second-tab check after a reset, the pediatric ward rule, the duplicate patient step and the card position for each role. The repository records 211 checks per mode, passing with the static site at a root path, with the static site under a sub-path, and against the PHP backend with OCCUAID_ENV=demo on SQLite. "
+      "All three outputs are recorded in docs/paper/test-results.txt. The suites have 133, 73, 263, 64, 23, 67 and 49 checks, the policy, demo reset and schema scripts have 120 together, the store suite has 609 and the shared suite has 150. "
+      "The script tests/e2e.browser.cjs drives headless Chromium through four scenarios: the blank start, admitting, assigning and resetting with each role then seeing zero occupied beds, loading the simulated data as a non-admin role and resetting again, and a regression pass over the lockout countdown, registration validation, duplicate detection, placement blocks, room-first selection, move, discharge, room sorting, duplicate room numbers and the occupied-room guards, plus a second-tab check after a reset, the pediatric ward rule, the duplicate patient step and the card position for each role. The repository records 212 checks per mode, passing with the static site at a root path, with the static site under a sub-path, and against the PHP backend with OCCUAID_ENV=demo on SQLite. "
       "The script also has a shared mode that runs against tests/shared-server.mjs, a Node wrapper around the shared function with a fake Redis, and adds a group with two separate browser contexts standing for two devices: a bed assigned on one appears as taken on the other, and a maintenance toggle on a third appears on the first, each within 6 seconds, and a fallback check without storage. "
       "The browser script was not run again for this paper, and its output is not part of Table I.")
     h2("D. User Acceptance Testing")
@@ -382,7 +391,7 @@ def build_content(res):
 
     h1("VII. CONCLUSION")
     p("Occuaid combines a nine-table relational schema, a PHP backend, and a browser application that runs in three modes to manage rooms, beds and patient placement for three roles: the PHP backend, shared mode on Vercel with a Node.js function and Redis, and a per-browser store mode. "
-      "All %d table-recorded checks passed: 699 on the PHP backend and its scripts on SQLite, 601 on the in-browser data layer and 144 on the shared function against fake Redis servers. "
+      "All %d table-recorded checks passed: 792 on the PHP backend and its scripts on SQLite, 609 on the in-browser data layer and 150 on the shared function against fake Redis servers. "
       "The checks include login, lockout and role rules, room-first assignment, hard blocks and warn-then-confirm placement, placement history, the blank default, the optional sample, the gated clearing reset and room administration. "
       "The MySQL schema was never run, Upstash was tested only against fakes, and the live deployments were not tested. GitHub Pages stays per browser." % total)
     p("Future work includes running the PHP backend on MySQL 8, testing the shared function against a real Upstash database and the live deployment, "

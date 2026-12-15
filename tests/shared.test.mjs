@@ -550,6 +550,53 @@ check('nurse reads rooms', (await nurse.get('/api/rooms')).status === 200);
 }
 
 // Empty Redis boot, Node 18 (no globalThis.crypto), deep health and error codes
+// ---- room administration audit: one row per successful action, same actions and details as the PHP API
+{
+  const auditFake = await startFakeUpstash();
+  const auditInst = await serve(envFor(auditFake));
+  const AUDIT_EXPECTED = [
+    'room_added:Added room AUD-1 with 3 beds.',
+    'room_added:Added room AUD-2 with 2 beds.',
+    'room_renamed:Renamed room AUD-1 to AUD-1B.',
+    'room_amenities_updated:Updated amenities of room AUD-1B.',
+    'room_status_changed:Room AUD-1B set to maintenance.',
+    'room_status_changed:Room AUD-1B set to available.',
+    'room_deleted:Deleted room AUD-2 (never held a patient).',
+    'room_deactivated:Deactivated room AUD-1B (kept for patient history).',
+  ].join('|');
+  const adminA = await login(auditInst.base, 'admin');
+  const admA = await login(auditInst.base, 'admitting');
+  const nurseA = await login(auditInst.base, 'supervisor');
+  const semiType = (await adminA.get('/api/room-types')).data.find((t) => t.name === 'Semi-Private');
+  const startRows = (await Promise.resolve(JSON.parse(auditFake.data.get('occuaid:state')).audit_log || [])).length;
+  const TIME = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
+  let ra = await adminA.post('/api/rooms', { room_number: 'AUD-1', room_type_id: semiType.id, bed_capacity: 3 });
+  const a1 = ra.data;
+  const a2 = (await adminA.post('/api/rooms', { room_number: 'AUD-2', room_type_id: semiType.id })).data;
+  await adminA.patch(`/api/rooms/${a1.id}`, { room_number: 'AUD-1B' });
+  await adminA.patch(`/api/rooms/${a1.id}/amenities`, { amenities: 'Couch, fan' });
+  await adminA.patch(`/api/rooms/${a1.id}/status`, { status: 'maintenance' });
+  await adminA.patch(`/api/rooms/${a1.id}/status`, { status: 'available' });
+  await adminA.del(`/api/rooms/${a2.id}`);
+  const regA = await register(admA);
+  const placedA = await roomByNumber(nurseA, 'AUD-1B');
+  await nurseA.post(`/api/admissions/${regA.admission_id}/assign`, { room_id: placedA.id, bed_id: placedA.beds.find((b) => !b.occupied).id });
+  const refused = await adminA.patch(`/api/rooms/${a1.id}/status`, { status: 'maintenance' });
+  const refusedDel = await adminA.del(`/api/rooms/${a1.id}`);
+  await nurseA.post(`/api/admissions/${regA.admission_id}/discharge`, {});
+  await adminA.del(`/api/rooms/${a1.id}`);
+  await adminA.post('/api/rooms', { room_number: 'AUD-1B', room_type_id: semiType.id }); // duplicate: 409, no row
+  const auditRows = (await Promise.resolve(JSON.parse(auditFake.data.get('occuaid:state')).audit_log || [])).slice(startRows);
+  check('audit: every room action wrote exactly one row, in order, with the PHP wording', auditRows.map((x) => `${x.action}:${x.detail}`).join('|') === AUDIT_EXPECTED, auditRows.map((x) => `${x.action}:${x.detail}`).join('|'));
+  check('audit: refused actions (409) wrote nothing', refused.status === 409 && refusedDel.status === 409 && auditRows.length === 8);
+  check('audit: each row names admin and has an Asia/Manila time', auditRows.every((x) => x.username === 'admin' && TIME.test(x.created_at)), JSON.stringify(auditRows[0]));
+  check('audit: no patient data in the rows', !auditRows.some((x) => /Test|fan/.test(x.detail)));
+  const listed = await adminA.get('/api/admin/audit-log?limit=3');
+  check('audit: GET /api/admin/audit-log returns the newest entries first', listed.status === 200 && listed.data.length === 3 && listed.data[0].action === 'room_deactivated' && !('user_id' in listed.data[0]), show(listed));
+  check('audit: the nurse and admitting staff cannot read it', (await nurseA.get('/api/admin/audit-log')).status === 403 && (await admA.get('/api/admin/audit-log')).status === 403);
+  await auditFake.close();
+}
+
 {
   const { webcrypto } = await import('node:crypto');
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'crypto');

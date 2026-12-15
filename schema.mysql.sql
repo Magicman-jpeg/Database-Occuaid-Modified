@@ -79,6 +79,8 @@ CREATE TABLE IF NOT EXISTS beds (
   bed_number TINYINT UNSIGNED NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_beds_room_number (room_id, bed_number),
+  -- Parent key for the composite foreign key from placements (bed_id, room_id).
+  UNIQUE KEY uq_beds_id_room (id, room_id),
   CONSTRAINT fk_beds_room FOREIGN KEY (room_id) REFERENCES rooms (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -93,7 +95,8 @@ CREATE TABLE IF NOT EXISTS patients (
   is_critical    TINYINT(1)   NOT NULL DEFAULT 0,
   created_at     DATETIME     NOT NULL,
   PRIMARY KEY (id),
-  KEY ix_patients_lookup (birth_date, contact_number, last_name, first_name),
+  -- Duplicate check: WHERE birth_date = ? (equality prefix), then names compared case-insensitively in PHP.
+  KEY ix_patients_identity (birth_date, last_name, first_name),
   CONSTRAINT ck_patients_flags CHECK (is_contagious IN (0, 1) AND is_critical IN (0, 1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -138,6 +141,9 @@ CREATE TABLE IF NOT EXISTS placements (
   CONSTRAINT fk_placements_admission FOREIGN KEY (admission_id) REFERENCES admissions (id),
   CONSTRAINT fk_placements_bed FOREIGN KEY (bed_id) REFERENCES beds (id),
   CONSTRAINT fk_placements_room FOREIGN KEY (room_id) REFERENCES rooms (id),
+  -- The room must be the bed's room. MATCH SIMPLE: not checked while either column is NULL (awaiting placement).
+  -- Existing database: see README.md (existing MySQL databases) for the pre-check and the ALTER statements.
+  CONSTRAINT fk_placements_bed_room FOREIGN KEY (bed_id, room_id) REFERENCES beds (id, room_id),
   CONSTRAINT fk_placements_user FOREIGN KEY (created_by) REFERENCES users (id),
   CONSTRAINT ck_placements_target CHECK (
     (status = 'AWAITING_PLACEMENT' AND bed_id IS NULL AND room_id IS NULL)

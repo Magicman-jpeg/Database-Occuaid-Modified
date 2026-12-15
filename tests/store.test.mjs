@@ -24,6 +24,8 @@ const check = (name, ok, detail = '') => {
   if (ok) passed++; else failed++;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${!ok && detail ? '  (' + detail + ')' : ''}`);
 };
+// Reset and load entries only: room administration also writes audit rows (see the room audit checks).
+const demoAuditRows = (st) => (st.audit_log || []).filter((r) => r.action === 'reset_demo_data' || r.action === 'load_sample_data');
 const show = (r) => `${r.status} ${JSON.stringify(r.data).slice(0, 160)}`;
 
 const ACCOUNTS = {
@@ -1123,7 +1125,7 @@ clearDemoData();
     check(`reset: env ${env === undefined ? 'unset' : JSON.stringify(env)} is refused with 403 and a clear message`, x.status === 403 && /not a demo environment/.test(x.data.error), show(x));
   }
   check('reset: refused environments change nothing', (await nurseR.get('/api/summary')).data.awaiting_placement === awaiting);
-  check('reset: refused environments write no audit row', (JSON.parse(local.getItem(store.STATE_KEY)).audit_log || []).length === 0);
+  check('reset: refused environments write no audit row', demoAuditRows(JSON.parse(local.getItem(store.STATE_KEY))).length === 0);
 
   // Load Simulated Data is gated the same way.
   for (const env of [undefined, '', 'production']) {
@@ -1135,7 +1137,7 @@ clearDemoData();
   globalThis.OCCUAID_CONFIG = { mode: 'store', env: 'demo' };
   check('load: refused while test patients exist (409, reset first) for every role',
     (await Promise.all([admR, nurseR, adminR].map((c) => c.post(LOAD)))).every((y) => y.status === 409 && /reset/i.test(y.data.error)));
-  check('load: refusals changed nothing', (await nurseR.get('/api/summary')).data.awaiting_placement === awaiting && (JSON.parse(local.getItem(store.STATE_KEY)).audit_log || []).length === 0);
+  check('load: refusals changed nothing', (await nurseR.get('/api/summary')).data.awaiting_placement === awaiting && demoAuditRows(JSON.parse(local.getItem(store.STATE_KEY))).length === 0);
 
   let x = await adminR.post(RESET);
   check('reset: admin in a demo environment is 200', x.status === 200 && x.data.ok && x.data.cleared.patients >= 2 && x.data.restored === undefined && x.data.reset_by === 'admin', show(x));
@@ -1146,11 +1148,11 @@ clearDemoData();
   check('reset: the maintenance flag set on ISO-1 is kept', JSON.stringify((await adminR.get('/api/rooms')).data.filter((y) => y.status === 'Under Maintenance').map((y) => y.room_number)) === '["ISO-1"]');
   check('reset: users and sessions are kept', (await adminR.get('/api/auth/me')).status === 200 && (await nurseR.get('/api/summary')).status === 200 && (await login('supervisor')) !== null);
   const st = JSON.parse(local.getItem(store.STATE_KEY));
-  check('reset: one audit row names the admin with an Asia/Manila time', st.audit_log.length === 1 && st.audit_log[0].username === 'admin'
-    && st.audit_log[0].action === 'reset_demo_data' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(st.audit_log[0].created_at), JSON.stringify(st.audit_log));
+  check('reset: one audit row names the admin with an Asia/Manila time', demoAuditRows(st).length === 1 && demoAuditRows(st)[0].username === 'admin'
+    && demoAuditRows(st)[0].action === 'reset_demo_data' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(demoAuditRows(st)[0].created_at), JSON.stringify(demoAuditRows(st)));
   check('reset: registering works afterwards', (await admR.post('/api/patients', person())).status === 201);
   x = await adminR.post(RESET);
-  check('reset: a second reset keeps both audit rows', x.status === 200 && JSON.parse(local.getItem(store.STATE_KEY)).audit_log.length === 2);
+  check('reset: a second reset keeps both audit rows', x.status === 200 && demoAuditRows(JSON.parse(local.getItem(store.STATE_KEY))).length === 2);
 
   // Load by each role: the admitting staff load, reset, nurse load, reset, admin load.
   await adminR.patch(`/api/rooms/${iso.id}/status`, { status: 'available' });
@@ -1162,7 +1164,7 @@ clearDemoData();
     check(`load: ${name} second load is 409 and nothing changes`, again.status === 409 && (await nurseR.get('/api/patients')).data.length === 19);
     await adminR.post(RESET);
   }
-  const actions = JSON.parse(local.getItem(store.STATE_KEY)).audit_log.map((y) => `${y.action}:${y.username}`).join();
+  const actions = demoAuditRows(JSON.parse(local.getItem(store.STATE_KEY))).map((y) => `${y.action}:${y.username}`).join();
   check('load: every load and reset is in the audit log in order', actions.endsWith('load_sample_data:admitting,reset_demo_data:admin,load_sample_data:supervisor,reset_demo_data:admin,load_sample_data:admin,reset_demo_data:admin'), actions);
 
   // Maintenance and removed rooms: flags are untouched, stories that need an unavailable room are skipped.
@@ -1179,7 +1181,7 @@ clearDemoData();
   check('load: the maintenance room stays under maintenance and empty, the removed room stays removed',
     rooms2.find((y) => y.room_number === 'PVT-101').status === 'Under Maintenance' && rooms2.find((y) => y.room_number === 'PVT-101').occupied === 0 && !rooms2.some((y) => y.room_number === 'ICU-T2'));
   check('load: the renamed room holds its seeded history', (await nurseR.get('/api/patients')).data.some((y) => y.last_name === 'Castillo'));
-  check('load: the skip is in the audit detail', /skipped 2/.test(JSON.parse(local.getItem(store.STATE_KEY)).audit_log.pop().detail));
+  check('load: the skip is in the audit detail', /skipped 2/.test(demoAuditRows(JSON.parse(local.getItem(store.STATE_KEY))).pop().detail));
   await adminR.post(RESET);
   const rooms3 = (await adminR.get('/api/rooms')).data;
   check('reset: keeps the maintenance flag, the removal and the rename', rooms3.find((y) => y.room_number === 'PVT-101').status === 'Under Maintenance'
@@ -1287,12 +1289,60 @@ clearDemoData();
     if (t.ward_kind === 'BOY_KID') t.name = 'Boy Kid Ward';
     if (t.ward_kind === 'GIRL_KID') t.name = 'Girl Kid Ward';
   }
+  delete old.audit_log; // data written before the audit log existed
   local.setItem('occuaid.state', JSON.stringify(old));
   const boy = await register(adm, { sex: 'Male', birth_date: birthFor(10) });
   const list = (await nurse.get(`/api/rooms/eligible?admission_id=${boy.admission_id}`)).data;
   check('old browser data (Boy Kid Ward rows): the stable boy aged 10 is offered the Male Pediatric Ward after the in-place migration', list.some((x) => x.type_name === 'Male Pediatric Ward') && !list.some((x) => /Kid Ward/.test(x.type_name)), list.map((x) => x.type_name).join());
   const migrated = JSON.parse(local.getItem('occuaid.state')).room_types.find((t) => t.ward_kind === 'BOY_KID');
+  check('old browser data: the missing audit_log is added in place and still empty of invented rows', Array.isArray(JSON.parse(local.getItem('occuaid.state')).audit_log));
+  const roomOld = (await (await login('admin')).post('/api/rooms', { room_number: 'OLD-1', room_type_id: 1 }));
+  check('old browser data: a room action then writes its audit row', roomOld.status === 201 && JSON.parse(local.getItem('occuaid.state')).audit_log.at(-1).action === 'room_added');
   check('old browser data: only the name changed, the BOY_KID key and its rooms are kept', migrated.name === 'Male Pediatric Ward' && JSON.parse(local.getItem('occuaid.state')).rooms.filter((x) => x.room_type_id === migrated.id).length === 2);
+}
+
+// ---- room administration audit: one row per successful action, same actions and details as the PHP API
+{
+  const AUDIT_EXPECTED = [
+    'room_added:Added room AUD-1 with 3 beds.',
+    'room_added:Added room AUD-2 with 2 beds.',
+    'room_renamed:Renamed room AUD-1 to AUD-1B.',
+    'room_amenities_updated:Updated amenities of room AUD-1B.',
+    'room_status_changed:Room AUD-1B set to maintenance.',
+    'room_status_changed:Room AUD-1B set to available.',
+    'room_deleted:Deleted room AUD-2 (never held a patient).',
+    'room_deactivated:Deactivated room AUD-1B (kept for patient history).',
+  ].join('|');
+  const adminA = await login('admin');
+  const admA = await login('admitting');
+  const nurseA = await login('supervisor');
+  const semiType = (await adminA.get('/api/room-types')).data.find((t) => t.name === 'Semi-Private');
+  const startRows = (await Promise.resolve(JSON.parse(local.getItem(store.STATE_KEY)).audit_log || [])).length;
+  const TIME = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/;
+  let ra = await adminA.post('/api/rooms', { room_number: 'AUD-1', room_type_id: semiType.id, bed_capacity: 3 });
+  const a1 = ra.data;
+  const a2 = (await adminA.post('/api/rooms', { room_number: 'AUD-2', room_type_id: semiType.id })).data;
+  await adminA.patch(`/api/rooms/${a1.id}`, { room_number: 'AUD-1B' });
+  await adminA.patch(`/api/rooms/${a1.id}/amenities`, { amenities: 'Couch, fan' });
+  await adminA.patch(`/api/rooms/${a1.id}/status`, { status: 'maintenance' });
+  await adminA.patch(`/api/rooms/${a1.id}/status`, { status: 'available' });
+  await adminA.del(`/api/rooms/${a2.id}`);
+  const regA = await register(admA);
+  const placedA = await roomByNumber(nurseA, 'AUD-1B');
+  await nurseA.post(`/api/admissions/${regA.admission_id}/assign`, { room_id: placedA.id, bed_id: placedA.beds.find((b) => !b.occupied).id });
+  const refused = await adminA.patch(`/api/rooms/${a1.id}/status`, { status: 'maintenance' });
+  const refusedDel = await adminA.del(`/api/rooms/${a1.id}`);
+  await nurseA.post(`/api/admissions/${regA.admission_id}/discharge`, {});
+  await adminA.del(`/api/rooms/${a1.id}`);
+  await adminA.post('/api/rooms', { room_number: 'AUD-1B', room_type_id: semiType.id }); // duplicate: 409, no row
+  const auditRows = (await Promise.resolve(JSON.parse(local.getItem(store.STATE_KEY)).audit_log || [])).slice(startRows);
+  check('audit: every room action wrote exactly one row, in order, with the PHP wording', auditRows.map((x) => `${x.action}:${x.detail}`).join('|') === AUDIT_EXPECTED, auditRows.map((x) => `${x.action}:${x.detail}`).join('|'));
+  check('audit: refused actions (409) wrote nothing', refused.status === 409 && refusedDel.status === 409 && auditRows.length === 8);
+  check('audit: each row names admin and has an Asia/Manila time', auditRows.every((x) => x.username === 'admin' && TIME.test(x.created_at)), JSON.stringify(auditRows[0]));
+  check('audit: no patient data in the rows', !auditRows.some((x) => /Test|fan/.test(x.detail)));
+  const listed = await adminA.get('/api/admin/audit-log?limit=3');
+  check('audit: GET /api/admin/audit-log returns the newest entries first', listed.status === 200 && listed.data.length === 3 && listed.data[0].action === 'room_deactivated' && !('user_id' in listed.data[0]), show(listed));
+  check('audit: the nurse and admitting staff cannot read it', (await nurseA.get('/api/admin/audit-log')).status === 403 && (await admA.get('/api/admin/audit-log')).status === 403);
 }
 
 console.log(`\n${passed} passed, ${failed} failed (in-browser store)`);

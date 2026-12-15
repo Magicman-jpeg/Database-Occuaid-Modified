@@ -267,6 +267,10 @@
     const s = readState();
     if (!s) return;
     let changed = false;
+    if (!Array.isArray(s.audit_log)) {
+      s.audit_log = [];
+      changed = true;
+    }
     for (const u of s.users) {
       if (u.role === ROLE_ADMIN && u.full_name === 'Hospital Administrator') {
         u.full_name = 'Administrative Officer';
@@ -936,18 +940,20 @@
     }
   }
 
-  function roomsRename(s, id, body) {
+  function roomsRename(s, user, id, body) {
     const errors = {};
     const number = cleanRoomNumber(body, errors);
     if (Object.keys(errors).length) throw invalid(errors);
     const room = roomLock(s, id);
     if (room.is_active !== 1) throw new HttpError(409, 'Room has been removed.');
     assertRoomUnique(s, number, id);
+    const oldNumber = room.room_number;
     room.room_number = number;
+    demoAudit(s, user, 'room_renamed', `Renamed room ${oldNumber} to ${number}.`, nowManila(clock()));
     return roomById(s, id);
   }
 
-  function roomsCreate(s, body) {
+  function roomsCreate(s, user, body) {
     const errors = {};
     const number = cleanRoomNumber(body, errors);
     const typeId = vPositiveInt(body.room_type_id);
@@ -967,10 +973,11 @@
     if (type.default_beds === 1 && beds !== 1) throw invalid({ bed_capacity: 'This room type has exactly 1 bed.' });
     assertRoomUnique(s, number, null);
     const room = addRoom(s, number, typeId, beds, amenities === null || amenities === '' ? type.default_amenities : amenities, nowManila());
+    demoAudit(s, user, 'room_added', `Added room ${number} with ${beds} bed${beds === 1 ? '' : 's'}.`, nowManila(clock()));
     return roomById(s, room.id);
   }
 
-  function roomsSetAmenities(s, id, body) {
+  function roomsSetAmenities(s, user, id, body) {
     const errors = {};
     let text = '';
     if (typeof body.amenities !== 'string') errors.amenities = 'Amenities are required.';
@@ -982,10 +989,11 @@
     const room = roomLock(s, id);
     if (room.is_active !== 1) throw new HttpError(409, 'Room has been removed.');
     room.amenities = text;
+    demoAudit(s, user, 'room_amenities_updated', `Updated amenities of room ${room.room_number}.`, nowManila(clock()));
     return roomById(s, id);
   }
 
-  function roomsSetStatus(s, id, body) {
+  function roomsSetStatus(s, user, id, body) {
     const status = typeof body.status === 'string' ? body.status.trim().toLowerCase() : '';
     if (status !== 'available' && status !== 'maintenance') throw invalid({ status: "Status must be 'available' or 'maintenance'." });
     const room = roomLock(s, id);
@@ -994,20 +1002,23 @@
       throw new HttpError(409, `Room ${room.room_number} has patients in it. Move or discharge them before maintenance.`);
     }
     room.is_maintenance = status === 'maintenance' ? 1 : 0;
+    demoAudit(s, user, 'room_status_changed', `Room ${room.room_number} set to ${status}.`, nowManila(clock()));
     return roomById(s, id);
   }
 
   /** Hard delete when the room never held anyone, otherwise deactivate it. */
-  function roomsRemove(s, id) {
+  function roomsRemove(s, user, id) {
     const room = roomLock(s, id);
     if (room.is_active !== 1) throw new HttpError(409, 'Room has already been removed.');
     if (roomActiveOccupants(s, id) > 0) throw new HttpError(409, `Room ${room.room_number} has patients in it. Move or discharge them first.`);
     if (!s.placements.some((pl) => pl.room_id === id)) {
       s.beds = s.beds.filter((b) => b.room_id !== id);
       s.rooms = s.rooms.filter((r) => r.id !== id);
+      demoAudit(s, user, 'room_deleted', `Deleted room ${room.room_number} (never held a patient).`, nowManila(clock()));
       return { ok: true, result: 'deleted' };
     }
     room.is_active = 0;
+    demoAudit(s, user, 'room_deactivated', `Deactivated room ${room.room_number} (kept for patient history).`, nowManila(clock()));
     return { ok: true, result: 'deactivated' };
   }
 
@@ -1102,6 +1113,14 @@
     s.audit_log.push({ id: s.audit_log.length + 1, action, user_id: user.id, username: user.username, created_at: at, detail });
   }
 
+  /** Newest audit entries first (default 50, at most 200). Same fields as php/rooms.php audit_log_list(). */
+  function auditLogList(s, query) {
+    const n = Number.parseInt(query.get('limit'), 10);
+    const limit = Math.min(200, Math.max(1, Number.isFinite(n) ? n : 50));
+    return (s.audit_log || []).slice(-limit).reverse()
+      .map((r) => ({ id: r.id, action: r.action, username: r.username, detail: r.detail, created_at: r.created_at }));
+  }
+
   /** Clear patients, admissions and placements. Rooms, types, capacities, amenities, maintenance flags, users, sessions and the audit log stay. */
   function demoReset(s, user) {
     if (!isDemoEnv()) {
@@ -1161,12 +1180,13 @@
       const room = roomsStrip(rooms[0]);
       return { room, beds: room.beds };
     }],
-    ['POST', /^\/api\/rooms$/, ADMIN, (s, m, body) => [201, roomsCreate(s, body)]],
-    ['PATCH', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m, body) => roomsRename(s, routeId(m), body)],
-    ['PATCH', /^\/api\/rooms\/([^/]+)\/amenities$/, ADMIN, (s, m, body) => roomsSetAmenities(s, routeId(m), body)],
-    ['PATCH', /^\/api\/rooms\/([^/]+)\/status$/, ADMIN, (s, m, body) => roomsSetStatus(s, routeId(m), body)],
-    ['DELETE', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m) => roomsRemove(s, routeId(m))],
+    ['POST', /^\/api\/rooms$/, ADMIN, (s, m, body, user) => [201, roomsCreate(s, user, body)]],
+    ['PATCH', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m, body, user) => roomsRename(s, user, routeId(m), body)],
+    ['PATCH', /^\/api\/rooms\/([^/]+)\/amenities$/, ADMIN, (s, m, body, user) => roomsSetAmenities(s, user, routeId(m), body)],
+    ['PATCH', /^\/api\/rooms\/([^/]+)\/status$/, ADMIN, (s, m, body, user) => roomsSetStatus(s, user, routeId(m), body)],
+    ['DELETE', /^\/api\/rooms\/([^/]+)$/, ADMIN, (s, m, body, user) => roomsRemove(s, user, routeId(m))],
 
+    ['GET', /^\/api\/admin\/audit-log$/, ADMIN, (s, m, body, user, q) => auditLogList(s, q)],
     ['POST', /^\/api\/admin\/reset-demo$/, ADMIN, (s, m, body, user) => demoReset(s, user)],
     ['POST', /^\/api\/demo\/load-sample$/, ALL_ROLES, (s, m, body, user) => demoLoadSample(s, user)],
 

@@ -23,6 +23,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions (user_id);
 
+CREATE INDEX IF NOT EXISTS ix_sessions_expires ON sessions (expires_at);
+
 CREATE TABLE IF NOT EXISTS login_attempts (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   username     TEXT NOT NULL,
@@ -53,13 +55,17 @@ CREATE TABLE IF NOT EXISTS rooms (
 );
 
 -- One room per normalised number (trimmed, case-insensitive). Removed rooms keep their row, so their number stays reserved.
+CREATE INDEX IF NOT EXISTS ix_rooms_type ON rooms (room_type_id);
+
 CREATE UNIQUE INDEX IF NOT EXISTS uq_rooms_number_key ON rooms (lower(trim(room_number)));
 
 CREATE TABLE IF NOT EXISTS beds (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   room_id    INTEGER NOT NULL REFERENCES rooms (id),
   bed_number INTEGER NOT NULL,
-  UNIQUE (room_id, bed_number)
+  UNIQUE (room_id, bed_number),
+  -- Parent key for the composite foreign key from placements (bed_id, room_id).
+  CONSTRAINT uq_beds_id_room UNIQUE (id, room_id)
 );
 
 CREATE TABLE IF NOT EXISTS patients (
@@ -74,7 +80,8 @@ CREATE TABLE IF NOT EXISTS patients (
   created_at     TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS ix_patients_lookup ON patients (birth_date, contact_number, last_name, first_name);
+-- Duplicate check: WHERE birth_date = ? (equality prefix), then names compared case-insensitively in PHP.
+CREATE INDEX IF NOT EXISTS ix_patients_identity ON patients (birth_date, last_name, first_name);
 
 CREATE TABLE IF NOT EXISTS admissions (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -89,6 +96,8 @@ CREATE TABLE IF NOT EXISTS admissions (
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_admissions_one_open ON admissions (patient_id) WHERE status <> 'DISCHARGED';
 
+CREATE INDEX IF NOT EXISTS ix_admissions_patient ON admissions (patient_id);
+
 CREATE INDEX IF NOT EXISTS ix_admissions_status ON admissions (status);
 
 CREATE TABLE IF NOT EXISTS placements (
@@ -102,6 +111,8 @@ CREATE TABLE IF NOT EXISTS placements (
   created_by   INTEGER NOT NULL REFERENCES users (id),
   is_contagious INTEGER NULL CHECK (is_contagious IN (0, 1)),
   is_critical   INTEGER NULL CHECK (is_critical IN (0, 1)),
+  -- The room must be the bed's room. MATCH SIMPLE: not checked while either column is NULL (awaiting placement).
+  CONSTRAINT fk_placements_bed_room FOREIGN KEY (bed_id, room_id) REFERENCES beds (id, room_id),
   CHECK ((status = 'AWAITING_PLACEMENT' AND bed_id IS NULL AND room_id IS NULL)
       OR (status <> 'AWAITING_PLACEMENT' AND bed_id IS NOT NULL AND room_id IS NOT NULL))
 );
@@ -111,6 +122,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_placements_one_active_bed ON placements (be
 CREATE UNIQUE INDEX IF NOT EXISTS uq_placements_one_open ON placements (admission_id) WHERE status IN ('AWAITING_PLACEMENT', 'ACTIVE');
 
 CREATE INDEX IF NOT EXISTS ix_placements_admission ON placements (admission_id);
+
+CREATE INDEX IF NOT EXISTS ix_placements_bed ON placements (bed_id);
 
 CREATE INDEX IF NOT EXISTS ix_placements_room ON placements (room_id);
 
@@ -122,3 +135,5 @@ CREATE TABLE IF NOT EXISTS audit_log (
   detail     TEXT NULL,
   created_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS ix_audit_log_created ON audit_log (created_at);

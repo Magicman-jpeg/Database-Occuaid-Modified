@@ -128,6 +128,16 @@ function occuaid_db(): PDO
     return $pdo;
 }
 
+/**
+ * Append one audit_log row. Call it inside the transaction of the change it records, so both commit or
+ * neither does. $at defaults to occuaid_now() (Asia/Manila). $detail is a short text: never patient data or secrets.
+ */
+function occuaid_audit(PDO $db, array $user, string $action, string $detail, ?string $at = null): void
+{
+    q($db, 'INSERT INTO audit_log (action, user_id, username, detail, created_at) VALUES (?, ?, ?, ?, ?)',
+        [$action, $user['id'], $user['username'], $detail, $at ?? occuaid_now()]);
+}
+
 function occuaid_begin(PDO $db): void
 {
     // IMMEDIATE takes the SQLite write lock up front so checks and writes agree.

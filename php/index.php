@@ -48,12 +48,13 @@ function api_routes(): array
             $room = rooms_strip($rooms[0]);
             return ['room' => $room, 'beds' => $room['beds']];
         }],
-        ['POST', '#^/api/rooms$#', $admin, fn(PDO $db, $m, $body) => [201, rooms_create($db, $body)]],
-        ['PATCH', '#^/api/rooms/([^/]+)$#', $admin, fn(PDO $db, $m, $body) => rooms_rename($db, route_id($m), $body)],
-        ['PATCH', '#^/api/rooms/([^/]+)/amenities$#', $admin, fn(PDO $db, $m, $body) => rooms_set_amenities($db, route_id($m), $body)],
-        ['PATCH', '#^/api/rooms/([^/]+)/status$#', $admin, fn(PDO $db, $m, $body) => rooms_set_status($db, route_id($m), $body)],
-        ['DELETE', '#^/api/rooms/([^/]+)$#', $admin, fn(PDO $db, $m) => rooms_remove($db, route_id($m))],
+        ['POST', '#^/api/rooms$#', $admin, fn(PDO $db, $m, $body, $user) => [201, rooms_create($db, $user, $body)]],
+        ['PATCH', '#^/api/rooms/([^/]+)$#', $admin, fn(PDO $db, $m, $body, $user) => rooms_rename($db, $user, route_id($m), $body)],
+        ['PATCH', '#^/api/rooms/([^/]+)/amenities$#', $admin, fn(PDO $db, $m, $body, $user) => rooms_set_amenities($db, $user, route_id($m), $body)],
+        ['PATCH', '#^/api/rooms/([^/]+)/status$#', $admin, fn(PDO $db, $m, $body, $user) => rooms_set_status($db, $user, route_id($m), $body)],
+        ['DELETE', '#^/api/rooms/([^/]+)$#', $admin, fn(PDO $db, $m, $body, $user) => rooms_remove($db, $user, route_id($m))],
 
+        ['GET', '#^/api/admin/audit-log$#', $admin, fn(PDO $db) => audit_log_list($db, $_GET)],
         ['POST', '#^/api/admin/reset-demo$#', $admin, fn(PDO $db, $m, $body, $user) => demo_reset($db, $user)],
         ['POST', '#^/api/demo/load-sample$#', $any, fn(PDO $db, $m, $body, $user) => demo_load_sample($db, $user)],
 

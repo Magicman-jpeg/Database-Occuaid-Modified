@@ -54,6 +54,7 @@ All numbers use `font-variant-numeric: tabular-nums` (set on `body`).
 - **Fields**: label above, 44px control, 8px radius, 3px focus ring plus soft halo. Disabled controls use a dashed border and diagonal hatch so they read as locked without color.
 - **Metric tiles**: label, index, large tabular value. Tone classes `metric--blue|green|red`. Home order is the same for every role: Total Rooms, Total Beds, Occupied, Under Maintenance, Available, Awaiting Placement.
 - **Room card**: large mono room number, department, status badge (icon plus text), chip row (room type, Isolation unit chip with shield icon), bed count, bed pips (filled square = occupied), gauge, patient rows, admit action pinned to the bottom. Top border color follows status. Hover lifts 2px.
+- **Audit Log (Room Management, Administrative Officer only)**: a `section-title` heading and the same scrollable `data-table` pattern below the rooms table. Columns: When (Manila), User, Action (mono), Detail. Newest first, latest 50. Text only, no patient details.
 - **Status badge**: pill with icon and word: Available, Near full, Full, Maintenance, Admitted, Discharged, Active.
 - **Contagion badge**: red pill with virus icon and the word Contagious.
 - **Admit modal**: solid panel, solid dimmed backdrop (no blur). Stepper: numbered circles for Step 1 (room) and Step 2 (bed) with a connector. `#bed_id` stays disabled until a room is chosen. `#modal-error` is an alert with a warning glyph and text. The contagious checkbox sits in a red-soft panel.

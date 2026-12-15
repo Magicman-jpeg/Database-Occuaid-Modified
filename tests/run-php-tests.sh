@@ -17,8 +17,9 @@ echo "Database driver for all suites: SQLite (OCCUAID_DB)"
 
 "$PHP_BIN" tests/policy.test.php || exit 1
 "$PHP_BIN" tests/demo-reset.test.php || exit 1
+"$PHP_BIN" tests/schema.test.php || exit 1
 
-SUITES="rbac validation workflow rooms-admin reset demo-seed"
+SUITES="rbac validation workflow rooms-admin reset demo-seed audit"
 i=0
 for s in $SUITES; do
   OCCUAID_DB="$SCRATCH/$s.db" "$PHP_BIN" tests/prepare-db.php || exit 1

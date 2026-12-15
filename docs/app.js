@@ -1211,7 +1211,16 @@ VIEWS.rooms = (main, token) => {
       <table class="data-table"><thead><tr>
         <th scope="col">Room</th><th scope="col">Room Type</th><th scope="col">Beds</th><th scope="col">Occupied</th><th scope="col">Amenities</th><th scope="col">Status</th><th scope="col">Actions</th>
       </tr></thead><tbody id="rm-body"><tr><td colspan="7" class="table-loading">Loading rooms...</td></tr></tbody></table>
-    </div>`;
+    </div>
+    <section aria-labelledby="audit-title" style="margin-top:2rem">
+      <h2 class="section-title" id="audit-title">Audit Log</h2>
+      <p class="page-intro">The latest 50 room changes and demo resets, newest first. No patient details are recorded.</p>
+      <div class="table-wrap" role="region" aria-label="Audit log table" tabindex="0">
+        <table class="data-table"><thead><tr>
+          <th scope="col">When (Manila)</th><th scope="col">User</th><th scope="col">Action</th><th scope="col">Detail</th>
+        </tr></thead><tbody id="audit-body"><tr><td colspan="4" class="table-loading">Loading audit log...</td></tr></tbody></table>
+      </div>
+    </section>`;
   let rooms = [];
   const view = {
     async refresh() {
@@ -1232,6 +1241,12 @@ VIEWS.rooms = (main, token) => {
             <button type="button" class="button button--danger-quiet" data-act="remove" data-id="${room.id}">Remove</button>
           </div>${reason}</td></tr>`;
       }).join('') || '<tr><td colspan="7" class="table-loading">No rooms.</td></tr>';
+      const log = await api('GET', '/api/admin/audit-log?limit=50');
+      if (stale(token) || log.handled) return;
+      $('#audit-body', main).innerHTML = log.status !== 200
+        ? `<tr><td colspan="4" class="table-loading">${esc(errMsg(log))}</td></tr>`
+        : log.data.map((a) => `<tr><td class="nowrap">${esc(a.created_at)}</td><td>${esc(a.username)}</td><td class="font-mono">${esc(a.action)}</td><td>${esc(a.detail)}</td></tr>`).join('')
+          || '<tr><td colspan="4" class="table-loading">No entries yet.</td></tr>';
     },
   };
   $('#add-room', main).addEventListener('click', () => addRoomDialog(() => view.refresh(true)));

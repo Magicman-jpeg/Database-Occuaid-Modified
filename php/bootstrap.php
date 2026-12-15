@@ -38,6 +38,9 @@ function occuaid_bootstrap(PDO $db, string $driver): void
  *  - Room type names 'Girl Kid Ward' and 'Boy Kid Ward' become 'Female Pediatric Ward' and 'Male Pediatric Ward'.
  *    Only the name changes: ids, ward_kind keys, room numbers (GW-, BW-), beds, capacities, amenities,
  *    maintenance flags and placements are untouched. Skipped when the new name is already taken.
+ *  - audit_log is created when missing (databases that predate it).
+ *  - Index and constraint changes of the database-administration review, see occuaid_migrate_sqlite_schema()
+ *    and occuaid_migrate_mysql_schema(). Never deletes or edits rows.
  * The same ALTER statements for MySQL are documented in README.md.
  */
 function occuaid_migrate(PDO $db, string $driver): void
@@ -53,6 +56,9 @@ function occuaid_migrate(PDO $db, string $driver): void
     foreach ($ddl as $col => $def) {
         if (!in_array($col, $cols, true)) $db->exec("ALTER TABLE placements ADD COLUMN $col $def");
     }
+    occuaid_ensure_audit_table($db, $driver);
+    if ($driver === 'mysql') occuaid_migrate_mysql_schema($db);
+    else occuaid_migrate_sqlite_schema($db);
     if (q($db, "SELECT id FROM users WHERE role = 'hospital_admin' AND full_name = 'Hospital Administrator' LIMIT 1")->fetch()) {
         q($db, "UPDATE users SET full_name = 'Administrative Officer' WHERE role = 'hospital_admin' AND full_name = 'Hospital Administrator'");
     }
@@ -60,6 +66,100 @@ function occuaid_migrate(PDO $db, string $driver): void
         $hasOld = q($db, 'SELECT id FROM room_types WHERE name = ? AND ward_kind = ?', [$old, $kind])->fetch();
         if ($hasOld && !q($db, 'SELECT id FROM room_types WHERE name = ?', [$new])->fetch()) {
             q($db, 'UPDATE room_types SET name = ? WHERE name = ? AND ward_kind = ?', [$new, $old, $kind]);
+        }
+    }
+}
+
+function occuaid_audit_table_exists(PDO $db, string $driver): bool
+{
+    $sql = $driver === 'mysql'
+        ? 'SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?'
+        : "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?";
+    return (int)q($db, $sql, ['audit_log'])->fetchColumn() > 0;
+}
+
+/** Older databases may predate audit_log. Skipped when the table exists, so a restricted DB user without CREATE still works. */
+function occuaid_ensure_audit_table(PDO $db, string $driver): void
+{
+    if (occuaid_audit_table_exists($db, $driver)) return;
+    $db->exec($driver === 'mysql'
+        ? 'CREATE TABLE IF NOT EXISTS audit_log (id INT UNSIGNED NOT NULL AUTO_INCREMENT, action VARCHAR(60) NOT NULL, user_id INT UNSIGNED NULL, username VARCHAR(60) NOT NULL, detail VARCHAR(255) NULL, created_at DATETIME NOT NULL, PRIMARY KEY (id), KEY ix_audit_log_created (created_at), CONSTRAINT fk_audit_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'
+        : 'CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, user_id INTEGER NULL REFERENCES users (id) ON DELETE SET NULL, username TEXT NOT NULL, detail TEXT NULL, created_at TEXT NOT NULL)');
+}
+
+/**
+ * SQLite. Indexes use IF NOT EXISTS. The old patients index is dropped. SQLite cannot add a foreign key to an
+ * existing table without rebuilding it, so a database created before the composite key gets two named
+ * triggers that enforce the same rule (ABORT on a placement whose room is not the bed's room). A database
+ * created from the current schema already has the foreign key, and no trigger is added.
+ * Rows that already violate the rule are left alone: the triggers only check new and changed placements.
+ */
+function occuaid_migrate_sqlite_schema(PDO $db): void
+{
+    // Read first: a no-op DDL statement on every request is avoidable.
+    $have = array_column($db->query("SELECT name FROM sqlite_master WHERE type IN ('index', 'trigger')")->fetchAll(), 'name');
+    if (in_array('ix_patients_lookup', $have, true)) $db->exec('DROP INDEX IF EXISTS ix_patients_lookup');
+    foreach ([
+        'ix_patients_identity ON patients (birth_date, last_name, first_name)',
+        'ix_sessions_expires ON sessions (expires_at)',
+        'ix_admissions_patient ON admissions (patient_id)',
+        'ix_placements_bed ON placements (bed_id)',
+        'ix_rooms_type ON rooms (room_type_id)',
+        'ix_audit_log_created ON audit_log (created_at)',
+    ] as $def) {
+        if (!in_array(strtok($def, ' '), $have, true)) $db->exec('CREATE INDEX IF NOT EXISTS ' . $def);
+    }
+    foreach ($db->query('PRAGMA foreign_key_list(placements)')->fetchAll() as $fk) {
+        if ($fk['table'] === 'beds' && $fk['to'] === 'room_id') return; // composite key present (either column of the pair)
+    }
+    if (in_array('trg_placements_bed_room_ins', $have, true) && in_array('trg_placements_bed_room_upd', $have, true)) return;
+    $bad = 'NEW.bed_id IS NOT NULL AND NEW.room_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM beds WHERE id = NEW.bed_id AND room_id = NEW.room_id)';
+    $msg = "RAISE(ABORT, 'placements.room_id must be the room of placements.bed_id')";
+    $db->exec("CREATE TRIGGER IF NOT EXISTS trg_placements_bed_room_ins BEFORE INSERT ON placements WHEN $bad BEGIN SELECT $msg; END");
+    $db->exec("CREATE TRIGGER IF NOT EXISTS trg_placements_bed_room_upd BEFORE UPDATE OF bed_id, room_id ON placements WHEN $bad BEGIN SELECT $msg; END");
+}
+
+/**
+ * MySQL has no CREATE INDEX IF NOT EXISTS, so each change is guarded by information_schema. A failure (for
+ * example a database user without ALTER) is logged and skipped, it never stops the application, and nothing
+ * is deleted or changed in the data. The composite key is added only when the pre-check finds no mismatch.
+ * Manual statements: README.md, "Existing MySQL databases". Not run in this repository's tests (no MySQL here).
+ */
+function occuaid_migrate_mysql_schema(PDO $db): void
+{
+    $has = [];
+    foreach ($db->query("SELECT DISTINCT table_name AS t, index_name AS i FROM information_schema.statistics WHERE table_schema = DATABASE()")->fetchAll() as $r) {
+        $has[strtolower($r['t'] . '.' . $r['i'])] = true;
+    }
+    $step = function (string $sql) use ($db) {
+        try {
+            $db->exec($sql);
+        } catch (PDOException $e) {
+            error_log('Occuaid schema migration skipped (' . $sql . '): ' . $e->getMessage());
+            return false;
+        }
+        return true;
+    };
+    foreach ([
+        ['patients', 'ix_patients_identity', 'ALTER TABLE patients ADD KEY ix_patients_identity (birth_date, last_name, first_name)'],
+        ['sessions', 'ix_sessions_expires', 'ALTER TABLE sessions ADD KEY ix_sessions_expires (expires_at)'],
+        ['admissions', 'ix_admissions_patient', 'ALTER TABLE admissions ADD KEY ix_admissions_patient (patient_id)'],
+        ['placements', 'ix_placements_bed', 'ALTER TABLE placements ADD KEY ix_placements_bed (bed_id)'],
+        ['audit_log', 'ix_audit_log_created', 'ALTER TABLE audit_log ADD KEY ix_audit_log_created (created_at)'],
+    ] as [$table, $index, $sql]) {
+        if (empty($has["$table.$index"])) $step($sql);
+    }
+    if (!empty($has['patients.ix_patients_lookup']) && !empty($has['patients.ix_patients_identity'])) {
+        $step('ALTER TABLE patients DROP INDEX ix_patients_lookup');
+    }
+    $fk = (int)q($db, "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND table_name = 'placements' AND constraint_name = 'fk_placements_bed_room' AND constraint_type = 'FOREIGN KEY'")->fetchColumn();
+    if ($fk === 0) {
+        $mismatch = (int)q($db, 'SELECT COUNT(*) FROM placements p JOIN beds b ON b.id = p.bed_id WHERE p.room_id <> b.room_id')->fetchColumn();
+        if ($mismatch > 0) {
+            error_log("Occuaid: $mismatch placement(s) have a room that is not the bed's room. fk_placements_bed_room was not added. See README.md, Existing MySQL databases.");
+        } else {
+            if (empty($has['beds.uq_beds_id_room'])) $step('ALTER TABLE beds ADD UNIQUE KEY uq_beds_id_room (id, room_id)');
+            $step('ALTER TABLE placements ADD CONSTRAINT fk_placements_bed_room FOREIGN KEY (bed_id, room_id) REFERENCES beds (id, room_id)');
         }
     }
 }

@@ -5,7 +5,7 @@ import { check, finish, client, login, person, register, roomByNumber, freeBed, 
 
 const RESET = '/api/admin/reset-demo';
 const audit = () => JSON.parse(execFileSync(process.env.PHP_BIN || 'php', ['-r',
-  'require "php/db.php"; echo json_encode(occuaid_db()->query("SELECT action, username, user_id, detail, created_at FROM audit_log ORDER BY id")->fetchAll());'],
+  'require "php/db.php"; echo json_encode(occuaid_db()->query("SELECT action, username, user_id, detail, created_at FROM audit_log WHERE action IN (\'reset_demo_data\', \'load_sample_data\') ORDER BY id")->fetchAll());'],
   { env: { ...process.env, OCCUAID_DB: process.env.OCCUAID_DB }, encoding: 'utf8' }));
 
 const admit = await login('admitting');

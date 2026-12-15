@@ -235,7 +235,7 @@ function room_by_id(PDO $db, int $id): array
     return rooms_strip($rows[0]);
 }
 
-function rooms_create(PDO $db, array $body): array
+function rooms_create(PDO $db, array $user, array $body): array
 {
     $errors = [];
     $number = rooms_clean_number($body, $errors);
@@ -252,7 +252,7 @@ function rooms_create(PDO $db, array $body): array
     }
     if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
 
-    $id = occuaid_tx($db, function () use ($db, $number, $typeId, $capacity, $amenities) {
+    $id = occuaid_tx($db, function () use ($db, $user, $number, $typeId, $capacity, $amenities) {
         $type = q($db, 'SELECT default_beds, default_amenities FROM room_types WHERE id = ?', [$typeId])->fetch();
         if (!$type) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => ['room_type_id' => 'Unknown room type.']]);
         $beds = $capacity ?? (int)$type['default_beds'];
@@ -273,17 +273,18 @@ function rooms_create(PDO $db, array $body): array
         for ($b = 1; $b <= $beds; $b++) {
             q($db, 'INSERT INTO beds (room_id, bed_number) VALUES (?, ?)', [$roomId, $b]);
         }
+        occuaid_audit($db, $user, 'room_added', "Added room $number with $beds bed" . ($beds === 1 ? '' : 's') . '.');
         return $roomId;
     });
     return room_by_id($db, $id);
 }
 
-function rooms_rename(PDO $db, int $id, array $body): array
+function rooms_rename(PDO $db, array $user, int $id, array $body): array
 {
     $errors = [];
     $number = rooms_clean_number($body, $errors);
     if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
-    occuaid_tx($db, function () use ($db, $id, $number) {
+    occuaid_tx($db, function () use ($db, $user, $id, $number) {
         $room = room_lock($db, $id);
         if ((int)$room['is_active'] !== 1) throw new HttpError(409, 'Room has been removed.');
         rooms_assert_unique($db, $number, $id);
@@ -293,11 +294,12 @@ function rooms_rename(PDO $db, int $id, array $body): array
             if (occuaid_is_duplicate($e)) throw rooms_duplicate_error();
             throw $e;
         }
+        occuaid_audit($db, $user, 'room_renamed', 'Renamed room ' . $room['room_number'] . " to $number.");
     });
     return room_by_id($db, $id);
 }
 
-function rooms_set_amenities(PDO $db, int $id, array $body): array
+function rooms_set_amenities(PDO $db, array $user, int $id, array $body): array
 {
     $errors = [];
     if (!is_string($body['amenities'] ?? null)) {
@@ -308,35 +310,37 @@ function rooms_set_amenities(PDO $db, int $id, array $body): array
         if ($text === '' && !$errors) $errors['amenities'] = 'Amenities are required.';
     }
     if ($errors) throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => $errors]);
-    occuaid_tx($db, function () use ($db, $id, $text) {
+    occuaid_tx($db, function () use ($db, $user, $id, $text) {
         $room = room_lock($db, $id);
         if ((int)$room['is_active'] !== 1) throw new HttpError(409, 'Room has been removed.');
         q($db, 'UPDATE rooms SET amenities = ? WHERE id = ?', [$text, $id]);
+        occuaid_audit($db, $user, 'room_amenities_updated', 'Updated amenities of room ' . $room['room_number'] . '.');
     });
     return room_by_id($db, $id);
 }
 
-function rooms_set_status(PDO $db, int $id, array $body): array
+function rooms_set_status(PDO $db, array $user, int $id, array $body): array
 {
     $status = is_string($body['status'] ?? null) ? strtolower(trim($body['status'])) : '';
     if (!in_array($status, ['available', 'maintenance'], true)) {
         throw new HttpError(422, 'Please correct the highlighted fields.', ['errors' => ['status' => "Status must be 'available' or 'maintenance'."]]);
     }
-    occuaid_tx($db, function () use ($db, $id, $status) {
+    occuaid_tx($db, function () use ($db, $user, $id, $status) {
         $room = room_lock($db, $id);
         if ((int)$room['is_active'] !== 1) throw new HttpError(409, 'Room has been removed.');
         if ($status === 'maintenance' && room_active_occupants($db, $id) > 0) {
             throw new HttpError(409, 'Room ' . $room['room_number'] . ' has patients in it. Move or discharge them before maintenance.');
         }
         q($db, 'UPDATE rooms SET is_maintenance = ? WHERE id = ?', [$status === 'maintenance' ? 1 : 0, $id]);
+        occuaid_audit($db, $user, 'room_status_changed', 'Room ' . $room['room_number'] . ' set to ' . $status . '.');
     });
     return room_by_id($db, $id);
 }
 
 /** Hard delete when the room never held anyone, otherwise deactivate it. */
-function rooms_remove(PDO $db, int $id): array
+function rooms_remove(PDO $db, array $user, int $id): array
 {
-    return occuaid_tx($db, function () use ($db, $id) {
+    return occuaid_tx($db, function () use ($db, $user, $id) {
         $room = room_lock($db, $id);
         if ((int)$room['is_active'] !== 1) throw new HttpError(409, 'Room has already been removed.');
         if (room_active_occupants($db, $id) > 0) {
@@ -346,9 +350,20 @@ function rooms_remove(PDO $db, int $id): array
         if ($history === 0) {
             q($db, 'DELETE FROM beds WHERE room_id = ?', [$id]);
             q($db, 'DELETE FROM rooms WHERE id = ?', [$id]);
+            occuaid_audit($db, $user, 'room_deleted', 'Deleted room ' . $room['room_number'] . ' (never held a patient).');
             return ['ok' => true, 'result' => 'deleted'];
         }
         q($db, 'UPDATE rooms SET is_active = 0 WHERE id = ?', [$id]);
+        occuaid_audit($db, $user, 'room_deactivated', 'Deactivated room ' . $room['room_number'] . ' (kept for patient history).');
         return ['ok' => true, 'result' => 'deactivated'];
     });
+}
+
+/** Newest audit entries first. Administrative Officer only (route-level). Entries hold no patient data. */
+function audit_log_list(PDO $db, array $query): array
+{
+    $limit = min(200, max(1, (int)($query['limit'] ?? 50)));
+    $rows = q($db, 'SELECT id, action, username, detail, created_at FROM audit_log ORDER BY id DESC LIMIT ' . $limit)->fetchAll();
+    return array_map(fn($r) => ['id' => (int)$r['id'], 'action' => $r['action'], 'username' => $r['username'],
+        'detail' => $r['detail'], 'created_at' => $r['created_at']], $rows);
 }

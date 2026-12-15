@@ -186,6 +186,58 @@ OCCUAID_ENV=demo OCCUAID_DB=./hospital.db php -S localhost:8000 php/router.php
 
 The static site declares itself a demo in `docs/config.js` (`env: 'demo'`). Set `env` to anything else to remove both actions.
 
+## Audit log
+
+The `audit_log` table records who did what and when (action, user, Asia/Manila time, short detail). It is written in the same transaction as the change it records, so a refused or failed action leaves no row. It holds no patient data and no secrets.
+
+| Action | Written when | Detail example |
+| --- | --- | --- |
+| `room_added` | Administrative Officer adds a room | `Added room SP-7 with 2 beds.` |
+| `room_renamed` | Room number changed | `Renamed room SP-7 to SP-8.` |
+| `room_amenities_updated` | Amenities edited | `Updated amenities of room SP-8.` |
+| `room_status_changed` | Set under maintenance or available | `Room SP-8 set to maintenance.` |
+| `room_deleted` | Remove, and the room never held a patient (row deleted) | `Deleted room SP-8 (never held a patient).` |
+| `room_deactivated` | Remove, and the room has history (row kept, `is_active = 0`) | `Deactivated room SP-8 (kept for patient history).` |
+| `reset_demo_data`, `load_sample_data` | Demo reset and sample load | counts of patients, admissions and placements |
+
+Patient actions (register, assign, move, discharge) are not logged: they already keep their own history in `admissions` and `placements`. The Administrative Officer sees the latest 50 entries under **Audit Log** in Room Management, read from `GET /api/admin/audit-log` (administrator only, optional `?limit=` up to 200). The static site and shared mode keep the same rows in the `audit_log` array of the stored state, with the same actions and wording. Reset Demo Data never deletes audit rows.
+
+## Database design notes
+
+- **Indexes.** `ix_patients_identity (birth_date, last_name, first_name)` serves the duplicate check, which is `WHERE birth_date = ?` followed by a case-insensitive, trimmed name comparison in PHP (the contact number is not part of matching). It replaces `ix_patients_lookup`, which led with a column the query no longer uses. Both schemas have the same secondary indexes: `ix_sessions_user`, `ix_sessions_expires`, `ix_login_attempts_user`, `ix_rooms_type`, `ix_patients_identity`, `ix_admissions_patient`, `ix_admissions_status`, `ix_placements_admission`, `ix_placements_bed`, `ix_placements_room` and `ix_audit_log_created`. MySQL also creates indexes for foreign keys by itself (for example on `created_by`). SQLite does not, and those two small tables do not need them.
+- **Room and bed always agree.** `placements.room_id` can be derived from `bed_id`. The database now enforces it: `beds` has `UNIQUE (id, room_id)` (`uq_beds_id_room`) and `placements` has `FOREIGN KEY (bed_id, room_id) REFERENCES beds (id, room_id)` (`fk_placements_bed_room`). A placement whose room is not the bed's room is rejected. Both MySQL (InnoDB) and SQLite use MATCH SIMPLE, so the check is skipped while either column is NULL, which is exactly an `AWAITING_PLACEMENT` row (the existing CHECK already requires both or neither). The single-column foreign keys to `beds` and `rooms` are kept: they stay valid, existing databases already have them, and removing them would need extra migration for no gain.
+- **Write paths.** Assign and move set `bed_id` and `room_id` together from the locked bed and room. Discharge changes only status and `ended_at`. The demo seed goes through the same assign and move functions. Reset deletes `placements` first, then `admissions`, then `patients`, and never touches `beds`. Removing a room deletes beds only when the room has no placement rows.
+
+**Existing SQLite databases.** The bootstrap migrates in place on the first request: it drops `ix_patients_lookup`, adds the new indexes with `CREATE INDEX IF NOT EXISTS`, creates `audit_log` when missing, and adds two named triggers, `trg_placements_bed_room_ins` and `trg_placements_bed_room_upd`, that abort a placement whose room is not its bed's room. SQLite cannot add a foreign key to an existing table without rebuilding it (the 12-step procedure with foreign keys off and a table copy), which risks data and locks. The triggers give the same rule on the same columns, are idempotent, and are not created on a database that already has the composite foreign key. They check only new and changed placements, so rows already in the database are never touched.
+
+## Existing MySQL databases
+
+The MySQL path was not run in this repository (no MySQL server was available). The bootstrap runs the steps below once, each guarded by `information_schema`, logs and skips a step it is not allowed to run, and never deletes or edits rows. To run them by hand, start with the pre-check, which must return no rows:
+
+```sql
+-- Placements whose room is not the room of their bed (each row is a clash to review by hand).
+SELECT p.id, p.bed_id, p.room_id AS placement_room, b.room_id AS bed_room
+  FROM placements p JOIN beds b ON b.id = p.bed_id
+ WHERE p.room_id <> b.room_id;
+```
+
+If it returns rows, the bootstrap logs a message and does not add the foreign key. Fix those rows yourself, then:
+
+```sql
+-- Indexes (skip any that already exist: SHOW INDEX FROM <table>).
+ALTER TABLE patients ADD KEY ix_patients_identity (birth_date, last_name, first_name);
+ALTER TABLE patients DROP INDEX ix_patients_lookup;
+ALTER TABLE sessions ADD KEY ix_sessions_expires (expires_at);
+ALTER TABLE admissions ADD KEY ix_admissions_patient (patient_id);
+ALTER TABLE placements ADD KEY ix_placements_bed (bed_id);
+ALTER TABLE audit_log ADD KEY ix_audit_log_created (created_at);
+-- Parent key first, then the composite foreign key.
+ALTER TABLE beds ADD UNIQUE KEY uq_beds_id_room (id, room_id);
+ALTER TABLE placements ADD CONSTRAINT fk_placements_bed_room FOREIGN KEY (bed_id, room_id) REFERENCES beds (id, room_id);
+```
+
+The bootstrap also creates `audit_log` when it is missing. The database user needs ALTER and CREATE for this. Without them the application still runs, and the messages appear in the PHP error log.
+
 ## Step-by-step QA
 
 1. Open the site signed out (a fresh browser profile or cleared site data). Only the login page shows. Enter a wrong password and see the error. Submit empty fields and see inline messages.
@@ -276,6 +328,8 @@ In-browser data layer (Node only, no PHP):
 node tests/store.test.mjs
 ```
 
-The PHP run includes `tests/demo-seed.test.mjs` (67 checks): a fresh server is blank, `OCCUAID_SEED_DEMO=1` is ignored, Load Simulated Data works for every role in a demo environment and is refused (403) elsewhere and (409) when patients exist, the sample composition, policy validity of every placement and timestamps, and Reset Demo Data clearing back to blank. Latest run: rbac 133, validation 73, workflow 263, rooms-admin 64, reset 23, demo-seed 67 on SQLite; policy and demo-reset scripts 76; store 601. Browser E2E (`tests/e2e.browser.cjs`): 211 checks per mode, passing on the static site at a root path, on the static site under a sub-path, and against the PHP backend on SQLite. The MySQL path is not executed here.
+The PHP run includes `tests/demo-seed.test.mjs` (67 checks): a fresh server is blank, `OCCUAID_SEED_DEMO=1` is ignored, Load Simulated Data works for every role in a demo environment and is refused (403) elsewhere and (409) when patients exist, the sample composition, policy validity of every placement and timestamps, and Reset Demo Data clearing back to blank. Latest run: rbac 133, validation 73, workflow 263, rooms-admin 64, reset 23, demo-seed 67, audit 48 on SQLite; policy, demo-reset and schema scripts 120; store 609; shared 150. Browser E2E (`tests/e2e.browser.cjs`): 212 checks per mode, passing on the static site at a root path, on the static site under a sub-path, and against the PHP backend on SQLite. The MySQL path is not executed here.
+
+`tests/schema.test.php` checks the indexes and the placement rule directly in SQL on a fresh database and on a database built from the earlier schema (`tests/fixtures/schema.sqlite.before-dba-review.sql`). `tests/audit.test.mjs` checks the audit rows written by each room action.
 
 Shared mode: `node tests/shared.test.mjs` runs the Vercel function against a local fake Upstash REST server (`tests/fake-upstash.mjs`) and a fake RESP TCP server (`startFakeResp`), including storage-name detection, including two devices racing for one bed. It does not touch the real Upstash service.

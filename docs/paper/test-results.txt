@@ -83,6 +83,52 @@ PASS  a second load is refused with 409
 PASS  reset after load returns to blank and keeps rooms and users
 
 All demo reset checks passed
+PASS  fresh: ix_sessions_expires exists on sessions
+PASS  fresh: ix_patients_identity exists on patients
+PASS  fresh: ix_admissions_patient exists on admissions
+PASS  fresh: ix_placements_bed exists on placements
+PASS  fresh: ix_rooms_type exists on rooms
+PASS  fresh: ix_audit_log_created exists on audit_log
+PASS  fresh: the retired ix_patients_lookup does not exist
+PASS  fresh: ix_patients_identity covers birth_date, last_name, first_name in that order
+PASS  fresh: the duplicate check query uses ix_patients_identity
+PASS  fresh: beds has a unique key on (id, room_id), the parent key of the composite foreign key
+PASS  fresh: the composite foreign key (bed_id, room_id) is part of placements
+PASS  fresh: no migration trigger is needed or created
+PASS  fresh: a placement with a bed from another room is rejected on INSERT
+PASS  fresh: nothing was inserted by the rejected statement
+PASS  fresh: a placement whose room is the bed's room is accepted
+PASS  fresh: moving the placement to another room's bed id alone is rejected on UPDATE
+PASS  fresh: changing only room_id to another room is rejected on UPDATE
+PASS  fresh: changing bed and room together to a matching pair is accepted
+PASS  fresh: status-only updates (discharge) still work
+PASS  fresh: an AWAITING_PLACEMENT row with NULL bed and room is accepted
+PASS  fresh: assigning that row to a matching bed and room is accepted
+PASS  old: the pre-review schema has ix_patients_lookup
+PASS  old: and lacks the new indexes
+PASS  old, migrated: ix_sessions_expires exists on sessions
+PASS  old, migrated: ix_patients_identity exists on patients
+PASS  old, migrated: ix_admissions_patient exists on admissions
+PASS  old, migrated: ix_placements_bed exists on placements
+PASS  old, migrated: ix_rooms_type exists on rooms
+PASS  old, migrated: ix_audit_log_created exists on audit_log
+PASS  old, migrated: ix_patients_lookup is gone
+PASS  old, migrated: the unique index of the pre-review schema is untouched
+PASS  old, migrated: the two named triggers exist, once each
+PASS  old, migrated: existing rows are unchanged
+PASS  old, migrated: the existing room type is kept and nothing was seeded over it
+PASS  old, migrated: a discharge of the pre-existing mismatched row still works (status-only update)
+PASS  old, migrated: a placement with a bed from another room is rejected on INSERT
+PASS  old, migrated: nothing was inserted by the rejected statement
+PASS  old, migrated: a placement whose room is the bed's room is accepted
+PASS  old, migrated: moving the placement to another room's bed id alone is rejected on UPDATE
+PASS  old, migrated: changing only room_id to another room is rejected on UPDATE
+PASS  old, migrated: changing bed and room together to a matching pair is accepted
+PASS  old, migrated: status-only updates (discharge) still work
+PASS  old, migrated: an AWAITING_PLACEMENT row with NULL bed and room is accepted
+PASS  old, migrated: assigning that row to a matching bed and room is accepted
+
+All schema checks passed
 --- tests/rbac.test.mjs
 PASS  GET /api/health is public
 PASS  wrong password: 401 generic message
@@ -724,6 +770,58 @@ PASS  the skip is recorded in the audit detail
 PASS  reset keeps both maintenance flags and the removed room as they were
 
 67 passed, 0 failed (SQLite)
+--- tests/audit.test.mjs
+PASS  add room: HTTP 201 and exactly one audit row
+PASS  add room: action room_added, user admin, Asia/Manila time format
+PASS  add room: detail is short and names the room
+PASS  add room: the time is current Manila time
+PASS  add second room: HTTP 201 and exactly one audit row
+PASS  add second room: action room_added, user admin, Asia/Manila time format
+PASS  add second room: detail is short and names the room
+PASS  add second room: the time is current Manila time
+PASS  rename: HTTP 200 and exactly one audit row
+PASS  rename: action room_renamed, user admin, Asia/Manila time format
+PASS  rename: detail is short and names the room
+PASS  rename: the time is current Manila time
+PASS  edit amenities: HTTP 200 and exactly one audit row
+PASS  edit amenities: action room_amenities_updated, user admin, Asia/Manila time format
+PASS  edit amenities: detail is short and names the room
+PASS  edit amenities: the time is current Manila time
+PASS  amenity text is not copied into the audit detail
+PASS  set maintenance: HTTP 200 and exactly one audit row
+PASS  set maintenance: action room_status_changed, user admin, Asia/Manila time format
+PASS  set maintenance: detail is short and names the room
+PASS  set maintenance: the time is current Manila time
+PASS  set available: HTTP 200 and exactly one audit row
+PASS  set available: action room_status_changed, user admin, Asia/Manila time format
+PASS  set available: detail is short and names the room
+PASS  set available: the time is current Manila time
+PASS  remove a room that never held a patient: HTTP 200 and exactly one audit row
+PASS  remove a room that never held a patient: action room_deleted, user admin, Asia/Manila time format
+PASS  remove a room that never held a patient: detail is short and names the room
+PASS  remove a room that never held a patient: the time is current Manila time
+PASS  remove: the result is deleted
+PASS  setup: a patient is placed in AUD-1B
+PASS  maintenance with a patient inside is refused and writes no audit row
+PASS  remove with a patient inside is refused and writes no audit row
+PASS  remove a room with history: HTTP 200 and exactly one audit row
+PASS  remove a room with history: action room_deactivated, user admin, Asia/Manila time format
+PASS  remove a room with history: detail is short and names the room
+PASS  remove a room with history: the time is current Manila time
+PASS  remove: the result is deactivated
+PASS  a duplicate room number (409) writes no audit row
+PASS  an invalid room (422) writes no audit row
+PASS  renaming a removed room (409) writes no audit row
+PASS  the PHP rows match the store and shared wording exactly
+PASS  no patient name or password appears in the audit log
+PASS  admin reads the audit log, newest first
+PASS  limit is honoured
+PASS  the nurse is refused (403)
+PASS  admitting staff is refused (403)
+PASS  reset succeeds
+PASS  reset keeps all earlier audit rows unchanged and adds exactly one
+
+49 passed, 0 failed (SQLite)
 ALL SUITES PASSED (SQLite)
 --- node tests/store.test.mjs
 PASS  health is public
@@ -1326,9 +1424,17 @@ PASS  rename migration is idempotent
 PASS  rename migration: skipped when the new name is already taken
 PASS  storage write failure is 507 with a clear message
 PASS  old browser data (Boy Kid Ward rows): the stable boy aged 10 is offered the Male Pediatric Ward after the in-place migration
+PASS  old browser data: the missing audit_log is added in place and still empty of invented rows
+PASS  old browser data: a room action then writes its audit row
 PASS  old browser data: only the name changed, the BOY_KID key and its rooms are kept
+PASS  audit: every room action wrote exactly one row, in order, with the PHP wording
+PASS  audit: refused actions (409) wrote nothing
+PASS  audit: each row names admin and has an Asia/Manila time
+PASS  audit: no patient data in the rows
+PASS  audit: GET /api/admin/audit-log returns the newest entries first
+PASS  audit: the nurse and admitting staff cannot read it
 
-601 passed, 0 failed (in-browser store)
+609 passed, 0 failed (in-browser store)
 --- node tests/shared.test.mjs
 PASS  health unconfigured: ok, not shared, no storage
 PASS  health sends no-store
@@ -1457,6 +1563,12 @@ PASS  failed session write commits no state (session is written first)
 PASS  logout succeeds and clears the cookie
 PASS  state over about 700KB is refused with 507
 PASS  a new instance reads the persisted state
+PASS  audit: every room action wrote exactly one row, in order, with the PHP wording
+PASS  audit: refused actions (409) wrote nothing
+PASS  audit: each row names admin and has an Asia/Manila time
+PASS  audit: no patient data in the rows
+PASS  audit: GET /api/admin/audit-log returns the newest entries first
+PASS  audit: the nurse and admitting staff cannot read it
 PASS  simulated Node 18: globalThis.crypto is gone
 PASS  handler module restores globalThis.crypto
 PASS  empty Redis has no state yet
@@ -1474,4 +1586,5 @@ PASS  deep health reports the failing code
 PASS  no crypto: auth/me returns crypto_unavailable
 PASS  no crypto: deep health reports crypto_unavailable
 PASS  damaged stored state returns a JSON error with a code
-144 passed, 0 failed
+
+150 passed, 0 failed

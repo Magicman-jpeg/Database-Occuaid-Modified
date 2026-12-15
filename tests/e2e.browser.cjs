@@ -440,6 +440,10 @@ async function assertBlank(role, label) {
     await admin.click('#rm-submit');
     await admin.waitForFunction(() => !Array.from(document.querySelectorAll('#rm-body th')).some((t) => t.textContent.trim() === 'ICU-S10'));
     check('an empty new room can be removed', !(await names()).includes('ICU-S10'));
+    await admin.waitForFunction(() => /Deleted room ICU-S10/.test(document.querySelector('#audit-body').textContent));
+    const auditText = await admin.textContent('#audit-body');
+    check('Room Management shows the audit log: the add and the delete of ICU-S10, by admin, newest first',
+      /Added room ICU-S10/.test(auditText) && /admin/.test(auditText) && auditText.indexOf('Deleted room ICU-S10') < auditText.indexOf('Added room ICU-S10'), auditText.slice(0, 300));
     await admin.close();
 
     // occupied room: maintenance disabled and delete refused
