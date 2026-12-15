@@ -22,6 +22,8 @@ const ROUTES = {
   patients: { label: 'Patients', roles: ['admitting_staff', 'supervisor_nurse'] },
   admissions: { label: 'Admissions', roles: ['admitting_staff', 'supervisor_nurse'] },
   rooms: { label: 'Room Management', roles: ['hospital_admin'] },
+  staff: { label: 'Staff Accounts', roles: ['hospital_admin'] },
+  audit: { label: 'Audit Log', roles: ['admitting_staff', 'supervisor_nurse', 'hospital_admin'] },
 };
 const REFRESH_MS = 15000;
 
@@ -38,7 +40,39 @@ function esc(v) {
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+// Sound feedback (docs/audio.js). Every call is safe when the module is missing, muted or unsupported.
+function snd(name, arg) {
+  try { if (window.OccuAudio && typeof window.OccuAudio[name] === 'function') window.OccuAudio[name](arg); } catch (e) { /* sound is optional */ }
+}
+const soundOn = () => { try { return !(window.OccuAudio && window.OccuAudio.isMuted()); } catch (e) { return true; } };
+function soundToggleHtml() {
+  const on = soundOn();
+  return `<button type="button" class="button button--secondary sound-toggle" data-sound-toggle aria-pressed="${on}">Sound: ${on ? 'On' : 'Off'}</button>`;
+}
+function paintSoundToggles() {
+  const on = soundOn();
+  $$('[data-sound-toggle]').forEach((b) => { b.setAttribute('aria-pressed', String(on)); b.textContent = `Sound: ${on ? 'On' : 'Off'}`; });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-sound-toggle]');
+  if (!b || !window.OccuAudio) return;
+  window.OccuAudio.toggleMuted();
+  paintSoundToggles();
+  snd('toggle', soundOn());
+});
+// Another tab or the toggle itself changed the mute state.
+try { if (window.OccuAudio) window.OccuAudio.onChange(paintSoundToggles); } catch (e) { /* sound is optional */ }
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (!t || !t.matches) return;
+  if (t.matches('input[type="checkbox"]')) snd('toggle', t.checked);
+  else if (t.matches('input[type="radio"]')) snd('toggle', true);
+  else if (t.matches('select')) snd('pop');
+});
+document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.site-nav a')) snd('click'); });
+
 function toast(message, kind = 'ok') {
+  snd(kind === 'err' ? 'error' : 'success');
   const el = document.createElement('div');
   el.className = 'toast toast--' + (kind === 'err' ? 'err' : 'ok');
   el.textContent = message;
@@ -162,6 +196,7 @@ let activeDialog = null;
 
 function openDialog({ title, html, wide = false, alert = false }) {
   if (activeDialog) activeDialog.close(false);
+  snd('pop');
   const opener = document.activeElement;
   const shell = document.createElement('div');
   shell.className = 'modal-shell';
@@ -227,11 +262,35 @@ function setFieldErrors(panel, errors) {
       loose.push(msg);
     }
   }
+  if (Object.keys(errors || {}).length) snd('error');
   const first = $('[aria-invalid="true"]', panel);
   if (first) first.focus();
   return loose;
 }
 const errSlot = (key) => `<p class="field-error" data-err="${key}" role="alert" hidden></p>`;
+
+/** Password input with a Show/Hide eye button. The button is a real toggle (aria-pressed) with a 44px target. */
+function passwordField(label, name, id, autocomplete) {
+  return `<div class="field-label"><label for="${id}">${esc(label)}</label>
+    <div class="pw-wrap">
+      <input class="field-control" name="${name}" id="${id}" type="password" autocomplete="${autocomplete}" required />
+      <button type="button" class="pw-toggle" data-pw-toggle="${id}" aria-pressed="false" aria-label="Show password">
+        <svg class="pw-eye" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="pw-slash" d="M4 4l16 16"/></svg>
+      </button>
+    </div>
+    ${errSlot(name)}</div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-pw-toggle]');
+  if (!b) return;
+  const input = document.getElementById(b.dataset.pwToggle);
+  if (!input) return;
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  b.setAttribute('aria-pressed', String(show));
+  b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  snd('toggle', show);
+});
 
 function setAlert(panel, kind, html) {
   const box = $('[data-alert]', panel);
@@ -292,17 +351,50 @@ function renderLogin(notice) {
             <input class="field-control" name="username" id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" required />
             ${errSlot('username')}
           </label>
-          <label class="field-label">Password
-            <input class="field-control" name="password" id="login-password" type="password" autocomplete="current-password" required />
-            ${errSlot('password')}
-          </label>
+          ${passwordField('Password', 'password', 'login-password', 'current-password')}
           <button type="submit" class="button button--primary" id="login-submit">Sign in</button>
         </form>
+        <div class="auth-aux">
+          <button type="button" class="button button--secondary" id="staff-reg-open">Register staff account</button>
+          ${soundToggleHtml()}
+        </div>
+        ${IS_DEMO ? `<form id="badge-form" class="auth-badge" novalidate>
+          <label class="field-label" for="badge-uid">Quick Tap badge (demo)</label>
+          <div class="badge-row">
+            <input class="field-control" id="badge-uid" name="uid" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Badge UID" aria-describedby="badge-hint" />
+            <button type="submit" class="button button--secondary" id="badge-submit">Find username</button>
+          </div>
+          <p class="subtle" id="badge-hint">Fills in your username only. You still enter your password.</p>
+        </form>` : ''}
       </section>
     </main>`;
   const form = $('#login-form');
   if (notice) setAlert(form, 'info', esc(notice));
   $('#login-username').focus();
+  $('#staff-reg-open').addEventListener('click', () => registerStaffDialog((message, username) => {
+    form.username.value = username;
+    setAlert(form, 'info', esc(message));
+    form.password.focus();
+  }));
+  const badgeForm = $('#badge-form');
+  if (badgeForm) {
+    badgeForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const uid = $('#badge-uid').value.trim();
+      if (!uid) { setAlert(form, 'err', esc('Enter the badge UID first.')); snd('error'); return; }
+      const r = await api('POST', '/api/auth/badge', { uid });
+      if (r.handled) return;
+      if (r.status === 200 && r.data.username) {
+        setAlert(form, 'info', esc('Badge found. Enter your password to sign in.'));
+        form.username.value = r.data.username;
+        form.password.focus();
+        snd('success');
+      } else {
+        setAlert(form, 'err', esc(r.status === 404 ? 'Badge not recognised.' : errMsg(r)));
+        snd('error');
+      }
+    });
+  }
 
   // Sign-in lock: the button stays disabled and the message counts down until the lock ends.
   let lockTimer = null;
@@ -319,6 +411,7 @@ function renderLogin(notice) {
     remember(username);
     const deadline = Date.now() + seconds * 1000;
     const btn = $('#login-submit');
+    snd('error');
     const tick = () => {
       const left = Math.ceil((deadline - Date.now()) / 1000);
       if (left <= 0) { endLock(); return; }
@@ -357,9 +450,11 @@ function renderLogin(notice) {
       clearInterval(lockTimer);
       remember('');
       state.user = r.data.user;
+      snd('success');
       startApp();
       return;
     }
+    snd('error');
     form.password.value = '';
     if (r.status === 429 && r.data.retry_after_seconds > 0) { startLock(r.data.retry_after_seconds, username); form.password.focus(); return; }
     setPending(btn, false, 'Sign in');
@@ -381,6 +476,7 @@ function renderShell() {
         <div class="user-box">
           <span class="user-name" id="user-name">${esc(u.full_name)}</span>
           <span class="role-badge" id="role-badge">${esc(ROLES[u.role] || u.role)}</span>
+          ${soundToggleHtml()}
           <button type="button" class="button button--secondary" id="logout-btn">Log out</button>
         </div>
       </div>
@@ -638,6 +734,7 @@ function registerPatientDialog(onDone) {
   };
   /** Resolution step: warning, then the two choices, then (only for Select an Existing Patient) the matching patients. */
   const showDup = (data) => {
+    snd('warning');
     dupMatches = data.matches;
     dupMode = null;
     dupPick = null;
@@ -852,6 +949,7 @@ function placementDialog(row, mode, onDone) {
     setPending(submit, false);
     if (r.status === 409 && r.data.requires_confirmation) {
       confirmCodes = r.data.warnings.map((w) => w.code).sort();
+      snd('warning');
       submit.textContent = 'Confirm and place anyway';
       $('#room-warn', dlg.panel).innerHTML = `<div class="alert alert--warn" role="alert"><strong>Please review before placing.</strong><ul>${r.data.warnings.map((w) => `<li>${esc(w.message)}</li>`).join('')}</ul></div>`;
       submit.focus();
@@ -1466,6 +1564,274 @@ function resetDemoDialog(onDone) {
   });
   $('[data-cancel]', dlg.panel).focus();
 }
+
+// ------------------------------------------------------------------ staff registration
+
+const REG_PENDING_MESSAGE = 'Your registration was submitted. An Administrative Officer must approve it before you can sign in.';
+const GOV_ID_TYPES = ['PhilHealth', 'SSS', 'Pag-IBIG', 'TIN', 'National ID', 'Passport', "Driver's License"];
+const GOV_ID_HINTS = {
+  PhilHealth: '12 digits.', SSS: '10 digits.', 'Pag-IBIG': '12 digits.', TIN: '9 or 12 digits.',
+  'National ID': '6 to 20 letters or digits.', Passport: '6 to 20 letters or digits.', "Driver's License": '6 to 20 letters or digits.',
+};
+
+/** Public self-registration. The account stays pending until an Administrative Officer approves it. onDone(message, username) runs after a successful submit. */
+function registerStaffDialog(onDone) {
+  const field = (label, name, extra = '', hint = '') => `
+    <label class="field-label">${label}
+      <input class="field-control" name="${name}" ${extra} />
+      ${hint ? `<small class="subtle">${hint}</small>` : ''}${errSlot(name)}
+    </label>`;
+  const dlg = openDialog({
+    title: 'Register staff account',
+    wide: true,
+    html: `
+      <p class="modal-help">Use your hospital details. Your account is created as pending and cannot sign in until an Administrative Officer approves it.</p>
+      <form id="staff-reg-form" class="form-stack" novalidate>
+        <div data-alert></div>
+        <div class="form-grid">
+          ${field('Employee ID', 'employee_id', 'autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="EMP-2026-0004"', 'Format EMP-YYYY-NNNN.')}
+          <label class="field-label">Role
+            <select class="field-control" name="role">${Object.entries(WELCOME).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>
+            ${errSlot('role')}
+          </label>
+          ${field('Full name', 'full_name', 'autocomplete="name"')}
+          ${field('Work email', 'email', 'type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="name@occuaid-hospital.ph"', 'Ends with @occuaid-hospital.ph.')}
+        </div>
+        <div class="form-grid" id="staff-prc" hidden>
+          ${field('PRC license number', 'prc_license_no', 'inputmode="numeric" autocomplete="off" placeholder="0087654"', '7 digits. Required for Supervisor Nurse.')}
+          ${field('PRC license expiry', 'prc_expiry_date', 'type="date" autocomplete="off"', 'Must not be expired.')}
+        </div>
+        <div class="form-grid">
+          <label class="field-label">Government ID type
+            <select class="field-control" name="gov_id_type"><option value="">Select ID type</option>${GOV_ID_TYPES.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>
+            ${errSlot('gov_id_type')}
+          </label>
+          <label class="field-label">Government ID number
+            <input class="field-control" name="gov_id_number" autocomplete="off" spellcheck="false" aria-describedby="gov-hint" />
+            <small class="subtle" id="gov-hint">Choose an ID type first.</small>${errSlot('gov_id_number')}
+          </label>
+        </div>
+        <div class="form-grid">
+          ${field('Username', 'username', 'autocomplete="username" autocapitalize="none" spellcheck="false"', '3 to 30 characters: lower case letters, digits, dot, underscore, hyphen.')}
+          ${passwordField('Password', 'password', 'staff-reg-password', 'new-password')}
+        </div>
+        ${field('Badge RFID UID (optional)', 'badge_rfid_uid', 'autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="04A3F21B04"', '8 to 20 hex characters.')}
+        <label class="check-row"><input type="checkbox" name="two_factor_enabled" /> <span>Two-factor (coming soon, stored as a setting only)</span></label>
+        <div class="form-actions">
+          <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+          <button type="submit" class="button button--primary" id="staff-reg-submit">Submit registration</button>
+        </div>
+      </form>`,
+  });
+  const form = $('#staff-reg-form', dlg.panel);
+  const prcBox = $('#staff-prc', dlg.panel);
+  const syncRole = () => { prcBox.hidden = form.role.value !== 'supervisor_nurse'; };
+  syncRole();
+  form.role.addEventListener('change', syncRole);
+  form.gov_id_type.addEventListener('change', () => { $('#gov-hint', dlg.panel).textContent = GOV_ID_HINTS[form.gov_id_type.value] || 'Choose an ID type first.'; });
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#staff-reg-submit', dlg.panel);
+    if (btn.disabled) return;
+    const nurse = form.role.value === 'supervisor_nurse';
+    const body = {
+      employee_id: form.employee_id.value.trim(), role: form.role.value, full_name: form.full_name.value.trim(), email: form.email.value.trim(),
+      gov_id_type: form.gov_id_type.value, gov_id_number: form.gov_id_number.value.trim(), username: form.username.value.trim(),
+      password: form.password.value, badge_rfid_uid: form.badge_rfid_uid.value.trim(), two_factor_enabled: form.two_factor_enabled.checked,
+      prc_license_no: nurse ? form.prc_license_no.value.trim() : '', prc_expiry_date: nurse ? form.prc_expiry_date.value.trim() : '',
+    };
+    setAlert(form, 'err', '');
+    setPending(btn, true, 'Submitting...');
+    const r = await api('POST', '/api/register', body);
+    if (r.handled) { dlg.close(false); return; }
+    if (r.status === 201) {
+      dlg.close();
+      snd('success');
+      onDone(r.data.message || REG_PENDING_MESSAGE, body.username.toLowerCase());
+      return;
+    }
+    setPending(btn, false, 'Submit registration');
+    if ((r.status === 422 || r.status === 409) && r.data.errors) {
+      const loose = setFieldErrors(form, r.data.errors);
+      if (loose.length) setAlert(form, 'err', esc(loose.join(' ')));
+    } else {
+      snd('error');
+      const wait = r.status === 429 && r.data.retry_after_seconds > 0 ? ` Try again in about ${Math.ceil(r.data.retry_after_seconds / 60)} minutes.` : '';
+      setAlert(form, 'err', esc(errMsg(r) + wait));
+    }
+  });
+  dlg.focusFirst();
+}
+
+// ------------------------------------------------------------------ staff accounts (administrator)
+
+VIEWS.staff = (main, token) => {
+  main.innerHTML = `
+    <header class="page-header">
+      <div><p class="eyebrow">Administration</p><h1 class="page-title">Staff Accounts</h1>
+        <p class="page-intro">Approve or reject staff registrations. Government ID numbers are shown masked.</p></div>
+    </header>
+    <div class="filter-row">
+      <label class="field-label">Show<select class="field-control" id="st-filter">
+        <option value="">All accounts</option><option value="pending">Pending approval</option><option value="active">Active</option></select></label>
+    </div>
+    <div class="table-wrap" role="region" aria-label="Staff accounts table" tabindex="0">
+      <table class="data-table"><thead><tr>
+        <th scope="col">Employee ID</th><th scope="col">Name</th><th scope="col">Username</th><th scope="col">Role</th><th scope="col">Work email</th>
+        <th scope="col">PRC license</th><th scope="col">Government ID</th><th scope="col">Badge</th><th scope="col">Status</th><th scope="col">Actions</th>
+      </tr></thead><tbody id="st-body"><tr><td colspan="10" class="table-loading">Loading staff accounts...</td></tr></tbody></table>
+    </div>`;
+  let rows = [];
+  const paint = () => {
+    const f = $('#st-filter', main).value;
+    const shown = rows.filter((u) => !f || u.status === f);
+    $('#st-body', main).innerHTML = shown.map((u) => {
+      const pending = u.status === 'pending';
+      const status = pending
+        ? '<span class="status-badge status-badge--awaiting"><span class="status-glyph" aria-hidden="true">\u29D7</span>Pending</span>'
+        : '<span class="status-badge status-badge--admitted"><span class="status-glyph" aria-hidden="true">\u2713</span>Active</span>';
+      const prc = u.prc_license_no ? `${esc(u.prc_license_no)}<br><small class="subtle">expires ${esc(u.prc_expiry_date)}</small>` : '\u2014';
+      const gov = u.gov_id_type ? `${esc(u.gov_id_type)}<br><span class="font-mono">${esc(u.gov_id_masked)}</span>` : '\u2014';
+      const actions = pending
+        ? `<div class="table-actions"><button type="button" class="button button--primary" data-act="approve" data-id="${u.id}">Approve</button>
+           <button type="button" class="button button--danger-quiet" data-act="reject" data-id="${u.id}">Reject</button></div>` : '';
+      return `<tr data-staff="${esc(u.username)}"><th scope="row" class="font-mono">${dash(u.employee_id)}</th><td>${esc(u.full_name)}</td><td>${esc(u.username)}</td>
+        <td>${esc(WELCOME[u.role] || u.role)}</td><td>${esc(u.email)}</td><td>${prc}</td><td>${gov}</td><td class="font-mono">${dash(u.badge_rfid_uid)}</td><td>${status}</td><td>${actions}</td></tr>`;
+    }).join('') || '<tr><td colspan="10" class="table-loading">No staff accounts to show.</td></tr>';
+  };
+  const view = {
+    async refresh() {
+      const r = await api('GET', '/api/admin/staff');
+      if (stale(token) || r.handled) return;
+      if (r.status !== 200) { $('#st-body', main).innerHTML = `<tr><td colspan="10" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
+      rows = r.data;
+      paint();
+    },
+  };
+  $('#st-filter', main).addEventListener('change', paint);
+  $('#st-body', main).addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const u = rows.find((x) => String(x.id) === btn.dataset.id);
+    if (u) staffDecisionDialog(u, btn.dataset.act, () => view.refresh(true));
+  });
+  return view;
+};
+
+function staffDecisionDialog(u, act, onDone) {
+  const approve = act === 'approve';
+  const dlg = openDialog({
+    title: approve ? 'Approve staff account' : 'Reject staff account',
+    alert: true,
+    html: `
+      <p class="modal-help">${approve
+        ? `Approve <strong>${esc(u.full_name)}</strong> (${esc(u.employee_id)}) as ${esc(WELCOME[u.role] || u.role)}? They can sign in right away.`
+        : `Reject the registration of <strong>${esc(u.full_name)}</strong> (${esc(u.employee_id)})? The pending account is deleted. The audit log keeps the record.`}</p>
+      <div data-alert></div>
+      <div class="form-actions">
+        <button type="button" class="button button--secondary" data-cancel>Cancel</button>
+        <button type="button" class="button ${approve ? 'button--primary' : 'button--danger-quiet'}" id="st-confirm">${approve ? 'Approve' : 'Reject'}</button>
+      </div>`,
+  });
+  $('[data-cancel]', dlg.panel).addEventListener('click', () => dlg.close());
+  const btn = $('#st-confirm', dlg.panel);
+  btn.addEventListener('click', async () => {
+    setPending(btn, true, approve ? 'Approving...' : 'Rejecting...');
+    const r = await api('POST', `/api/admin/staff/${u.id}/${act}`, {});
+    if (r.handled) { dlg.close(false); return; }
+    if (r.status === 200) { dlg.close(); toast(`${u.full_name} ${approve ? 'approved' : 'rejected'}.`); onDone(); return; }
+    setPending(btn, false, approve ? 'Approve' : 'Reject');
+    setAlert(dlg.panel, 'err', esc(errMsg(r)));
+    snd('error');
+  });
+  $('[data-cancel]', dlg.panel).focus();
+}
+
+// ------------------------------------------------------------------ audit log (every role)
+
+const AUDIT_TYPES = [
+  ['LOGIN', 'Sign in'], ['LOGOUT', 'Sign out'], ['REGISTER_STAFF', 'Staff registration'], ['APPROVE_STAFF', 'Staff approved'], ['REJECT_STAFF', 'Staff rejected'],
+  ['ADMIT_PATIENT', 'Patient admitted'], ['ASSIGN_ROOM', 'Room assigned'], ['MOVE_PATIENT', 'Patient moved'], ['DISCHARGE', 'Patient discharged'],
+  ['ROOM_ADD', 'Room added'], ['ROOM_UPDATE', 'Room updated'], ['ROOM_MAINTENANCE', 'Room maintenance'], ['ROOM_REMOVE', 'Room removed'],
+  ['LOAD_SAMPLE', 'Sample data loaded'], ['RESET_DEMO', 'Demo data reset'],
+];
+
+/** One CSV cell. Values that start with = + - @ (or a tab or CR) get a leading quote so a spreadsheet never runs them as a formula. */
+function csvCell(v) {
+  let t = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+  return '"' + t.replace(/"/g, '""') + '"';
+}
+function auditCsv(rows) {
+  const cols = [['log_id', 'Log ID'], ['timestamp', 'Timestamp'], ['actor_name', 'Actor'], ['username', 'Username'], ['actor_role', 'Role'],
+    ['employee_id', 'Employee ID'], ['action_type', 'Action'], ['target_entity', 'Target'], ['detail', 'Details']];
+  return [cols.map((c) => csvCell(c[1])).join(',')].concat(rows.map((r) => cols.map((c) => csvCell(r[c[0]])).join(','))).join('\r\n') + '\r\n';
+}
+
+VIEWS.audit = (main, token) => {
+  main.innerHTML = `
+    <header class="page-header">
+      <div><p class="eyebrow">Accountability</p><h1 class="page-title">Audit Log</h1>
+        <p class="page-intro">Who changed, removed or reset what, newest first. Every role can read it. Patient names are not recorded here.</p></div>
+      <div class="page-actions"><button type="button" class="button button--secondary" id="au-export">Export CSV</button></div>
+    </header>
+    <div class="filter-row">
+      <label class="field-label grow">Search<input class="field-control" type="search" id="au-q" autocomplete="off" placeholder="Patient code, room number, employee ID, username, details" /></label>
+      <label class="field-label">Role<select class="field-control" id="au-role">
+        <option value="">All roles</option>${Object.entries(WELCOME).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+      <label class="field-label">Action<select class="field-control" id="au-type">
+        <option value="">All actions</option>${AUDIT_TYPES.map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+    </div>
+    <p class="page-intro" id="au-count" role="status" aria-live="polite"></p>
+    <div class="table-wrap" role="region" aria-label="Audit log table" tabindex="0">
+      <table class="data-table" id="au-table"><thead><tr>
+        <th scope="col">Log ID</th><th scope="col">When (Manila)</th><th scope="col">Actor</th><th scope="col">Role</th><th scope="col">Employee ID</th>
+        <th scope="col">Action</th><th scope="col">Target</th><th scope="col">Details</th>
+      </tr></thead><tbody id="au-body"><tr><td colspan="8" class="table-loading">Loading audit log...</td></tr></tbody></table>
+    </div>`;
+  let rows = [];
+  let seq = 0;
+  const view = {
+    async refresh() {
+      const my = ++seq;
+      const qs = new URLSearchParams({ limit: '200' });
+      const q = $('#au-q', main).value.trim();
+      if (q) qs.set('q', q);
+      if ($('#au-role', main).value) qs.set('actor_role', $('#au-role', main).value);
+      if ($('#au-type', main).value) qs.set('action_type', $('#au-type', main).value);
+      const r = await api('GET', '/api/audit-log?' + qs.toString());
+      if (stale(token) || r.handled || my !== seq) return;
+      if (r.status !== 200) { $('#au-body', main).innerHTML = `<tr><td colspan="8" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
+      rows = r.data;
+      $('#au-count', main).textContent = `Showing ${rows.length} most recent ${rows.length === 1 ? 'entry' : 'entries'}${q || $('#au-role', main).value || $('#au-type', main).value ? ' that match the filters' : ''}.`;
+      $('#au-body', main).innerHTML = rows.map((a) => `<tr>
+        <td class="font-mono nowrap">${esc(a.log_id)}</td><td class="nowrap">${esc(a.created_at)}</td>
+        <td>${esc(a.actor_name || a.username)}${a.username && a.actor_name !== a.username ? `<br><small class="subtle">${esc(a.username)}</small>` : ''}</td>
+        <td>${esc(WELCOME[a.actor_role] || a.actor_role || '')}</td><td class="font-mono nowrap">${dash(a.employee_id)}</td>
+        <td class="font-mono">${esc(a.action_type)}</td><td>${dash(a.target_entity)}</td><td>${dash(a.detail)}</td></tr>`).join('')
+        || '<tr><td colspan="8" class="table-loading">No entries match.</td></tr>';
+    },
+  };
+  let debounce = null;
+  $('#au-q', main).addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(() => view.refresh(true), 250); });
+  $('#au-role', main).addEventListener('change', () => view.refresh(true));
+  $('#au-type', main).addEventListener('change', () => view.refresh(true));
+  $('#au-export', main).addEventListener('click', () => {
+    if (!rows.length) { toast('There are no audit entries to export.', 'err'); return; }
+    const blob = new Blob(['\ufeff' + auditCsv(rows)], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `occuaid-audit-log-${manilaToday()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Exported ${rows.length} audit ${rows.length === 1 ? 'entry' : 'entries'}.`);
+  });
+  return view;
+};
 
 // ------------------------------------------------------------------ start
 

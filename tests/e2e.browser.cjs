@@ -1199,6 +1199,160 @@ async function assertBlank(role, label) {
   });
 
   // lockout last: it locks the admitting account for 30 seconds
+  // ---------------------------------------------------------------- v2: eye toggle, sound toggle, staff registration, audit log tab
+  await group('S9 v2 eye toggle, mute, registration, approval, audit log', async () => {
+    const errors = [];
+    // HTTP 401/409/422/429 are the expected answers to the sign-in and validation steps below; the browser logs them as console errors.
+    const watch = (pg) => {
+      pg.on('pageerror', (e) => errors.push('pageerror ' + e.message));
+      pg.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource: the server responded with a status of (401|409|422|429)/.test(m.text() + (m.location().url || ''))) errors.push(m.text()); });
+    };
+    const ctx = MODE === 'static' ? sharedCtx : await newContext();
+    const login = await ctx.newPage();
+    login.setDefaultTimeout(8000);
+    watch(login);
+    await login.goto(BASE);
+    await login.waitForSelector('#login-password');
+
+    // Eye toggle
+    const eye = login.locator('[data-pw-toggle="login-password"]');
+    const box = await eye.boundingBox();
+    check('login: password eye button is at least 44px', box && box.width >= 43.5 && box.height >= 43.5, JSON.stringify(box));
+    check('login: password starts hidden, eye is a toggle button', (await login.getAttribute('#login-password', 'type')) === 'password' && (await eye.getAttribute('aria-pressed')) === 'false' && /Show password/.test(await eye.getAttribute('aria-label')));
+    await login.fill('#login-password', 'Secret-12345');
+    await eye.click();
+    check('login: eye shows the password and reports pressed', (await login.getAttribute('#login-password', 'type')) === 'text' && (await eye.getAttribute('aria-pressed')) === 'true' && /Hide password/.test(await eye.getAttribute('aria-label')));
+    await eye.click();
+    check('login: eye hides the password again', (await login.getAttribute('#login-password', 'type')) === 'password' && (await login.inputValue('#login-password')) === 'Secret-12345');
+    await login.fill('#login-password', '');
+
+    // Mute toggle, persisted
+    const mute = login.locator('[data-sound-toggle]');
+    check('login: sound toggle is on by default with aria-pressed true', (await mute.getAttribute('aria-pressed')) === 'true' && /On/.test(await mute.textContent()));
+    await mute.click();
+    check('login: sound toggle turns off and stores occuaid.sound.muted', (await mute.getAttribute('aria-pressed')) === 'false' && (await login.evaluate(() => localStorage.getItem('occuaid.sound.muted'))) === '1');
+    await login.reload();
+    await login.waitForSelector('[data-sound-toggle]');
+    check('login: muted state persists after reload', (await login.getAttribute('[data-sound-toggle]', 'aria-pressed')) === 'false');
+    await login.click('[data-sound-toggle]');
+    check('login: sound toggle turns back on', (await login.getAttribute('[data-sound-toggle]', 'aria-pressed')) === 'true');
+
+    // Quick Tap (demo only)
+    if (await login.locator('#badge-form').count()) {
+      await login.fill('#badge-uid', '04A3F21B01');
+      await login.click('#badge-submit');
+      await login.waitForFunction(() => document.querySelector('#login-username').value === 'admitting');
+      check('login: Quick Tap fills the username and does not sign in', (await login.locator('#user-name').count()) === 0 && (await login.inputValue('#login-password')) === '');
+      await login.fill('#login-username', '');
+    } else check('login: Quick Tap is hidden when the site is not a demo', true);
+
+    // Registration form
+    await login.click('#staff-reg-open');
+    await login.waitForSelector('#staff-reg-form');
+    check('registration: PRC fields hidden for Admitting Staff', await login.isHidden('#staff-prc'));
+    await login.selectOption('#staff-reg-form [name=role]', 'supervisor_nurse');
+    check('registration: PRC license and expiry shown for Supervisor Nurse', await login.isVisible('#staff-prc'));
+    check('registration: two-factor label says it is a stored setting only', /Two-factor \(coming soon, stored as a setting only\)/.test(await login.textContent('#staff-reg-form')));
+    await login.click('#staff-reg-submit');
+    await login.waitForSelector('.field-error[data-err="employee_id"]:not([hidden])');
+    check('registration: empty submit shows field errors and stays open', (await login.locator('#staff-reg-form').count()) === 1 && (await login.locator('.field-error:not([hidden])').count()) >= 5);
+    const f = (n, v) => login.fill(`#staff-reg-form [name=${n}]`, v);
+    await f('employee_id', 'emp-2026-0777'); await f('full_name', 'Maria Santos Reyes'); await f('email', 'e2e.nurse2@occuaid-hospital.ph');
+    await f('prc_license_no', '1234567'); await f('prc_expiry_date', '2040-01-01');
+    await login.selectOption('#staff-reg-form [name=gov_id_type]', 'PhilHealth'); await f('gov_id_number', '123');
+    await f('username', 'e2e.nurse2'); await f('password', 'E2eNurse2025!'); await f('badge_rfid_uid', '04A3F21B77');
+    await login.click('#staff-reg-submit');
+    await login.waitForSelector('.field-error[data-err="gov_id_number"]:not([hidden])');
+    check('registration: a short PhilHealth number is rejected with a message', /12 digits/i.test(await login.textContent('.field-error[data-err="gov_id_number"]')));
+    await f('gov_id_number', '123456789012');
+    await login.click('[data-pw-toggle="staff-reg-password"]');
+    check('registration: password eye works in the form', (await login.getAttribute('#staff-reg-password', 'type')) === 'text');
+    await login.click('#staff-reg-submit');
+    await login.waitForSelector('#staff-reg-form', { state: 'detached' });
+    const note = (await login.textContent('#login-form [data-alert]')).trim();
+    check('registration: pending message is shown exactly', note === 'Your registration was submitted. An Administrative Officer must approve it before you can sign in.', note);
+    check('registration: username is filled in on the sign-in form', (await login.inputValue('#login-username')) === 'e2e.nurse2');
+    await login.fill('#login-password', 'E2eNurse2025!');
+    await login.click('#login-submit');
+    await login.waitForSelector('#login-form .alert--err');
+    check('pending account cannot sign in', (await login.locator('#user-name').count()) === 0);
+
+    // Administrator approves
+    const admin = await session('admin', MODE === 'static' ? sharedCtx : await newContext());
+    watch(admin);
+    await go(admin, 'staff');
+    const prow = admin.locator('#st-body tr[data-staff="e2e.nurse2"]');
+    await prow.waitFor();
+    const ptext = (await prow.textContent()).replace(/\s+/g, ' ');
+    check('staff accounts: pending row shows employee ID, role, masked gov ID and Pending', /EMP-2026-0777/.test(ptext) && /Supervisor Nurse/.test(ptext) && /\*+9012/.test(ptext) && !/123456789012/.test(ptext) && /Pending/.test(ptext), ptext);
+    await prow.locator('button[data-act="reject"]').click();
+    check('staff accounts: reject asks for confirmation', /Reject the registration/.test(await admin.textContent('.modal-panel')));
+    await admin.click('.modal-panel [data-cancel]');
+    await prow.locator('button[data-act="approve"]').click();
+    await admin.click('#st-confirm');
+    await toastText(admin, /e2e|Maria Santos Reyes approved/);
+    await admin.waitForFunction(() => /Active/.test(document.querySelector('tr[data-staff="e2e.nurse2"]').textContent));
+    check('staff accounts: approved row turns Active and loses its buttons', (await prow.locator('button[data-act]').count()) === 0);
+
+    // New staff signs in
+    await login.fill('#login-username', 'e2e.nurse2');
+    await login.fill('#login-password', 'E2eNurse2025!');
+    await login.click('#login-submit');
+    await login.waitForSelector('#user-name');
+    check('approved account signs in as Supervisor Nurse', /Supervisor Nurse/.test(await login.textContent('#role-badge')));
+    check('header has the mute toggle', (await login.locator('.user-box [data-sound-toggle]').count()) === 1);
+
+    // Audit Log tab for every role
+    const admitting = await session('admitting', MODE === 'static' ? sharedCtx : await newContext());
+    watch(admitting);
+    const navLinks = (pg) => pg.$$eval('.site-nav a', (as) => as.map((a) => a.textContent.trim()));
+    check('Audit Log tab is in every role navigation, Staff Accounts only for the administrator',
+      (await navLinks(admitting)).includes('Audit Log') && (await navLinks(login)).includes('Audit Log') && (await navLinks(admin)).includes('Audit Log')
+      && !(await navLinks(admitting)).includes('Staff Accounts') && !(await navLinks(login)).includes('Staff Accounts') && (await navLinks(admin)).includes('Staff Accounts'),
+      JSON.stringify([await navLinks(admitting), await navLinks(login), await navLinks(admin)]));
+    for (const [label, pg] of [['admitting', admitting], ['supervisor nurse', login], ['admin', admin]]) {
+      const rows = await tableRows(pg, 'audit', '#au-body');
+      const text = rows.join(' | ');
+      check(`${label}: Audit Log lists the registration and the approval with actor, role and employee ID`,
+        rows.length >= 2 && /REGISTER_STAFF/.test(text) && /APPROVE_STAFF/.test(text) && /Administrative Officer/.test(text) && /EMP-2026-0003/.test(text) && /EMP-2026-0777/.test(text), text.slice(0, 400));
+      check(`${label}: newest entry is first`, rows.length >= 2 && rows[0].indexOf('APPROVE_STAFF') >= 0 || /LOGIN/.test(rows[0]), rows[0]);
+    }
+    // Filters
+    await go(admitting, 'audit');
+    await admitting.selectOption('#au-type', 'APPROVE_STAFF');
+    await admitting.waitForFunction(() => { const r = document.querySelectorAll('#au-body tr'); return r.length > 0 && Array.from(r).every((x) => /APPROVE_STAFF|No entries/.test(x.textContent)); });
+    check('filter by action type shows only that action', (await admitting.locator('#au-body tr').count()) >= 1 && /APPROVE_STAFF/.test(await admitting.textContent('#au-body')));
+    await admitting.selectOption('#au-type', '');
+    await admitting.selectOption('#au-role', 'hospital_admin');
+    await admitting.waitForFunction(() => { const r = Array.from(document.querySelectorAll('#au-body tr')); return r.length > 0 && r.every((x) => /Administrative Officer|No entries/.test(x.textContent)); });
+    check('filter by role shows only Administrative Officer actions', true);
+    await admitting.selectOption('#au-role', '');
+    await admitting.fill('#au-q', 'EMP-2026-0777');
+    await admitting.waitForFunction(() => { const r = Array.from(document.querySelectorAll('#au-body tr')); return r.length > 0 && r.length < 40 && r.every((x) => /EMP-2026-0777|No entries/.test(x.textContent)); });
+    check('keyword filter finds rows by employee ID', /EMP-2026-0777/.test(await admitting.textContent('#au-body')));
+    await admitting.fill('#au-q', 'zzz-no-such-text');
+    await admitting.waitForFunction(() => /No entries match/.test(document.querySelector('#au-body').textContent));
+    check('keyword with no match shows an empty state', true);
+    await admitting.fill('#au-q', '');
+    await admitting.waitForFunction(() => document.querySelectorAll('#au-body tr').length > 1);
+
+    // CSV
+    const guard = await admin.evaluate(() => [csvCell('=1+1'), csvCell('+1'), csvCell('-2'), csvCell('@SUM(A1)'), csvCell('plain'), csvCell('say "hi"'), csvCell(null)]);
+    check('CSV cells starting with = + - @ get a leading quote, quotes are doubled',
+      JSON.stringify(guard) === JSON.stringify(['"\'=1+1"', '"\'+1"', '"\'-2"', '"\'@SUM(A1)"', '"plain"', '"say ""hi"""', '""']), JSON.stringify(guard));
+    await go(admin, 'audit');
+    await admin.waitForFunction(() => document.querySelectorAll('#au-body tr').length > 1);
+    const [dl] = await Promise.all([admin.waitForEvent('download'), admin.click('#au-export')]);
+    const csv = fs.readFileSync(await dl.path(), 'utf8');
+    const lines = csv.trim().split(/\r\n/);
+    const shown = await admin.locator('#au-body tr').count();
+    check('CSV export has a header and one line per shown row', /^\ufeff?"Log ID","Timestamp"/.test(lines[0]) && lines.length === shown + 1 && /APPROVE_STAFF/.test(csv), `${lines.length} lines vs ${shown} rows`);
+    check('CSV file name is occuaid-audit-log-<date>.csv', /^occuaid-audit-log-\d{4}-\d{2}-\d{2}\.csv$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+
+    check('no console or page errors with audio, forms and the new tabs', errors.length === 0, errors.slice(0, 3).join(' | '));
+    for (const pg of [admitting, admin, login]) await pg.close();
+  });
+
   await group('S4 lockout', async () => {
     const ctx = MODE === 'static' ? sharedCtx : await newContext();
     const page = await ctx.newPage();

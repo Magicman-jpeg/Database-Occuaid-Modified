@@ -61,6 +61,24 @@
 
   --touch: 2.75rem; /* 44px */
   --ease: cubic-bezier(.2, .7, .2, 1);
+
+  /* Semantic aliases of the values above. Same colors, so nothing changes visually. */
+  --bg-canvas: var(--paper);
+  --bg-surface: var(--surface);
+  --bg-elevated: var(--surface);
+  --text-primary: var(--ink);
+  --text-secondary: var(--muted);
+  --accent-primary: var(--blue);
+  --accent-soft: var(--blue-soft);
+  --border-subtle: var(--line);
+  --status-available: var(--green);
+  --status-occupied: var(--red);
+  --status-maintenance: var(--amber);
+  --radius-card: var(--r-md);
+  --radius-pill: 999px;
+  --radius-input: var(--r-sm);
+  --shadow-card: var(--shadow-1);
+  --shadow-modal: var(--shadow-3);
 }
 
 * { box-sizing: border-box; }
@@ -781,3 +799,29 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 /* Shown only when data is shared across devices */
 .shared-note { max-width: 80rem; margin: 0 auto; padding: 0 var(--s-6) 2rem; font-size: .8125rem; color: var(--muted); }
 @media (max-width: 40rem) { .shared-note { padding-left: 1rem; padding-right: 1rem; } }
+
+/* ---- Password eye toggle, login extras, sound toggle, registration form ---- */
+.pw-wrap { position: relative; }
+.pw-wrap .field-control { padding-right: 3.25rem; }
+.pw-toggle { position: absolute; top: 0; right: 0; width: var(--touch); height: 100%; min-height: var(--touch); display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 0 var(--r-sm) var(--r-sm) 0; background: transparent; color: var(--muted); }
+.pw-toggle:hover { color: var(--blue-dark); background: var(--blue-soft); }
+.pw-toggle .pw-slash { display: none; }
+.pw-toggle[aria-pressed="true"] .pw-slash { display: inline; }
+.pw-toggle:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.auth-aux { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.auth-aux .button { flex: 1 1 auto; }
+.auth-badge { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: grid; gap: .4rem; }
+.auth-badge .subtle { margin: 0; font-size: var(--fs-sm); }
+.badge-row { display: flex; gap: .5rem; }
+.badge-row .field-control { flex: 1 1 auto; min-width: 0; }
+.sound-toggle { min-width: 7.5rem; }
+.sound-toggle[aria-pressed="true"] { border-color: var(--blue); color: var(--blue-dark); }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.form-grid[hidden] { display: none; }
+.form-grid .field-label small { font-weight: 400; }
+.check-row { display: flex; align-items: center; gap: .6rem; min-height: var(--touch); font-size: var(--fs-sm); }
+.check-row input { width: 1.25rem; height: 1.25rem; flex: none; }
+@media (max-width: 640px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .badge-row { flex-direction: column; }
+}
