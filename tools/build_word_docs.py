@@ -7,8 +7,12 @@ bullet / numbered / checkbox lists (one nested level), tables, fenced code
 blocks and --- rules (skipped).
 
 Run from anywhere:  python3 tools/build_word_docs.py
-Output (repo root): OccuAid_Setup_Guide.docx, OccuAid_Defense_Script.docx
+Output (repo root): OccuAid_Setup_Guide.docx, OccuAid_Defense_Script.docx, OccuAid_ERD_and_CRUD.docx
+
+OccuAid_ERD_and_CRUD.docx is built from database/ERD.md and database/CRUD.md. Mermaid blocks and HTML comments
+are dropped, and a line like ![alt](OccuAid_ERD.png) embeds the picture on its own landscape page.
 """
+import struct
 import os
 import re
 import zipfile
@@ -16,8 +20,9 @@ from xml.sax.saxutils import escape
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JOBS = [
-    ("SETUP_GUIDE.md", "OccuAid_Setup_Guide.docx"),
-    ("DEFENSE_SCRIPT.md", "OccuAid_Defense_Script.docx"),
+    (["SETUP_GUIDE.md"], "OccuAid_Setup_Guide.docx"),
+    (["DEFENSE_SCRIPT.md"], "OccuAid_Defense_Script.docx"),
+    (["database/ERD.md", "database/CRUD.md"], "OccuAid_ERD_and_CRUD.docx"),
 ]
 
 PAGE_W, PAGE_H, MARGIN = 12240, 15840, 1440  # US Letter, 1 inch margins
@@ -27,7 +32,12 @@ CODE_FILL = "F2F2F2"
 BORDER = "808080"
 
 NS = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
-      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+      'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+      'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+      'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+      'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"')
+LAND_W, LAND_H, LAND_MARGIN = 15840, 12240, 720  # US Letter landscape, 0.5 inch margins
+EMU = 635  # EMU per twip
 
 
 class Doc:
@@ -36,11 +46,26 @@ class Doc:
     def __init__(self):
         self.body = []
         self.links = []  # (rId, url)
+        self.images = []  # (rId, file name, bytes)
+        self.base = ROOT  # folder that image paths are relative to
 
     def link_id(self, url):
         rid = "rIdL%d" % (len(self.links) + 1)
         self.links.append((rid, url))
         return rid
+
+
+    def image_id(self, path):
+        with open(os.path.join(self.base, path), "rb") as f:
+            data = f.read()
+        rid = "rIdImg%d" % (len(self.images) + 1)
+        self.images.append((rid, "image%d.png" % (len(self.images) + 1), data))
+        return rid, data
+
+
+def png_size(data):
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+    return struct.unpack(">II", data[16:24])
 
 
 # ---------- inline text ----------
@@ -119,6 +144,39 @@ def code_block(lines):
     return "".join(out)
 
 
+def sect_pr(landscape):
+    w, h, m = (LAND_W, LAND_H, LAND_MARGIN) if landscape else (PAGE_W, PAGE_H, MARGIN)
+    return ('<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/>'
+            '<w:pgSz w:w="%d" w:h="%d"%s/>'
+            '<w:pgMar w:top="%d" w:right="%d" w:bottom="%d" w:left="%d" w:header="360" w:footer="360" w:gutter="0"/>'
+            '</w:sectPr>' % (w, h, ' w:orient="landscape"' if landscape else "", m, m, m, m))
+
+
+def image_block(doc, alt, path):
+    """The picture on its own landscape page: a section break before it and one after it."""
+    rid, data = doc.image_id(path)
+    px_w, px_h = png_size(data)
+    max_w, max_h = LAND_W - 2 * LAND_MARGIN, LAND_H - 2 * LAND_MARGIN - 500
+    scale = min(max_w / px_w, max_h / px_h)
+    cx, cy = int(px_w * scale * EMU), int(px_h * scale * EMU)
+    n = len(doc.images)
+    drawing = (
+        '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="%d" cy="%d"/>'
+        '<wp:docPr id="%d" name="Picture %d" descr="%s"/>'
+        '<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr>'
+        '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+        '<pic:pic><pic:nvPicPr><pic:cNvPr id="%d" name="image%d.png" descr="%s"/><pic:cNvPicPr/></pic:nvPicPr>'
+        '<pic:blipFill><a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+        '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>'
+        '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>'
+        % (cx, cy, n, n, escape(alt, {'"': "&quot;"}), n, n, escape(alt, {'"': "&quot;"}), rid, cx, cy))
+    before = para("", None, sect_pr(False))      # ends the portrait section before the picture
+    body = para(drawing, None, '<w:jc w:val="center"/><w:spacing w:after="0"/>')
+    after = para("", None, sect_pr(True))        # ends the landscape section that holds the picture
+    return before + body + after
+
+
 def table(doc, rows):
     ncols = max(len(r) for r in rows)
     rows = [r + [""] * (ncols - len(r)) for r in rows]
@@ -186,6 +244,12 @@ def convert(md_text, doc):
                 i += 1
             i += 1
             doc.body.append(code_block(block))
+            continue
+        m = re.match(r"^!\[([^\]]*)\]\(([^)]+)\)$", stripped)
+        if m:
+            flush()
+            doc.body.append(image_block(doc, m.group(1), m.group(2)))
+            i += 1
             continue
         m = re.match(r"^(#{1,4}) (.*)$", line)
         if m:
@@ -304,10 +368,7 @@ def footer_xml():
 
 
 def document_xml(doc):
-    sect = ('<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/>'
-            '<w:pgSz w:w="%d" w:h="%d"/>'
-            '<w:pgMar w:top="%d" w:right="%d" w:bottom="%d" w:left="%d" w:header="708" w:footer="708" w:gutter="0"/>'
-            '</w:sectPr>' % (PAGE_W, PAGE_H, MARGIN, MARGIN, MARGIN, MARGIN))
+    sect = sect_pr(False)
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document %s><w:body>%s%s</w:body></w:document>'
             % (NS, "".join(doc.body), sect))
 
@@ -316,6 +377,8 @@ def rels_xml(doc):
     rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     r = ['<Relationship Id="rIdStyles" Type="%s/styles" Target="styles.xml"/>' % rel,
          '<Relationship Id="rIdFooter" Type="%s/footer" Target="footer1.xml"/>' % rel]
+    for rid, name, _ in doc.images:
+        r.append('<Relationship Id="%s" Type="%s/image" Target="media/%s"/>' % (rid, rel, name))
     for rid, url in doc.links:
         r.append('<Relationship Id="%s" Type="%s/hyperlink" Target="%s" TargetMode="External"/>'
                  % (rid, rel, escape(url, {'"': "&quot;"})))
@@ -329,6 +392,7 @@ CONTENT_TYPES = (
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     '<Default Extension="xml" ContentType="application/xml"/>'
+    '<Default Extension="png" ContentType="image/png"/>'
     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
     '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
     '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>'
@@ -350,10 +414,33 @@ def core_xml(title):
             '</cp:coreProperties>' % escape(title))
 
 
-def build(md_name, docx_name):
-    with open(os.path.join(ROOT, md_name), encoding="utf-8") as f:
-        text = f.read()
+def demote(md):
+    """Push every heading one level down (a title becomes a heading), up to level 4."""
+    return re.sub(r"^(#{1,3}) ", lambda m: "#" + m.group(1) + " ", md, flags=re.M)
+
+
+def load_sources(md_names):
+    """One name: the file as is. Several: the first keeps its title, the others become chapters.
+    Mermaid blocks and HTML comments are removed (Word cannot draw Mermaid, the PNG replaces it)."""
+    parts = []
+    for k, name in enumerate(md_names):
+        with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+            text = f.read()
+        if len(md_names) > 1:
+            text = re.sub(r"```mermaid\n.*?```\n?", "", text, flags=re.S)
+            text = re.sub(r"<!--.*?-->\n?", "", text, flags=re.S)
+            text = re.sub(r"\n{3,}", "\n\n", text)
+            if k > 0:
+                text = demote(text)
+        parts.append(text)
+    return "\n\n".join(parts)
+
+
+def build(md_names, docx_name):
+    text = load_sources(md_names)
     doc = Doc()
+    if len(md_names) > 1:
+        doc.base = os.path.join(ROOT, os.path.dirname(md_names[0]))
     convert(text, doc)
     title = text.split("\n", 1)[0].lstrip("# ").strip()
     out = os.path.join(ROOT, docx_name)
@@ -365,12 +452,12 @@ def build(md_name, docx_name):
         ("word/styles.xml", styles_xml()),
         ("word/footer1.xml", footer_xml()),
         ("word/_rels/document.xml.rels", rels_xml(doc)),
-    ]
+    ] + [("word/media/" + name, data) for _, name, data in doc.images]
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name, data in parts:
             zi = zipfile.ZipInfo(name, date_time=(2024, 1, 1, 0, 0, 0))  # same bytes on every run
             zi.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(zi, data.encode("utf-8"))
+            z.writestr(zi, data if isinstance(data, bytes) else data.encode("utf-8"))
     return out
 
 

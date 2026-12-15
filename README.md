@@ -202,6 +202,17 @@ The `audit_log` table records who did what and when (action, user, Asia/Manila t
 
 Patient actions (register, assign, move, discharge) are not logged: they already keep their own history in `admissions` and `placements`. The Administrative Officer sees the latest 50 entries under **Audit Log** in Room Management, read from `GET /api/admin/audit-log` (administrator only, optional `?limit=` up to 200). The static site and shared mode keep the same rows in the `audit_log` array of the stored state, with the same actions and wording. Reset Demo Data never deletes audit rows.
 
+## Database design documents
+
+The database design is in the `database/` folder. It is generated from the two schema files, so it matches them.
+
+- [ERD with data dictionary](database/ERD.md): Mermaid diagram (GitHub draws it), every column and key, cardinality in plain words, CHECK rules, indexes.
+- ERD picture: [SVG](database/OccuAid_ERD.svg) and [PNG](database/OccuAid_ERD.png). Editable in draw.io: [OccuAid_ERD.drawio](database/OccuAid_ERD.drawio), or copy [OccuAid_ERD_paste.xml](database/OccuAid_ERD_paste.xml) and paste it onto a draw.io canvas.
+- [CRUD reference](database/CRUD.md): role by table matrix, and for each operation the route, allowed roles, exact SQL, locking and the constraints that protect it.
+- Word version of both: `OccuAid_ERD_and_CRUD.docx`.
+
+Rebuild after a schema change: `python3 tools/build_erd.py` (diagram files and generated tables, with a consistency check), then `python3 tools/build_word_docs.py`. The PNG is rendered from the SVG with a browser.
+
 ## Database design notes
 
 - **Indexes.** `ix_patients_identity (birth_date, last_name, first_name)` serves the duplicate check, which is `WHERE birth_date = ?` followed by a case-insensitive, trimmed name comparison in PHP (the contact number is not part of matching). It replaces `ix_patients_lookup`, which led with a column the query no longer uses. Both schemas have the same secondary indexes: `ix_sessions_user`, `ix_sessions_expires`, `ix_login_attempts_user`, `ix_rooms_type`, `ix_patients_identity`, `ix_admissions_patient`, `ix_admissions_status`, `ix_placements_admission`, `ix_placements_bed`, `ix_placements_room` and `ix_audit_log_created`. MySQL also creates indexes for foreign keys by itself (for example on `created_by`). SQLite does not, and those two small tables do not need them.

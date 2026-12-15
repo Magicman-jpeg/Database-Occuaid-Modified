@@ -168,6 +168,8 @@ Five wrong sign-ins on one account lock it for 30 seconds. A countdown shows and
 
 Both buttons are hidden when the system is not in demo mode.
 
+**Database design documents.** The ERD (diagram and data dictionary) and the CRUD reference are in the `database/` folder and in `OccuAid_ERD_and_CRUD.docx`.
+
 ## 9. Troubleshooting
 
 | Problem | What to do |

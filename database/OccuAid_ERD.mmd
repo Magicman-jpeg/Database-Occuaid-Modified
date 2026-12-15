@@ -1,0 +1,100 @@
+erDiagram
+    users ||--o{ sessions : "user_id"
+    room_types ||--o{ rooms : "room_type_id"
+    rooms ||--o{ beds : "room_id"
+    patients ||--o{ admissions : "patient_id"
+    users ||--o{ admissions : "created_by"
+    admissions ||--o{ placements : "admission_id"
+    beds |o--o{ placements : "bed_id"
+    rooms |o--o{ placements : "room_id"
+    users ||--o{ placements : "created_by"
+    users |o--o{ audit_log : "user_id"
+
+    users {
+        INT_UNSIGNED id PK
+        VARCHAR(50) username UK
+        VARCHAR(120) email UK
+        VARCHAR(255) password_hash
+        VARCHAR(100) full_name
+        ENUM role
+        TINYINT(1) is_active
+        DATETIME created_at
+    }
+    sessions {
+        CHAR(64) token_hash PK
+        INT_UNSIGNED user_id FK
+        DATETIME created_at
+        DATETIME expires_at
+    }
+    login_attempts {
+        INT_UNSIGNED id PK
+        VARCHAR(120) username
+        DATETIME attempted_at
+    }
+    room_types {
+        INT_UNSIGNED id PK
+        VARCHAR(60) name UK
+        ENUM category
+        ENUM ward_kind "NULL"
+        TINYINT_UNSIGNED default_beds
+        VARCHAR(255) default_amenities
+        TINYINT(1) is_isolation_unit
+    }
+    rooms {
+        INT_UNSIGNED id PK
+        VARCHAR(20) room_number
+        VARCHAR(20) room_number_key UK "generated"
+        INT_UNSIGNED room_type_id FK
+        TINYINT_UNSIGNED bed_capacity
+        VARCHAR(255) amenities
+        TINYINT(1) is_maintenance
+        TINYINT(1) is_active
+        DATETIME created_at
+    }
+    beds {
+        INT_UNSIGNED id PK, UK
+        INT_UNSIGNED room_id FK, UK
+        TINYINT_UNSIGNED bed_number UK
+    }
+    patients {
+        INT_UNSIGNED id PK
+        VARCHAR(60) first_name
+        VARCHAR(60) last_name
+        DATE birth_date
+        ENUM sex
+        VARCHAR(20) contact_number
+        TINYINT(1) is_contagious
+        TINYINT(1) is_critical
+        DATETIME created_at
+    }
+    admissions {
+        INT_UNSIGNED id PK
+        INT_UNSIGNED patient_id FK
+        DATETIME admitted_at
+        ENUM status
+        DATETIME discharged_at "NULL"
+        INT_UNSIGNED created_by FK
+        INT_UNSIGNED open_patient_id UK "generated"
+    }
+    placements {
+        INT_UNSIGNED id PK
+        INT_UNSIGNED admission_id FK
+        INT_UNSIGNED bed_id FK "NULL"
+        INT_UNSIGNED room_id FK "NULL"
+        ENUM status
+        DATETIME placed_at
+        DATETIME ended_at "NULL"
+        INT_UNSIGNED created_by FK
+        TINYINT(1) is_contagious "NULL"
+        TINYINT(1) is_critical "NULL"
+        INT_UNSIGNED active_bed_id UK "generated"
+        INT_UNSIGNED open_admission_id UK "generated"
+    }
+    audit_log {
+        INT_UNSIGNED id PK
+        VARCHAR(60) action
+        INT_UNSIGNED user_id FK "NULL"
+        VARCHAR(60) username
+        VARCHAR(255) detail "NULL"
+        DATETIME created_at
+    }
