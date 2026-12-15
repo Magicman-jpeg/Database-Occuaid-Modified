@@ -782,6 +782,52 @@ def build_drawio(my):
             '<root><mxCell id="0"/><mxCell id="1" parent="0"/>%s</root></mxGraphModel></diagram></mxfile>\n' % (width, height, width, height, "".join(cells)))
 
 
+# ------------------------------------------------------------------ draw.io SQL import
+
+SQL_TYPES = {"INT", "TINYINT", "DATE", "DATETIME"}
+SQL_FORBIDDEN = ["ENGINE", "CHARSET", "COLLATE", "CHECK", "GENERATED", "AUTO_INCREMENT", "UNSIGNED", "DEFAULT",
+                 "KEY", "UNIQUE", "CONSTRAINT", "FOREIGN", "REFERENCES", "ENUM", "IF NOT EXISTS", "--", "/*", "`"]
+
+
+def drawio_sql_type(t):
+    """Plain type for draw.io's SQL import: no UNSIGNED, no display width, ENUM as VARCHAR(20)."""
+    if t.startswith("ENUM"):
+        return "VARCHAR(20)"
+    t = t.replace(" UNSIGNED", "")
+    return re.sub(r"^TINYINT\(\d+\)$", "TINYINT", t)
+
+
+def gen_drawio_sql(my):
+    out = []
+    for n in TABLE_ORDER:
+        t = my[n]
+        lines = []
+        for c in t["cols"]:
+            lines.append("  %s %s%s" % (c["name"], drawio_sql_type(c["type"]), "" if c["null"] else " NOT NULL"))
+        lines.append("  PRIMARY KEY (%s)" % ", ".join(t["pk"]))
+        out.append("CREATE TABLE %s (\n%s\n);\n" % (n, ",\n".join(lines)))
+    return "\n".join(out)
+
+
+def parse_drawio_sql(text):
+    """A tiny parser like draw.io's: statements split on ';', CREATE TABLE name ( ... ), one 'name TYPE' per column line."""
+    tables = {}
+    for stmt in [s.strip() for s in text.split(";") if s.strip()]:
+        m = re.match(r"^CREATE TABLE (\w+) \(\n(.*)\n\)$", stmt, re.S)
+        assert m, "not a plain CREATE TABLE statement: " + stmt[:60]
+        cols = []
+        for line in m.group(2).split("\n"):
+            line = line.strip().rstrip(",")
+            if line.startswith("PRIMARY KEY ("):
+                assert re.match(r"^PRIMARY KEY \(\w+(, \w+)*\)$", line), line
+                continue
+            mc = re.match(r"^(\w+) (INT|TINYINT|DATE|DATETIME|VARCHAR\(\d+\)|CHAR\(\d+\))( NOT NULL)?$", line)
+            assert mc, "column line draw.io may not read: " + line
+            cols.append(mc.group(1))
+        tables[m.group(1)] = cols
+    return tables
+
+
 # ------------------------------------------------------------------ checks
 
 
@@ -833,6 +879,18 @@ def run_checks():
             assert "| `%s` |" % c["name"] in erd.split("### `%s`" % n)[1].split("### `")[0], "%s.%s missing in the dictionary" % (n, c["name"])
             assert c["name"] in svg_cols, "%s.%s missing in the SVG" % (n, c["name"])
             assert any(v.split(" : ")[0].split()[-1].rstrip("?") == c["name"] for v in drawio_values if " : " in v), "%s.%s missing in draw.io" % (n, c["name"])
+    sqltxt = read(os.path.join(DB_DIR, "OccuAid_ERD_drawio.sql"))
+    assert sqltxt == gen_drawio_sql(my), "OccuAid_ERD_drawio.sql is out of date: run python3 tools/build_erd.py"
+    parsed = parse_drawio_sql(sqltxt)
+    assert list(parsed) == TABLE_ORDER, "draw.io SQL tables differ from the schema"
+    for n in TABLE_ORDER:
+        assert parsed[n] == [c["name"] for c in my[n]["cols"]], "draw.io SQL columns differ from the schema in " + n
+    bare = sqltxt.replace("PRIMARY KEY", "PRIMARY")
+    for w in SQL_FORBIDDEN:
+        assert w not in bare, "draw.io SQL contains excluded text: " + w
+    pasted = read(os.path.join(DB_DIR, "OccuAid_ERD_paste.xml"))
+    assert pasted.startswith("<mxGraphModel ") and pasted.endswith("</mxGraphModel>\n") and pasted.count("\n") == 1, "paste file must be one bare mxGraphModel line"
+    assert ET.fromstring(pasted.encode("utf-8")).tag == "mxGraphModel"
     ncols = sum(len(my[n]["cols"]) for n in TABLE_ORDER)
     assert len(list(root.iter(ns + "g"))) > 0
     rels = [g for g in root.iter(ns + "g") if g.get("class") == "rel"]
@@ -881,8 +939,10 @@ def main():
     mer = re.search(r"```mermaid\n(.*?)```", region_text("mermaid", my, lite), re.S).group(1)
     with open(os.path.join(DB_DIR, "OccuAid_ERD.mmd"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(mer)  # for draw.io Arrange > Insert > Mermaid
+    with open(os.path.join(DB_DIR, "OccuAid_ERD_drawio.sql"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(gen_drawio_sql(my))  # for draw.io Arrange > Insert > Advanced > SQL
     write_erd_md(my, lite)
-    print("wrote database/OccuAid_ERD.svg, database/OccuAid_ERD.drawio and the generated parts of database/ERD.md")
+    print("wrote database/OccuAid_ERD.svg, database/OccuAid_ERD.drawio, OccuAid_ERD_paste.xml, OccuAid_ERD.mmd, OccuAid_ERD_drawio.sql and the generated parts of database/ERD.md")
     run_checks()
 
 

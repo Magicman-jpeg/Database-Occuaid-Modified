@@ -207,7 +207,11 @@ Patient actions (register, assign, move, discharge) are not logged: they already
 The database design is in the `database/` folder. It is generated from the two schema files, so it matches them.
 
 - [ERD with data dictionary](database/ERD.md): Mermaid diagram (GitHub draws it), every column and key, cardinality in plain words, CHECK rules, indexes.
-- ERD picture: [SVG](database/OccuAid_ERD.svg) and [PNG](database/OccuAid_ERD.png). Editable in draw.io: [OccuAid_ERD.drawio](database/OccuAid_ERD.drawio), or copy [OccuAid_ERD_paste.xml](database/OccuAid_ERD_paste.xml) and paste it onto a draw.io canvas.
+- ERD picture: [SVG](database/OccuAid_ERD.svg) and [PNG](database/OccuAid_ERD.png). Editable in draw.io: [OccuAid_ERD.drawio](database/OccuAid_ERD.drawio).
+- Copy into draw.io (details in [ERD.md](database/ERD.md#copy-into-drawio)), best first:
+  1. Fully drawn with connectors: open [OccuAid_ERD_paste.xml](https://github.com/Magicman-jpeg/Database-Occuaid-Modified/blob/main/database/OccuAid_ERD_paste.xml), click Raw ([raw link](https://raw.githubusercontent.com/Magicman-jpeg/Database-Occuaid-Modified/main/database/OccuAid_ERD_paste.xml)), select all, copy, click the empty draw.io canvas and press Ctrl+V.
+  2. Entity boxes from SQL: copy [OccuAid_ERD_drawio.sql](https://github.com/Magicman-jpeg/Database-Occuaid-Modified/blob/main/database/OccuAid_ERD_drawio.sql), then Arrange > Insert > Advanced > SQL, paste, Insert, and draw the connectors from the relationship list in ERD.md.
+  3. Mermaid: copy [OccuAid_ERD.mmd](https://github.com/Magicman-jpeg/Database-Occuaid-Modified/blob/main/database/OccuAid_ERD.mmd), then Arrange > Insert > Mermaid, paste. It becomes one shape.
 - [CRUD reference](database/CRUD.md): role by table matrix, and for each operation the route, allowed roles, exact SQL, locking and the constraints that protect it.
 - Word version of both: `OccuAid_ERD_and_CRUD.docx`.
 
