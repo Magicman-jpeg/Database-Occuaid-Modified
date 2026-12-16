@@ -129,6 +129,39 @@ PASS  old, migrated: an AWAITING_PLACEMENT row with NULL bed and room is accepte
 PASS  old, migrated: assigning that row to a matching bed and room is accepted
 
 All schema checks passed
+PASS  fresh: users has the staff columns
+PASS  fresh: audit_log has the new columns and keeps action
+PASS  fresh: three accounts with @occuaid-hospital.ph emails and EMP-2026-000N ids
+PASS  fresh: the supervisor has a 7-digit PRC license and an expiry in the future
+PASS  fresh: seeded accounts are active
+PASS  fresh: employee_id is unique
+PASS  fresh: badge_rfid_uid is unique when set but may be NULL on many rows
+PASS  fresh: status only accepts active or pending
+PASS  fresh: two_factor_enabled only accepts 0 or 1
+PASS  main before this change: second bootstrap changes nothing (idempotent)
+PASS  main before this change: columns added
+PASS  main before this change: no user or audit row lost, the seed did not run over existing users
+PASS  main before this change: seeded emails move to @occuaid-hospital.ph and usernames are kept
+PASS  main before this change: employee IDs EMP-2026-0001..0003 in order
+PASS  main before this change: supervisor PRC is 7 digits with a future expiry
+PASS  main before this change: passwords are untouched
+PASS  main before this change: existing accounts are active, the custom account is left alone
+PASS  main before this change: the hospital_admin label still migrates to Administrative Officer
+PASS  main before this change: old audit rows are back-filled with action_type, actor_role and employee_id
+PASS  main before this change: occuaid_audit fills actor_role and employee_id from the account
+PASS  pre-review schema: second bootstrap changes nothing (idempotent)
+PASS  pre-review schema: columns added
+PASS  pre-review schema: no user or audit row lost, the seed did not run over existing users
+PASS  pre-review schema: seeded emails move to @occuaid-hospital.ph and usernames are kept
+PASS  pre-review schema: employee IDs EMP-2026-0001..0003 in order
+PASS  pre-review schema: supervisor PRC is 7 digits with a future expiry
+PASS  pre-review schema: passwords are untouched
+PASS  pre-review schema: existing accounts are active, the custom account is left alone
+PASS  pre-review schema: the hospital_admin label still migrates to Administrative Officer
+PASS  pre-review schema: old audit rows are back-filled with action_type, actor_role and employee_id
+PASS  pre-review schema: occuaid_audit fills actor_role and employee_id from the account
+
+All staff migration checks passed
 --- tests/rbac.test.mjs
 PASS  GET /api/health is public
 PASS  wrong password: 401 generic message
@@ -812,7 +845,7 @@ PASS  remove: the result is deactivated
 PASS  a duplicate room number (409) writes no audit row
 PASS  an invalid room (422) writes no audit row
 PASS  renaming a removed room (409) writes no audit row
-PASS  the PHP rows match the store and shared wording exactly
+PASS  the PHP room rows match the store and shared wording exactly
 PASS  no patient name or password appears in the audit log
 PASS  admin reads the audit log, newest first
 PASS  limit is honoured
@@ -822,6 +855,138 @@ PASS  reset succeeds
 PASS  reset keeps all earlier audit rows unchanged and adds exactly one
 
 49 passed, 0 failed (SQLite)
+--- tests/staff.test.mjs
+PASS  PHP: register refuses an empty body (422 on employee_id)
+PASS  PHP: register refuses employee id without the EMP-YYYY-NNNN shape (422 on employee_id)
+PASS  PHP: register refuses employee id with letters in the number (422 on employee_id)
+PASS  PHP: register refuses a personal email domain (422 on email)
+PASS  PHP: register refuses a look-alike email domain (422 on email)
+PASS  PHP: register refuses no email (422 on email)
+PASS  PHP: register refuses a password shorter than 10 (422 on password)
+PASS  PHP: register refuses a password without a symbol (422 on password)
+PASS  PHP: register refuses a password without an upper case letter (422 on password)
+PASS  PHP: register refuses a password without a digit (422 on password)
+PASS  PHP: register refuses a username that is too short (422 on username)
+PASS  PHP: register refuses a username with spaces (422 on username)
+PASS  PHP: register refuses an unknown role (422 on role)
+PASS  PHP: register refuses a name with digits (422 on full_name)
+PASS  PHP: register refuses a Supervisor Nurse without a PRC license (422 on prc_license_no)
+PASS  PHP: register refuses a Supervisor Nurse with a 6-digit PRC license (422 on prc_license_no)
+PASS  PHP: register refuses a Supervisor Nurse with an 8-digit PRC license (422 on prc_license_no)
+PASS  PHP: register refuses a PRC license with letters (422 on prc_license_no)
+PASS  PHP: register refuses a Supervisor Nurse without an expiry date (422 on prc_expiry_date)
+PASS  PHP: register refuses an expired PRC license (422 on prc_expiry_date)
+PASS  PHP: register refuses an impossible expiry date (422 on prc_expiry_date)
+PASS  PHP: register refuses an expiry date in the wrong format (422 on prc_expiry_date)
+PASS  PHP: register refuses a PRC license on another role without an expiry (422 on prc_expiry_date)
+PASS  PHP: register refuses no government ID type (422 on gov_id_type)
+PASS  PHP: register refuses an unknown government ID type (422 on gov_id_type)
+PASS  PHP: register refuses a PhilHealth number of 11 digits (422 on gov_id_number)
+PASS  PHP: register refuses a PhilHealth number with letters (422 on gov_id_number)
+PASS  PHP: register refuses an SSS number of 9 digits (422 on gov_id_number)
+PASS  PHP: register refuses a Pag-IBIG number of 11 digits (422 on gov_id_number)
+PASS  PHP: register refuses a TIN of 10 digits (422 on gov_id_number)
+PASS  PHP: register refuses a Passport number that is too short (422 on gov_id_number)
+PASS  PHP: register refuses a National ID with symbols (422 on gov_id_number)
+PASS  PHP: register refuses a Driver's License number that is too long (422 on gov_id_number)
+PASS  PHP: register refuses no government ID number (422 on gov_id_number)
+PASS  PHP: register refuses a badge UID that is not hex (422 on badge_rfid_uid)
+PASS  PHP: refused registrations created no account
+PASS  PHP: register accepts a TIN of 9 digits
+PASS  PHP: register accepts a hyphenated SSS number
+PASS  PHP: a Supervisor Nurse with a 7-digit PRC license and a future expiry is accepted
+PASS  PHP: the response is the fixed message, status pending, and has no password or hash
+PASS  PHP: register refuses a duplicate username (409 on username)
+PASS  PHP: register refuses a duplicate username of a seeded account (409 on username)
+PASS  PHP: register refuses a duplicate email in another case (409 on email)
+PASS  PHP: register refuses a duplicate email of a seeded account (409 on email)
+PASS  PHP: register refuses a duplicate employee id (409 on employee_id)
+PASS  PHP: register refuses a duplicate employee id of a seeded account (409 on employee_id)
+PASS  PHP: a badge UID is normalised and accepted
+PASS  PHP: register refuses a duplicate badge UID (409 on badge_rfid_uid)
+PASS  PHP: admitting staff cannot list staff (403)
+PASS  PHP: supervisor nurse cannot list staff (403)
+PASS  PHP: an anonymous caller cannot list staff (401)
+PASS  PHP: the list shows pending registrations first
+PASS  PHP: the pending row has no password material and the gov ID is masked to its last 4
+PASS  PHP: the full government ID never appears in the staff list
+PASS  PHP: two-factor is kept as a stored flag
+PASS  PHP: the list can be filtered to pending
+PASS  PHP: admitting staff cannot approve or reject
+PASS  PHP: supervisor nurse cannot approve or reject
+PASS  PHP: an anonymous caller cannot approve or reject
+PASS  PHP: after those refusals the account is still pending
+PASS  PHP: a pending account gets the same generic 401 as a wrong password
+PASS  PHP: and by email too
+PASS  PHP: a pending account has no session
+PASS  PHP: the fifth attempt on a pending account hits the sign-in lock (429)
+PASS  PHP: and the lock also holds the right password
+PASS  PHP: the account to approve cannot sign in yet
+PASS  PHP: approve: 200 and the account is active
+PASS  PHP: approve: exactly one APPROVE_STAFF audit row naming the employee id
+PASS  PHP: approved account signs in with its own password
+PASS  PHP: the approved admitting account can read the audit log (every role can)
+PASS  PHP: approving twice is refused (409) and writes no audit row
+PASS  PHP: rejecting an active account is refused (409) and writes no audit row
+PASS  PHP: approve of an unknown id is 404
+PASS  PHP: approve of a bad id is 400
+PASS  PHP: reject: 200 and the account is gone from the list
+PASS  PHP: reject: exactly one REJECT_STAFF audit row
+PASS  PHP: a rejected account cannot sign in
+PASS  PHP: a rejected applicant can register again with the same details
+PASS  PHP: the first REGISTER_STAFF row of a rejected applicant still shows employee id and role
+PASS  PHP: REGISTER_STAFF row: one row, the applicant as actor, masked gov ID, no full number or password
+PASS  PHP: Quick Tap resolves a demo badge to a username
+PASS  PHP: Quick Tap accepts separators and any case
+PASS  PHP: Quick Tap never signs anyone in
+PASS  PHP: Quick Tap: an unknown badge is 404
+PASS  PHP: Quick Tap: a malformed badge is 404
+PASS  PHP: Quick Tap: a pending account badge is not resolved
+PASS  PHP: Quick Tap: it resolves once the account is approved
+PASS  PHP: GET /api/audit-log: admitting staff 200 (every role can read it)
+PASS  PHP: GET /api/audit-log: anonymous 401
+PASS  PHP: GET /api/audit-log: supervisor nurse 200
+PASS  PHP: GET /api/audit-log: administrative officer 200
+PASS  PHP: GET /api/admin/audit-log still works for the administrator and stays closed to the nurse
+PASS  PHP: audit rows carry the documented fields and a display id AUD-000123
+PASS  PHP: audit rows are newest first with Asia/Manila style timestamps
+PASS  PHP: the default limit is 50 and the maximum 200
+PASS  PHP: filter action_type
+PASS  PHP: filter actor_role
+PASS  PHP: filter q finds by employee id
+PASS  PHP: filter q treats % as text, not a wildcard
+PASS  PHP: filter since_id returns only newer rows
+PASS  PHP: every actor of a sign-in row has the account employee id
+PASS  PHP: there is no route that writes, edits or deletes an audit row
+PASS  PHP: and the log is unchanged by those attempts
+PASS  PHP: LOGIN: one row naming the account and the employee id
+PASS  PHP: failed sign-in: no audit row (decision: failed attempts are not logged, so anyone cannot fill the log; the lockout counter records them)
+PASS  PHP: LOGOUT: one row
+PASS  PHP: a refused registration of a patient writes no row
+PASS  PHP: ADMIT_PATIENT: one row with the patient code and no name
+PASS  PHP: the admitted patient row is attributed to admitting staff
+PASS  PHP: a refused assignment writes no row
+PASS  PHP: ASSIGN_ROOM: one row with patient code, room and bed number
+PASS  PHP: MOVE_PATIENT: one row naming both rooms
+PASS  PHP: discharge by admitting staff is refused and writes no row
+PASS  PHP: DISCHARGE: one row with the patient code and the room
+PASS  PHP: a second discharge (409) writes no row
+PASS  PHP: ROOM_ADD: one row
+PASS  PHP: ROOM_MAINTENANCE: one row
+PASS  PHP: ROOM_UPDATE (amenities): one row
+PASS  PHP: ROOM_UPDATE (rename): one row
+PASS  PHP: ROOM_REMOVE: one row
+PASS  PHP: a room action by the wrong role writes no row
+PASS  PHP: no audit detail holds a patient name or a full government ID
+PASS  PHP: Reset Demo Data writes exactly one RESET_DEMO row
+PASS  PHP: Reset Demo Data keeps every staff account
+PASS  PHP: Reset Demo Data keeps the audit log (and only adds to it)
+PASS  PHP: Load Simulated Data writes exactly one LOAD_SAMPLE summary row, not one per patient
+PASS  PHP: registration is rate limited (429 with retry_after_seconds)
+PASS  PHP: and an invalid body is still a 429 while the budget is spent (checked first)
+PASS  PHP: Quick Tap is refused outside a demo environment (403)
+
+129 passed, 0 failed (SQLite)
 ALL SUITES PASSED (SQLite)
 --- node tests/store.test.mjs
 PASS  health is public
@@ -1433,8 +1598,155 @@ PASS  audit: each row names admin and has an Asia/Manila time
 PASS  audit: no patient data in the rows
 PASS  audit: GET /api/admin/audit-log returns the newest entries first
 PASS  audit: the nurse and admitting staff cannot read it
+PASS  store: register refuses an empty body (422 on employee_id)
+PASS  store: register refuses employee id without the EMP-YYYY-NNNN shape (422 on employee_id)
+PASS  store: register refuses employee id with letters in the number (422 on employee_id)
+PASS  store: register refuses a personal email domain (422 on email)
+PASS  store: register refuses a look-alike email domain (422 on email)
+PASS  store: register refuses no email (422 on email)
+PASS  store: register refuses a password shorter than 10 (422 on password)
+PASS  store: register refuses a password without a symbol (422 on password)
+PASS  store: register refuses a password without an upper case letter (422 on password)
+PASS  store: register refuses a password without a digit (422 on password)
+PASS  store: register refuses a username that is too short (422 on username)
+PASS  store: register refuses a username with spaces (422 on username)
+PASS  store: register refuses an unknown role (422 on role)
+PASS  store: register refuses a name with digits (422 on full_name)
+PASS  store: register refuses a Supervisor Nurse without a PRC license (422 on prc_license_no)
+PASS  store: register refuses a Supervisor Nurse with a 6-digit PRC license (422 on prc_license_no)
+PASS  store: register refuses a Supervisor Nurse with an 8-digit PRC license (422 on prc_license_no)
+PASS  store: register refuses a PRC license with letters (422 on prc_license_no)
+PASS  store: register refuses a Supervisor Nurse without an expiry date (422 on prc_expiry_date)
+PASS  store: register refuses an expired PRC license (422 on prc_expiry_date)
+PASS  store: register refuses an impossible expiry date (422 on prc_expiry_date)
+PASS  store: register refuses an expiry date in the wrong format (422 on prc_expiry_date)
+PASS  store: register refuses a PRC license on another role without an expiry (422 on prc_expiry_date)
+PASS  store: register refuses no government ID type (422 on gov_id_type)
+PASS  store: register refuses an unknown government ID type (422 on gov_id_type)
+PASS  store: register refuses a PhilHealth number of 11 digits (422 on gov_id_number)
+PASS  store: register refuses a PhilHealth number with letters (422 on gov_id_number)
+PASS  store: register refuses an SSS number of 9 digits (422 on gov_id_number)
+PASS  store: register refuses a Pag-IBIG number of 11 digits (422 on gov_id_number)
+PASS  store: register refuses a TIN of 10 digits (422 on gov_id_number)
+PASS  store: register refuses a Passport number that is too short (422 on gov_id_number)
+PASS  store: register refuses a National ID with symbols (422 on gov_id_number)
+PASS  store: register refuses a Driver's License number that is too long (422 on gov_id_number)
+PASS  store: register refuses no government ID number (422 on gov_id_number)
+PASS  store: register refuses a badge UID that is not hex (422 on badge_rfid_uid)
+PASS  store: refused registrations created no account
+PASS  store: register accepts a TIN of 9 digits
+PASS  store: register accepts a hyphenated SSS number
+PASS  store: a Supervisor Nurse with a 7-digit PRC license and a future expiry is accepted
+PASS  store: the response is the fixed message, status pending, and has no password or hash
+PASS  store: register refuses a duplicate username (409 on username)
+PASS  store: register refuses a duplicate username of a seeded account (409 on username)
+PASS  store: register refuses a duplicate email in another case (409 on email)
+PASS  store: register refuses a duplicate email of a seeded account (409 on email)
+PASS  store: register refuses a duplicate employee id (409 on employee_id)
+PASS  store: register refuses a duplicate employee id of a seeded account (409 on employee_id)
+PASS  store: a badge UID is normalised and accepted
+PASS  store: register refuses a duplicate badge UID (409 on badge_rfid_uid)
+PASS  store: admitting staff cannot list staff (403)
+PASS  store: supervisor nurse cannot list staff (403)
+PASS  store: an anonymous caller cannot list staff (401)
+PASS  store: the list shows pending registrations first
+PASS  store: the pending row has no password material and the gov ID is masked to its last 4
+PASS  store: the full government ID never appears in the staff list
+PASS  store: two-factor is kept as a stored flag
+PASS  store: the list can be filtered to pending
+PASS  store: admitting staff cannot approve or reject
+PASS  store: supervisor nurse cannot approve or reject
+PASS  store: an anonymous caller cannot approve or reject
+PASS  store: after those refusals the account is still pending
+PASS  store: a pending account gets the same generic 401 as a wrong password
+PASS  store: and by email too
+PASS  store: a pending account has no session
+PASS  store: the fifth attempt on a pending account hits the sign-in lock (429)
+PASS  store: and the lock also holds the right password
+PASS  store: the account to approve cannot sign in yet
+PASS  store: approve: 200 and the account is active
+PASS  store: approve: exactly one APPROVE_STAFF audit row naming the employee id
+PASS  store: approved account signs in with its own password
+PASS  store: the approved admitting account can read the audit log (every role can)
+PASS  store: approving twice is refused (409) and writes no audit row
+PASS  store: rejecting an active account is refused (409) and writes no audit row
+PASS  store: approve of an unknown id is 404
+PASS  store: approve of a bad id is 400
+PASS  store: reject: 200 and the account is gone from the list
+PASS  store: reject: exactly one REJECT_STAFF audit row
+PASS  store: a rejected account cannot sign in
+PASS  store: a rejected applicant can register again with the same details
+PASS  store: the first REGISTER_STAFF row of a rejected applicant still shows employee id and role
+PASS  store: REGISTER_STAFF row: one row, the applicant as actor, masked gov ID, no full number or password
+PASS  store: Quick Tap resolves a demo badge to a username
+PASS  store: Quick Tap accepts separators and any case
+PASS  store: Quick Tap never signs anyone in
+PASS  store: Quick Tap: an unknown badge is 404
+PASS  store: Quick Tap: a malformed badge is 404
+PASS  store: Quick Tap: a pending account badge is not resolved
+PASS  store: Quick Tap: it resolves once the account is approved
+PASS  store: GET /api/audit-log: admitting staff 200 (every role can read it)
+PASS  store: GET /api/audit-log: anonymous 401
+PASS  store: GET /api/audit-log: supervisor nurse 200
+PASS  store: GET /api/audit-log: administrative officer 200
+PASS  store: GET /api/admin/audit-log still works for the administrator and stays closed to the nurse
+PASS  store: audit rows carry the documented fields and a display id AUD-000123
+PASS  store: audit rows are newest first with Asia/Manila style timestamps
+PASS  store: the default limit is 50 and the maximum 200
+PASS  store: filter action_type
+PASS  store: filter actor_role
+PASS  store: filter q finds by employee id
+PASS  store: filter q treats % as text, not a wildcard
+PASS  store: filter since_id returns only newer rows
+PASS  store: every actor of a sign-in row has the account employee id
+PASS  store: there is no route that writes, edits or deletes an audit row
+PASS  store: and the log is unchanged by those attempts
+PASS  store: LOGIN: one row naming the account and the employee id
+PASS  store: failed sign-in: no audit row (decision: failed attempts are not logged, so anyone cannot fill the log; the lockout counter records them)
+PASS  store: LOGOUT: one row
+PASS  store: a refused registration of a patient writes no row
+PASS  store: ADMIT_PATIENT: one row with the patient code and no name
+PASS  store: the admitted patient row is attributed to admitting staff
+PASS  store: a refused assignment writes no row
+PASS  store: ASSIGN_ROOM: one row with patient code, room and bed number
+PASS  store: MOVE_PATIENT: one row naming both rooms
+PASS  store: discharge by admitting staff is refused and writes no row
+PASS  store: DISCHARGE: one row with the patient code and the room
+PASS  store: a second discharge (409) writes no row
+PASS  store: ROOM_ADD: one row
+PASS  store: ROOM_MAINTENANCE: one row
+PASS  store: ROOM_UPDATE (amenities): one row
+PASS  store: ROOM_UPDATE (rename): one row
+PASS  store: ROOM_REMOVE: one row
+PASS  store: a room action by the wrong role writes no row
+PASS  store: no audit detail holds a patient name or a full government ID
+PASS  store: Reset Demo Data writes exactly one RESET_DEMO row
+PASS  store: Reset Demo Data keeps every staff account
+PASS  store: Reset Demo Data keeps the audit log (and only adds to it)
+PASS  store: Load Simulated Data writes exactly one LOAD_SAMPLE summary row, not one per patient
+PASS  store: registration is rate limited (429 with retry_after_seconds)
+PASS  store: and an invalid body is still a 429 while the budget is spent (checked first)
+PASS  store: Quick Tap is refused outside a demo environment (403)
+PASS  store: the retention cap is 2000 entries
+PASS  store: after 2,000+ events the log holds exactly the newest 2000 rows
+PASS  store: audit ids stay strictly increasing and the newest row is kept
+PASS  store: the full state is under 700 KB with 2000 audit rows
+INFO  state size with 2000 audit rows: 379616 bytes (cap 716800)
+PASS  store: the read route still returns 200 rows, newest first
+PASS  store: 2000 rows of maximum-length text are trimmed by the byte limit and the state stays under 700 KB
+PASS  migrate: seeded emails move to @occuaid-hospital.ph and usernames are kept
+PASS  migrate: employee IDs EMP-2026-0001..0003
+PASS  migrate: supervisor gets a 7-digit PRC license and a future expiry
+PASS  migrate: accounts are active and passwords still work (login above succeeded)
+PASS  migrate: old audit rows get action_type, actor role and employee id
+PASS  migrate: new rows continue after the old ids
+PASS  migrate: running it again changes nothing
+PASS  migrate: the old @occuaid.local email no longer signs in, the username does
+PASS  retention: the log stays at the cap after a sign-in/out loop
+PASS  retention: an earlier ROOM_ADD row survives the sign-in/out loop
+PASS  retention: the newest rows are the sign-in/out rows
 
-609 passed, 0 failed (in-browser store)
+755 passed, 0 failed (in-browser store)
 --- node tests/shared.test.mjs
 PASS  health unconfigured: ok, not shared, no storage
 PASS  health sends no-store
@@ -1447,7 +1759,21 @@ PASS  health pings Redis once
 PASS  health configured with UPSTASH_REDIS_REST_*
 PASS  data works with UPSTASH_REDIS_REST_* names
 PASS  health body leaks no token
+shared storage error: Error: redis_http_401
+    at post (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:125:41)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async Object.command (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:130:20)
+    at async load (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:410:17)
+    at async attempt (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:479:20)
+    at async handler (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:576:19)
 PASS  bad Redis token answers 503 shared_storage_unavailable without the token
+shared storage error: Error: redis_unreachable
+    at post (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:121:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async Object.command (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:130:20)
+    at async load (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:410:17)
+    at async attempt (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:479:20)
+    at async handler (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:576:19)
 PASS  unreachable Redis answers 503
 PASS  prefixed STORAGE_KV_REST_API_* is detected
 PASS  prefixed UPSTASH_REDIS_REST pair is detected
@@ -1470,6 +1796,14 @@ PASS  TCP health: redis-tcp, source REDIS_URL, reachable
 PASS  TCP health does not leak the password
 PASS  TCP client used no REST requests
 PASS  TCP wrong password: reachable false, redis_auth_failed
+shared storage error: Error: redis_auth_failed
+    at Socket.onData (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:233:58)
+    at Socket.emit (node:events:519:28)
+    at addChunk (node:internal/streams/readable:561:12)
+    at readableAddChunkPushByteMode (node:internal/streams/readable:512:3)
+    at Readable.push (node:internal/streams/readable:392:5)
+    at TCP.onStreamRead (node:internal/stream_base_commons:189:23)
+    at TCP.callbackTrampoline (node:internal/async_hooks:130:17)
 PASS  TCP wrong password: data route is 503 shared_storage_unavailable
 PASS  TCP login succeeds
 PASS  TCP cookie works on a second instance
@@ -1558,6 +1892,12 @@ PASS  error and data responses never include the Redis token
 PASS  fake pipeline is non-atomic (old two-GET read is torn)
 PASS  request still succeeds while writers interleave
 PASS  state and version are read in one atomic EVAL, never two GETs
+shared storage error: Error: redis_http_400
+    at post (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:125:41)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async Object.command (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:130:20)
+    at async attempt (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:517:7)
+    at async handler (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:576:19)
 PASS  failed session write returns 503
 PASS  failed session write commits no state (session is written first)
 PASS  logout succeeds and clears the cookie
@@ -1569,6 +1909,143 @@ PASS  audit: each row names admin and has an Asia/Manila time
 PASS  audit: no patient data in the rows
 PASS  audit: GET /api/admin/audit-log returns the newest entries first
 PASS  audit: the nurse and admitting staff cannot read it
+PASS  shared: register refuses an empty body (422 on employee_id)
+PASS  shared: register refuses employee id without the EMP-YYYY-NNNN shape (422 on employee_id)
+PASS  shared: register refuses employee id with letters in the number (422 on employee_id)
+PASS  shared: register refuses a personal email domain (422 on email)
+PASS  shared: register refuses a look-alike email domain (422 on email)
+PASS  shared: register refuses no email (422 on email)
+PASS  shared: register refuses a password shorter than 10 (422 on password)
+PASS  shared: register refuses a password without a symbol (422 on password)
+PASS  shared: register refuses a password without an upper case letter (422 on password)
+PASS  shared: register refuses a password without a digit (422 on password)
+PASS  shared: register refuses a username that is too short (422 on username)
+PASS  shared: register refuses a username with spaces (422 on username)
+PASS  shared: register refuses an unknown role (422 on role)
+PASS  shared: register refuses a name with digits (422 on full_name)
+PASS  shared: register refuses a Supervisor Nurse without a PRC license (422 on prc_license_no)
+PASS  shared: register refuses a Supervisor Nurse with a 6-digit PRC license (422 on prc_license_no)
+PASS  shared: register refuses a Supervisor Nurse with an 8-digit PRC license (422 on prc_license_no)
+PASS  shared: register refuses a PRC license with letters (422 on prc_license_no)
+PASS  shared: register refuses a Supervisor Nurse without an expiry date (422 on prc_expiry_date)
+PASS  shared: register refuses an expired PRC license (422 on prc_expiry_date)
+PASS  shared: register refuses an impossible expiry date (422 on prc_expiry_date)
+PASS  shared: register refuses an expiry date in the wrong format (422 on prc_expiry_date)
+PASS  shared: register refuses a PRC license on another role without an expiry (422 on prc_expiry_date)
+PASS  shared: register refuses no government ID type (422 on gov_id_type)
+PASS  shared: register refuses an unknown government ID type (422 on gov_id_type)
+PASS  shared: register refuses a PhilHealth number of 11 digits (422 on gov_id_number)
+PASS  shared: register refuses a PhilHealth number with letters (422 on gov_id_number)
+PASS  shared: register refuses an SSS number of 9 digits (422 on gov_id_number)
+PASS  shared: register refuses a Pag-IBIG number of 11 digits (422 on gov_id_number)
+PASS  shared: register refuses a TIN of 10 digits (422 on gov_id_number)
+PASS  shared: register refuses a Passport number that is too short (422 on gov_id_number)
+PASS  shared: register refuses a National ID with symbols (422 on gov_id_number)
+PASS  shared: register refuses a Driver's License number that is too long (422 on gov_id_number)
+PASS  shared: register refuses no government ID number (422 on gov_id_number)
+PASS  shared: register refuses a badge UID that is not hex (422 on badge_rfid_uid)
+PASS  shared: refused registrations created no account
+PASS  shared: register accepts a TIN of 9 digits
+PASS  shared: register accepts a hyphenated SSS number
+PASS  shared: a Supervisor Nurse with a 7-digit PRC license and a future expiry is accepted
+PASS  shared: the response is the fixed message, status pending, and has no password or hash
+PASS  shared: register refuses a duplicate username (409 on username)
+PASS  shared: register refuses a duplicate username of a seeded account (409 on username)
+PASS  shared: register refuses a duplicate email in another case (409 on email)
+PASS  shared: register refuses a duplicate email of a seeded account (409 on email)
+PASS  shared: register refuses a duplicate employee id (409 on employee_id)
+PASS  shared: register refuses a duplicate employee id of a seeded account (409 on employee_id)
+PASS  shared: a badge UID is normalised and accepted
+PASS  shared: register refuses a duplicate badge UID (409 on badge_rfid_uid)
+PASS  shared: admitting staff cannot list staff (403)
+PASS  shared: supervisor nurse cannot list staff (403)
+PASS  shared: an anonymous caller cannot list staff (401)
+PASS  shared: the list shows pending registrations first
+PASS  shared: the pending row has no password material and the gov ID is masked to its last 4
+PASS  shared: the full government ID never appears in the staff list
+PASS  shared: two-factor is kept as a stored flag
+PASS  shared: the list can be filtered to pending
+PASS  shared: admitting staff cannot approve or reject
+PASS  shared: supervisor nurse cannot approve or reject
+PASS  shared: an anonymous caller cannot approve or reject
+PASS  shared: after those refusals the account is still pending
+PASS  shared: a pending account gets the same generic 401 as a wrong password
+PASS  shared: and by email too
+PASS  shared: a pending account has no session
+PASS  shared: the fifth attempt on a pending account hits the sign-in lock (429)
+PASS  shared: and the lock also holds the right password
+PASS  shared: the account to approve cannot sign in yet
+PASS  shared: approve: 200 and the account is active
+PASS  shared: approve: exactly one APPROVE_STAFF audit row naming the employee id
+PASS  shared: approved account signs in with its own password
+PASS  shared: the approved admitting account can read the audit log (every role can)
+PASS  shared: approving twice is refused (409) and writes no audit row
+PASS  shared: rejecting an active account is refused (409) and writes no audit row
+PASS  shared: approve of an unknown id is 404
+PASS  shared: approve of a bad id is 400
+PASS  shared: reject: 200 and the account is gone from the list
+PASS  shared: reject: exactly one REJECT_STAFF audit row
+PASS  shared: a rejected account cannot sign in
+PASS  shared: a rejected applicant can register again with the same details
+PASS  shared: the first REGISTER_STAFF row of a rejected applicant still shows employee id and role
+PASS  shared: REGISTER_STAFF row: one row, the applicant as actor, masked gov ID, no full number or password
+PASS  shared: Quick Tap resolves a demo badge to a username
+PASS  shared: Quick Tap accepts separators and any case
+PASS  shared: Quick Tap never signs anyone in
+PASS  shared: Quick Tap: an unknown badge is 404
+PASS  shared: Quick Tap: a malformed badge is 404
+PASS  shared: Quick Tap: a pending account badge is not resolved
+PASS  shared: Quick Tap: it resolves once the account is approved
+PASS  shared: GET /api/audit-log: admitting staff 200 (every role can read it)
+PASS  shared: GET /api/audit-log: anonymous 401
+PASS  shared: GET /api/audit-log: supervisor nurse 200
+PASS  shared: GET /api/audit-log: administrative officer 200
+PASS  shared: GET /api/admin/audit-log still works for the administrator and stays closed to the nurse
+PASS  shared: audit rows carry the documented fields and a display id AUD-000123
+PASS  shared: audit rows are newest first with Asia/Manila style timestamps
+PASS  shared: the default limit is 50 and the maximum 200
+PASS  shared: filter action_type
+PASS  shared: filter actor_role
+PASS  shared: filter q finds by employee id
+PASS  shared: filter q treats % as text, not a wildcard
+PASS  shared: filter since_id returns only newer rows
+PASS  shared: every actor of a sign-in row has the account employee id
+PASS  shared: there is no route that writes, edits or deletes an audit row
+PASS  shared: and the log is unchanged by those attempts
+PASS  shared: LOGIN: one row naming the account and the employee id
+PASS  shared: failed sign-in: no audit row (decision: failed attempts are not logged, so anyone cannot fill the log; the lockout counter records them)
+PASS  shared: LOGOUT: one row
+PASS  shared: a refused registration of a patient writes no row
+PASS  shared: ADMIT_PATIENT: one row with the patient code and no name
+PASS  shared: the admitted patient row is attributed to admitting staff
+PASS  shared: a refused assignment writes no row
+PASS  shared: ASSIGN_ROOM: one row with patient code, room and bed number
+PASS  shared: MOVE_PATIENT: one row naming both rooms
+PASS  shared: discharge by admitting staff is refused and writes no row
+PASS  shared: DISCHARGE: one row with the patient code and the room
+PASS  shared: a second discharge (409) writes no row
+PASS  shared: ROOM_ADD: one row
+PASS  shared: ROOM_MAINTENANCE: one row
+PASS  shared: ROOM_UPDATE (amenities): one row
+PASS  shared: ROOM_UPDATE (rename): one row
+PASS  shared: ROOM_REMOVE: one row
+PASS  shared: a room action by the wrong role writes no row
+PASS  shared: no audit detail holds a patient name or a full government ID
+PASS  shared: Reset Demo Data writes exactly one RESET_DEMO row
+PASS  shared: Reset Demo Data keeps every staff account
+PASS  shared: Reset Demo Data keeps the audit log (and only adds to it)
+PASS  shared: Load Simulated Data writes exactly one LOAD_SAMPLE summary row, not one per patient
+PASS  shared: registration is rate limited (429 with retry_after_seconds)
+PASS  shared: and an invalid body is still a 429 while the budget is spent (checked first)
+PASS  shared: a registration on device A succeeds
+PASS  shared: the administrator on device B sees it at once
+PASS  shared: the pending account cannot sign in
+PASS  shared: after approval it signs in on any device
+PASS  shared: the supervisor nurse on another device reads the new audit row
+PASS  shared: the audit log is capped at 2000 rows
+PASS  shared: the state is under the 700 KB cap with 2000 audit rows
+INFO  shared state size with 2000 audit rows: 477952 bytes (cap 716800)
+PASS  shared: writes still succeed at 2000 rows (no 507)
 PASS  simulated Node 18: globalThis.crypto is gone
 PASS  handler module restores globalThis.crypto
 PASS  empty Redis has no state yet
@@ -1581,10 +2058,70 @@ PASS  deep health: seeds an empty Redis and loads
 PASS  deep health: second run does not seed
 PASS  deep health leaks no secrets
 PASS  plain health has no deep section
+shared storage error: Error: redis_http_400
+    at post (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:125:41)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async Object.command (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:130:20)
+    at async load (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:410:17)
+    at async attempt (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:479:20)
+    at async handler (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:576:19)
 PASS  forced Redis error returns JSON with a code
+deep health check failed at load Error: redis_http_400
+    at post (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:125:41)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async Object.command (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:130:20)
+    at async load (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:410:17)
+    at async deepCheck (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:454:17)
+    at async handler (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:554:79)
 PASS  deep health reports the failing code
+shared handler error: crypto_unavailable Error: This server has no Web Crypto support. Set the Node.js version to 22.x in Vercel and redeploy.
+    at /projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:431:33
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
 PASS  no crypto: auth/me returns crypto_unavailable
 PASS  no crypto: deep health reports crypto_unavailable
+TypeError: s.users is not iterable
+    at migrateState (/projects/sandbox/Database-Medicap-Modified/docs/store.js:353:23)
+    at ensureSeeded (/projects/sandbox/Database-Medicap-Modified/docs/store.js:373:7)
+    at handle (/projects/sandbox/Database-Medicap-Modified/docs/store.js:1568:11)
+    at Object.request (/projects/sandbox/Database-Medicap-Modified/docs/store.js:1594:25)
+    at /projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:501:48
+    at AsyncLocalStorage.run (node:internal/async_local_storage/async_hooks:91:14)
+    at attempt (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:501:27)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async handler (/projects/sandbox/Database-Medicap-Modified/server/shared-handler.js:576:19)
 PASS  damaged stored state returns a JSON error with a code
 
-150 passed, 0 failed
+286 passed, 0 failed
+--- node tests/audio.test.mjs
+PASS  module loads in Node without globals
+PASS  bare module is a safe no-op
+PASS  no context before gesture
+PASS  sound before gesture is silent
+PASS  context created after first gesture
+PASS  context created only once
+PASS  click creates oscillator when unmuted
+PASS  pop creates oscillator when unmuted
+PASS  toggle creates oscillator when unmuted
+PASS  success creates oscillator when unmuted
+PASS  warning creates oscillator when unmuted
+PASS  error creates oscillator when unmuted
+PASS  denied creates oscillator when unmuted
+PASS  click silent when muted
+PASS  pop silent when muted
+PASS  toggle silent when muted
+PASS  success silent when muted
+PASS  warning silent when muted
+PASS  error silent when muted
+PASS  denied silent when muted
+PASS  default sound ON
+PASS  onChange fires on change only
+PASS  mute persists across instances
+PASS  no-throw without Web Audio or localStorage
+PASS  no-throw when localStorage throws
+PASS  no-throw when AudioContext constructor throws
+PASS  haptic vibrates when supported and unmuted
+PASS  haptic is silent when muted
+PASS  haptic is a safe no-op without navigator.vibrate
+PASS  haptic never throws
+
+30 passed, 0 failed (SQLite)
