@@ -33,7 +33,7 @@ For step-by-step instructions see `SETUP_GUIDE.md`. For the 10-minute presentati
 | PHP entry for Vercel | `deploy/vercel-php/index.php` | The old vercel-php entry, moved out of `api/`. Not deployed and never run on Vercel. |
 | Schemas | `schema.mysql.sql`, `schema.sqlite.sql` | Used by the PHP backend only. |
 | Tests | `tests/` | PHP API suites on throwaway SQLite databases, and `tests/store.test.mjs` for the in-browser data layer. |
-| Paper | `docs/paper/` | Project paper and its build script. |
+| Paper | `docs/paper/`, `paper-screenshots/` | Condensed two-column manuscript: `python3 docs/paper/build_paper.py` writes `Occuaid_Paper.docx` from `test-results.txt` and the figures in `docs/paper/figures/`. Figures come from `tools/capture_screenshots.cjs` (screenshots, index in `paper-screenshots/FIGURES_INDEX.md`), `python3 tools/build_erd.py --paper`, `python3 tools/build_paper_figures.py` and `node tools/render_svgs.cjs`. |
 
 All URLs are relative, so the site works at the root of a host or under a sub-path such as `https://user.github.io/repo/`.
 

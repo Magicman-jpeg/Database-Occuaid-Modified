@@ -2125,3 +2125,289 @@ PASS  haptic is a safe no-op without navigator.vibrate
 PASS  haptic never throws
 
 30 passed, 0 failed (SQLite)
+--- node tests/e2e.browser.cjs (MODE=static, headless Chromium)
+PASS  [S1 blank start] admitting: rooms exist but no patients (Total Rooms > 0, Occupied 0, Awaiting 0)
+PASS  [S1 blank start] admitting: no room starts Under Maintenance
+PASS  [S1 blank start] admitting: Available beds equal Total Beds
+PASS  [S1 blank start] admitting: all rooms Available on Capacity
+PASS  [S1 blank start] admitting: Patients and Admissions are empty
+PASS  [S1 blank start] admitting: Load Simulated Data button is offered on Home
+PASS  [S1 blank start] nurse: rooms exist but no patients (Total Rooms > 0, Occupied 0, Awaiting 0)
+PASS  [S1 blank start] nurse: no room starts Under Maintenance
+PASS  [S1 blank start] nurse: Available beds equal Total Beds
+PASS  [S1 blank start] nurse: all rooms Available on Capacity
+PASS  [S1 blank start] nurse: Patients and Admissions are empty
+PASS  [S1 blank start] nurse: Load Simulated Data button is offered on Home
+PASS  [S1 blank start] admin: rooms exist but no patients (Total Rooms > 0, Occupied 0, Awaiting 0)
+PASS  [S1 blank start] admin: no room starts Under Maintenance
+PASS  [S1 blank start] admin: Available beds equal Total Beds
+PASS  [S1 blank start] admin: all rooms Available on Capacity
+PASS  [S1 blank start] admin: Load Simulated Data button is offered on Home
+PASS  [S2 admit assign reset] admitting registers a patient (toast)
+PASS  [S2 admit assign reset] Home Awaiting Placement rises to 1
+PASS  [S2 admit assign reset] supervisor assigns: Occupied 1, Awaiting 0
+PASS  [S2 admit assign reset] SP-1 becomes Near Full with Occupied: 1
+PASS  [S2 admit assign reset] Patients shows the patient as Admitted in SP-1
+PASS  [S2 admit assign reset] reset dialog lists Cleared and Kept in step 1
+PASS  [S2 admit assign reset] reset toast reports cleared counts
+PASS  [S2 admit assign reset] rooms are kept after reset (Room Management still lists rooms)
+PASS  [S2 admit assign reset] admitting: Home shows Occupied 0, Awaiting 0 after reset
+PASS  [S2 admit assign reset] admitting: SP-1 is Available with Occupied: 0
+PASS  [S2 admit assign reset] admitting: Patients 0 and Admissions 0
+PASS  [S2 admit assign reset] nurse: Home shows Occupied 0, Awaiting 0 after reset
+PASS  [S2 admit assign reset] nurse: SP-1 is Available with Occupied: 0
+PASS  [S2 admit assign reset] nurse: Patients 0 and Admissions 0
+PASS  [S2 admit assign reset] admin: Home shows Occupied 0, Awaiting 0 after reset
+PASS  [S2 admit assign reset] admin: SP-1 is Available with Occupied: 0
+PASS  [S3 load simulated data] Load Simulated Data as supervisor succeeds
+PASS  [S3 load simulated data] Home shows occupied beds after load
+PASS  [S3 load simulated data] loading does not change maintenance settings (Under Maintenance stays 0)
+PASS  [S3 load simulated data] a second load is refused while patients exist
+PASS  [S3 load simulated data] admitting: Capacity shows Available, Near Full and Full
+PASS  [S3 load simulated data] nurse: Capacity shows Available, Near Full and Full
+PASS  [S3 load simulated data] admin: Capacity shows Available, Near Full and Full
+PASS  [S3 load simulated data] Patients lists the sample patients
+PASS  [S3 load simulated data] after second reset (admitting): Home shows Occupied 0, Awaiting 0, Under Maintenance 0
+PASS  [S3 load simulated data] after second reset (admitting): every room is Available with 0 occupied
+PASS  [S3 load simulated data] after second reset (admitting): Capacity shows all rooms
+PASS  [S3 load simulated data] after second reset (admitting): Patients and Admissions are empty
+PASS  [S3 load simulated data] after second reset (nurse): Home shows Occupied 0, Awaiting 0, Under Maintenance 0
+PASS  [S3 load simulated data] after second reset (nurse): every room is Available with 0 occupied
+PASS  [S3 load simulated data] after second reset (nurse): Capacity shows all rooms
+PASS  [S3 load simulated data] after second reset (nurse): Patients and Admissions are empty
+PASS  [S3 load simulated data] after second reset (admin): Home shows Occupied 0, Awaiting 0, Under Maintenance 0
+PASS  [S3 load simulated data] after second reset (admin): every room is Available with 0 occupied
+PASS  [S3 load simulated data] after second reset (admin): Capacity shows all rooms
+PASS  [S4 registration validation] empty registration shows field errors, including the condition
+PASS  [S4 registration validation] digits in a name, future birth date and bad contact are rejected
+PASS  [S4 duplicates, policy blocks, room first] registering a patient who matches an open admission shows the resolution step: Open Admission badge, match not selectable, Select an Existing Patient disabled
+PASS  [S4 duplicates, policy blocks, room first] routine female: Private, Semi-Private and female ward only
+PASS  [S4 duplicates, policy blocks, room first] routine female: ICU, Isolation and male wards are blocked
+PASS  [S4 duplicates, policy blocks, room first] room first: bed list is disabled and submit disabled before a room is chosen
+PASS  [S4 duplicates, policy blocks, room first] room first: bed list opens after a room, submit stays disabled until a bed
+PASS  [S4 duplicates, policy blocks, room first] room first: submit enables after a bed is chosen
+PASS  [S4 duplicates, policy blocks, room first] routine male: male ward listed, female wards blocked
+PASS  [S4 duplicates, policy blocks, room first] contagious: only Isolation and Private rooms
+PASS  [S4 duplicates, policy blocks, room first] critical: only ICU and Private rooms
+PASS  [S4 duplicates, policy blocks, room first] contagious and critical: single ICU and Private only, none preselected
+PASS  [S4 duplicates, policy blocks, room first] both flags are placed in ICU-S1 without a warning
+PASS  [S4 duplicates, policy blocks, room first] stable 8 year old boy: Male Pediatric Ward listed, adult Male Ward and every female ward blocked
+PASS  [S4 duplicates, policy blocks, room first] assigned patient is Active in PVT-101
+PASS  [S4 duplicates, policy blocks, room first] move: one admission row, Moved and Active, now in PVT-102
+PASS  [S4 duplicates, policy blocks, room first] move: admissions count stays 1
+PASS  [S4 duplicates, policy blocks, room first] move: PVT-101 freed, PVT-102 occupied
+PASS  [S4 duplicates, policy blocks, room first] discharge: Discharged with a Manila time stamp
+PASS  [S4 duplicates, policy blocks, room first] discharge: stamp is within 2 minutes of now in Asia/Manila (+08:00)
+PASS  [S4 duplicates, policy blocks, room first] discharge: bed freed, PVT-102 Available
+PASS  [S4 duplicates, policy blocks, room first] duplicate detection: discharged patient re-registered shows the exact warning, the match with its Patient ID and both choices
+PASS  [S4 duplicates, policy blocks, room first] Confirm is disabled until a choice is made
+PASS  [S4 duplicates, policy blocks, room first] Confirm stays disabled in Select an Existing Patient mode until a record is picked
+PASS  [S4 duplicates, policy blocks, room first] duplicate detection: Select an Existing Patient keeps one patient row with 2 admissions
+PASS  [S4 admin room management] room sort: PVT-101 before PVT-110
+PASS  [S4 admin room management] room sort: natural order puts ICU-S2 before ICU-S10
+PASS  [S4 admin room management] duplicate room number (other letter case) is blocked
+PASS  [S4 admin room management] an empty new room can be removed
+PASS  [S4 admin room management] Room Management shows the audit log: the add and the delete of ICU-S10, by admin, newest first
+PASS  [S4 admin room management] occupied room: Set Under Maintenance is disabled with a reason
+PASS  [S4 admin room management] occupied room: removal is refused
+PASS  [S4 two tabs after reset] second tab shows patients before the reset
+PASS  [S4 two tabs after reset] second tab (Patients) emptied by itself after the reset via storage event (0.1s)
+PASS  [S4 two tabs after reset] second tab stayed signed in
+PASS  [S5 condition component] register: three checkboxes, none selected, none disabled
+PASS  [S5 condition component] labels read Stable Condition, Contagious / Infectious Condition, Critical Condition with an icon each
+PASS  [S5 condition component] computed colors: Stable green, Contagious orange, Critical red
+PASS  [S5 condition component] label text has AA contrast on every option fill (4.5:1)
+PASS  [S5 condition component] icon glyph has AA contrast on its badge (white on color)
+PASS  [S5 condition component] Stable checked: Contagious and Critical are unchecked and disabled
+PASS  [S5 condition component] Stable unchecked: all enabled, nothing auto-selected
+PASS  [S5 condition component] Contagious checked: Stable unchecked and disabled, Critical enabled
+PASS  [S5 condition component] Contagious and Critical together: both stay checked, Stable disabled
+PASS  [S5 condition component] unchecking Contagious keeps Critical checked and Stable disabled
+PASS  [S5 condition component] both flags unchecked: Stable enabled again and not auto-selected
+PASS  [S5 condition component] nothing selected blocks submit with an inline error and aria-invalid
+PASS  [S5 condition component] both flags persist after a reload (details show the saved condition)
+PASS  [S5 condition component] backend rejects Stable together with a flag (422)
+PASS  [S5 condition component] backend rejects nothing selected (422)
+PASS  [S5 transfer reassessment] move: condition is asked first and prefilled Stable from the saved condition
+PASS  [S5 transfer reassessment] move: the dialog uses the same component as registration
+PASS  [S5 transfer reassessment] move, Stable: Private, Semi-Private and male ward only, no ICU or Isolation
+PASS  [S5 transfer reassessment] move: Full (PVT-102) and Under Maintenance (PVT-103) rooms are never listed
+PASS  [S5 transfer reassessment] move reassessed Critical: three-bed ICU and Private only
+PASS  [S5 transfer reassessment] move Critical: Stable is unchecked and disabled
+PASS  [S5 transfer reassessment] move reassessed Contagious and Critical: single ICU and Private only
+PASS  [S5 transfer reassessment] move: both flags stay checked together
+PASS  [S5 transfer reassessment] move reassessed Contagious only: Isolation and Private only
+PASS  [S5 transfer reassessment] move, nothing selected: Stable enabled and not selected, no rooms shown, submit disabled
+PASS  [S5 transfer reassessment] move saved: one admission, Moved and Active, now in ISO-1
+PASS  [S5 transfer reassessment] move saved: admissions count stays 1 and the new condition shows (Contagious)
+PASS  [S5 transfer reassessment] details: saved condition updated and placement history preserved with condition at each placement
+PASS  [S5 transfer reassessment] move again: prefilled from the saved Contagious condition
+PASS  [S5 transfer reassessment] forged move of a Contagious patient into an ICU is rejected (409 placement_blocked)
+PASS  [S5 transfer reassessment] forged move with Stable plus a flag is rejected (422)
+PASS  [S5 transfer reassessment] rejected moves leave the patient where they were
+PASS  [S5 pediatric ward rule] age 18 male: only the Male Pediatric Ward among wards (adult Male Ward, Female Pediatric Ward and female ward blocked)
+PASS  [S5 pediatric ward rule] age 19 male: no pediatric ward listed, adult male ward listed
+PASS  [S5 pediatric ward rule] age 18 female: only the Female Pediatric Ward among wards (adult Female Ward, Male Pediatric Ward and male ward blocked)
+PASS  [S5 pediatric ward rule] forged assignment of a 19 year old to the Male Pediatric Ward is rejected (409 placement_blocked)
+PASS  [S5 pediatric ward rule] age 17 male: Male Pediatric Ward, Private and Semi-Private listed, adult Male Ward and girl wards not
+PASS  [S5 pediatric ward rule] policy note names the pediatric rule
+PASS  [S5 pediatric ward rule] age 17 female: Female Pediatric Ward listed, adult Female Ward and male wards not
+PASS  [S5 pediatric ward rule] contagious boy aged 10: Isolation and Private only, no ward of any kind
+PASS  [S5 pediatric ward rule] critical girl aged 16: ICU and Private only, no ward of any kind
+PASS  [S5 pediatric ward rule] forged assignment of a 17 year old boy to the adult Male Ward is rejected (409 placement_blocked, clear reason)
+PASS  [S5 pediatric ward rule] forged assignment of a 17 year old boy to the Female Pediatric Ward is rejected (409 placement_blocked)
+PASS  [S5 pediatric ward rule] forged assignment of a 17 year old girl to the adult Female Ward is rejected (409 placement_blocked)
+PASS  [S5 pediatric ward rule] forged move of the 17 year old boy to the adult Male Ward is rejected (409 placement_blocked)
+PASS  [S5 pediatric ward rule] move list for a 17 year old stable boy: Male Pediatric Ward only among wards
+PASS  [S5 pediatric ward rule] the boy moved to the Male Pediatric Ward
+PASS  [S6 duplicate patient resolution] same surname and birth date, different first name: registered with no warning
+PASS  [S6 duplicate patient resolution] same name, different birth date: registered with no warning
+PASS  [S6 duplicate patient resolution] same contact number only: registered with no warning
+PASS  [S6 duplicate patient resolution] exact match (case and spacing differ): warning with the open match shown as Open Admission and disabled
+PASS  [S6 duplicate patient resolution] Register as a New Patient: a second Dora Duplicate record with a different Patient ID, none merged, one record despite a double click
+PASS  [S6 duplicate patient resolution] two matches are both listed
+PASS  [S6 duplicate patient resolution] Cancel creates nothing
+PASS  [S6 duplicate patient resolution] forged existing_patient_id of an unrelated patient is rejected (422)
+PASS  [S6 duplicate patient resolution] API without a resolution returns 409 duplicate_patient with the matches
+PASS  [S6 duplicate patient resolution] Patients tab shows a Patient ID column
+PASS  [S6 duplicate patient resolution] details show the Patient ID
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] setup: five Dupe Roundseven records with five distinct Patient IDs
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] duplicate warning shows the exact text
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] initial state: the matching patient list is hidden
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] initial state: neither option is selected
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] initial state: Confirm is disabled and no mode is posted
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] Register as a New Patient: list stays hidden, Confirm enabled, no record selected
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] Select an Existing Patient: the list appears with all five matches
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] Select an Existing Patient: Confirm stays disabled until one record is selected
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] each row shows Patient ID, full name, birth date, contact and admission status
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] exactly one row has an open admission and cannot be selected (disabled, not a label)
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] clicking Open Admission changes neither the mode nor the selection
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] selecting a record highlights its row and enables Confirm
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] selecting another record moves the highlight (exactly one row selected)
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] switching to Register as a New Patient hides the list and clears the selection
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] switching back to Select an Existing Patient shows the list with no stale selection and Confirm disabled
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] A then New then Existing again: A is not selected any more
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] 1280px: the match list is a vertical scroll container (max-height set, overflow-y auto) that scrolls with five matches
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] 1280px: no bounding boxes overlap among row text, radios, badges and rows
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] 1280px: warning, option choices and list are separate sections that do not overlap, and the page does not scroll sideways
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] 360px: the match list is a vertical scroll container (max-height set, overflow-y auto) that scrolls with five matches
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] 360px: no bounding boxes overlap among row text, radios, badges and rows
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] 360px: warning, option choices and list are separate sections that do not overlap, and the page does not scroll sideways
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] Confirm in new mode posts resolution "new" and no existing_patient_id (no stale id leaks)
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] Register as a New Patient created a new unique Patient ID and no record was merged
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] Confirm in existing mode posts resolution "existing" with the chosen numeric id
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] Select an Existing Patient reused that Patient ID: no new patient record
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] the reused patient now has a second admission awaiting placement
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] backend rejects resolution "new" together with an existing_patient_id (422 errors.existing_patient_id)
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] backend rejects resolution "existing" without an id (422)
+PASS  [S7 duplicate flow: two-step choice, list hidden until Select an Existing Patient, layout] the rejected requests created nothing
+PASS  [S7 male pediatric ward availability] assign dialog for stable Milo Twelve: Male Pediatric Ward, Private, Semi-Private listed, nothing else
+PASS  [S7 male pediatric ward availability] assign dialog for stable Mark Eighteen: Male Pediatric Ward, Private, Semi-Private listed, nothing else
+PASS  [S7 male pediatric ward availability] assign dialog for stable Mina Twelve: Female Pediatric Ward, Private, Semi-Private listed, nothing else
+PASS  [S7 male pediatric ward availability] assign dialog for stable Matt Nineteen: Male Ward, Private, Semi-Private listed, nothing else
+PASS  [S7 male pediatric ward availability] stable boy aged 12 assigned to the Male Pediatric Ward (BW-1)
+PASS  [S7 male pediatric ward availability] move dialog for the stable boy lists the Male Pediatric Ward, Private and Semi-Private
+PASS  [S7 male pediatric ward availability] moved to Semi-Private
+PASS  [S7 male pediatric ward availability] moved to Private
+PASS  [S7 male pediatric ward availability] moved back to the Male Pediatric Ward (BW-2)
+PASS  [S7 male pediatric ward availability] stable male aged exactly 18 assigned to the Male Pediatric Ward
+PASS  [S7 male pediatric ward availability] move reassessed Critical: no pediatric ward listed
+PASS  [S7 male pediatric ward availability] setup: two empty Male Pediatric Ward rooms
+PASS  [S7 male pediatric ward availability] BW-1 Under Maintenance is not offered, the other Male Pediatric Ward room is
+PASS  [S7 male pediatric ward availability] forged assignment to the Male Pediatric Ward under maintenance is 409
+PASS  [S7 male pediatric ward availability] a Full BW-1 is not offered to a stable boy
+PASS  [S7 male pediatric ward availability] forged assignment to a Full Male Pediatric Ward is rejected
+PASS  [S5 rename, cards and maintenance room count] Admitting Staff, Supervisor Nurse and Administrative Officer all see Under Maintenance as the 4th card (left of row 2)
+PASS  [S5 rename, cards and maintenance room count] admitting at 1280: Under Maintenance bounding box starts at the first column x (32) in the row below
+PASS  [S5 rename, cards and maintenance room count] nurse at 1280: Under Maintenance bounding box starts at the first column x (32) in the row below
+PASS  [S5 rename, cards and maintenance room count] admin at 1280: Under Maintenance bounding box starts at the first column x (32) in the row below
+PASS  [S5 rename, cards and maintenance room count] zero old labels in the UI: no Kid Ward, Girl Kid, Boy Kid or "kids ward" on Home, Capacity or Rooms (including filters and option lists)
+PASS  [S5 rename, cards and maintenance room count] the pediatric room types appear as Female Pediatric Ward and Male Pediatric Ward in Capacity and Rooms
+PASS  [S5 rename, cards and maintenance room count] welcome text reads "Welcome, Administrative Officer!"
+PASS  [S5 rename, cards and maintenance room count] badge and profile show Administrative Officer (no Hospital Admin text anywhere)
+PASS  [S5 rename, cards and maintenance room count] the Administrative Officer account still signs in with the same credentials (role badge present)
+PASS  [S5 rename, cards and maintenance room count] login page has no Hospital Admin text
+PASS  [S5 rename, cards and maintenance room count] no room Under Maintenance: card shows "0 Rooms"
+PASS  [S5 rename, cards and maintenance room count] one 4-bed room Under Maintenance: card shows "1 Room" (rooms, not beds)
+PASS  [S5 rename, cards and maintenance room count] Available beds drop by the 4 beds of that room and Total Beds is unchanged
+PASS  [S5 rename, cards and maintenance room count] two rooms Under Maintenance: card shows "2 Rooms"
+PASS  [S5 rename, cards and maintenance room count] restored: back to "0 Rooms" with the original Available count
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] login: password eye button is at least 44px
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] login: password starts hidden, eye is a toggle button
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] login: eye shows the password and reports pressed
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] login: eye hides the password again
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] login: sound toggle is on by default with aria-pressed true
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] login: sound toggle turns off and stores occuaid.sound.muted
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] login: muted state persists after reload
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] login: sound toggle turns back on
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] login: Quick Tap fills the username and does not sign in
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] registration: PRC fields hidden for Admitting Staff
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] registration: PRC license and expiry shown for Supervisor Nurse
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] registration: two-factor label says it is a stored setting only
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] registration: empty submit shows field errors and stays open
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] registration: a short PhilHealth number is rejected with a message
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] registration: password eye works in the form
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] registration: pending message is shown exactly
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] registration: username is filled in on the sign-in form
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] pending account cannot sign in
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] staff accounts: pending row shows employee ID, role, masked gov ID and Pending
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] staff accounts: reject asks for confirmation
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] staff accounts: approved row turns Active and loses its buttons
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] approved account signs in as Supervisor Nurse
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] header has the mute toggle
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] Audit Log tab is in every role navigation, Staff Accounts only for the administrator
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] admitting: Audit Log lists the registration and the approval with actor, role and employee ID
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] admitting: newest entry is first
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] supervisor nurse: Audit Log lists the registration and the approval with actor, role and employee ID
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] supervisor nurse: newest entry is first
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] admin: Audit Log lists the registration and the approval with actor, role and employee ID
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] admin: newest entry is first
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] filter by action type shows only that action
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] filter by role shows only Administrative Officer actions
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] keyword filter finds rows by employee ID
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] keyword with no match shows an empty state
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] CSV cells starting with = + - @ get a leading quote, quotes are doubled
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] CSV export has a header and one line per shown row
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] CSV file name is occuaid-audit-log-<date>.csv
+PASS  [S9 v2 eye toggle, mute, registration, approval, audit log] no console or page errors with audio, forms and the new tabs
+PASS  [S4 lockout] fifth failure shows a countdown
+PASS  [S4 lockout] sign in button is disabled during the lock
+PASS  [S4 lockout] countdown decreases
+PASS  [S4 lockout] countdown resumes after a reload
+PASS  [S4 lockout] the correct password is still refused during the lock
+PASS  [S4 lockout] after the countdown the correct password signs in
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] admitting: "View Current Capacity" plays exactly one click
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] admitting: every nav tab (home, capacity, patients, admissions, audit) plays exactly one click
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] admitting: patients control "#reg-btn" makes a sound
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] unmuted: a press creates real oscillators and a short vibration
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] mute toggle shows aria-pressed=false and "Sound: Off"
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] muted: nothing is synthesised and nothing vibrates
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] unmuting restores sound
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] keyboard Enter on a nav link plays a click
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] keyboard Space on a button sounds (toggle cue, no extra click)
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] pointerdown adds .is-pressed
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] pressed look differs from rest (transform and inset shadow)
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] pointerup removes .is-pressed
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] leaving the button while pressed removes .is-pressed
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] reduced motion: no transform, shadow still changes
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] mute toggle is at least 44px high
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] nurse: "View Current Capacity" plays exactly one click
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] nurse: every nav tab (home, capacity, patients, admissions, audit) plays exactly one click
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] admin: "View Current Capacity" plays exactly one click
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] admin: every nav tab (home, capacity, rooms, staff, audit) plays exactly one click
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] admin: rooms control "#add-room" makes a sound
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] pressing a disabled button gives only the quiet denied cue
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] a disabled press does nothing else (no vibration, no pressed class, no sign-in)
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] a busy button does not scold
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] submit that fails validation plays one error cue and no repeated click
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] error also gives a longer vibration
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] password eye toggle is at least 44x44
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] registration form shows format hints (EMP, 7 digits, domain, password rule)
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] SSS hint says 10 digits and hyphens allowed
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] TIN hint says 9 or 12 digits
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] eye toggle plays exactly one toggle cue
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] Cancel in the dialog makes a sound
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] closing returns focus to the opener
+PASS  [S9 tactile feedback (sound, press, haptics, busy)] without navigator.vibrate presses still work and do not throw
+
+283 passed, 0 failed (browser, static mode)
