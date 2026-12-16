@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert SETUP_GUIDE.md and DEFENSE_SCRIPT.md into Word (.docx) files.
+"""Convert SETUP_GUIDE.md, DEFENSE_SCRIPT.md and PRESENTATION_SCRIPT_6MIN.md into Word (.docx) files.
 
 Standard library only: each .docx is hand-written OOXML inside a zip.
 Supported Markdown: # headings, paragraphs, **bold**, `code`, [text](url),
@@ -7,7 +7,8 @@ bullet / numbered / checkbox lists (one nested level), tables, fenced code
 blocks and --- rules (skipped).
 
 Run from anywhere:  python3 tools/build_word_docs.py
-Output (repo root): OccuAid_Setup_Guide.docx, OccuAid_Defense_Script.docx, OccuAid_ERD_and_CRUD.docx
+Output (repo root): OccuAid_Setup_Guide.docx, OccuAid_Defense_Script.docx,
+OccuAid_Presentation_Script_6min.docx, OccuAid_ERD_and_CRUD.docx
 
 OccuAid_ERD_and_CRUD.docx is built from database/ERD.md and database/CRUD.md. Mermaid blocks and HTML comments
 are dropped, and a line like ![alt](OccuAid_ERD.png) embeds the picture on its own landscape page.
@@ -22,6 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 JOBS = [
     (["SETUP_GUIDE.md"], "OccuAid_Setup_Guide.docx"),
     (["DEFENSE_SCRIPT.md"], "OccuAid_Defense_Script.docx"),
+    (["PRESENTATION_SCRIPT_6MIN.md"], "OccuAid_Presentation_Script_6min.docx"),
     (["database/ERD.md", "database/CRUD.md"], "OccuAid_ERD_and_CRUD.docx"),
 ]
 

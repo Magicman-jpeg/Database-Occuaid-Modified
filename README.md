@@ -10,6 +10,10 @@ OccuAid runs in three ways, and the same screens and rules are used in all of th
 
 For step-by-step instructions see `SETUP_GUIDE.md`. For the 10-minute presentation script see `DEFENSE_SCRIPT.md`.
 
+## Downloads
+
+The paper, its screenshots, the scripts (10-minute and 6-minute) and the database files are listed with download links in [DOWNLOADS.md](DOWNLOADS.md). One zip with everything is `downloads/OccuAid_GC_Pack.zip`. Rebuild it with `python3 tools/build_download_pack.py`.
+
 ## The hospital process OccuAid supports
 
 1. A patient asks Admitting Staff for admission.
