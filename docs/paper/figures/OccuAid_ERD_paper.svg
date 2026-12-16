@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="774" viewBox="0 0 1240 774" font-family="Times New Roman, Liberation Serif, serif">
+<rect width="100%" height="100%" fill="#FFFFFF"/>
+<line x1="1060" y1="129" x2="1060" y2="185" stroke="#333333" stroke-width="2.5"/>
+<line x1="180" y1="185" x2="180" y2="97" stroke="#333333" stroke-width="2.5"/>
+<line x1="180" y1="377" x2="180" y2="289" stroke="#333333" stroke-width="2.5"/>
+<line x1="620" y1="185" x2="620" y2="97" stroke="#333333" stroke-width="2.5"/>
+<line x1="775" y1="305" x2="905" y2="241" stroke="#333333" stroke-width="2.5"/>
+<line x1="620" y1="377" x2="620" y2="321" stroke="#333333" stroke-width="2.5"/>
+<line x1="465" y1="529" x2="335" y2="433" stroke="#333333" stroke-width="2.5" stroke-dasharray="9 6"/>
+<line x1="465" y1="497" x2="335" y2="241" stroke="#333333" stroke-width="2.5" stroke-dasharray="9 6"/>
+<line x1="775" y1="561" x2="905" y2="241" stroke="#333333" stroke-width="2.5"/>
+<line x1="1090" y1="377" x2="1090" y2="257" stroke="#333333" stroke-width="2.5" stroke-dasharray="9 6"/>
+<rect x="905" y="185" width="310" height="72" fill="#FFFFFF" stroke="#2F5496" stroke-width="2.5"/>
+<rect x="905" y="185" width="310" height="40" fill="#2F5496"/>
+<text x="1060" y="213" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">users</text>
+<rect x="915" y="231" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="934" y="247" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="963" y="248" font-size="22" fill="#111111">id</text>
+<rect x="905" y="25" width="310" height="104" fill="#FFFFFF" stroke="#2F5496" stroke-width="2.5"/>
+<rect x="905" y="25" width="310" height="40" fill="#2F5496"/>
+<text x="1060" y="53" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">sessions</text>
+<rect x="915" y="71" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="934" y="87" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="963" y="88" font-size="22" fill="#111111">token_hash</text>
+<rect x="915" y="103" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="934" y="119" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="963" y="120" font-size="22" fill="#111111">user_id</text>
+<rect x="905" y="633" width="310" height="72" fill="#FFFFFF" stroke="#2F5496" stroke-width="2.5"/>
+<rect x="905" y="633" width="310" height="40" fill="#2F5496"/>
+<text x="1060" y="661" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">login_attempts</text>
+<rect x="915" y="679" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="934" y="695" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="963" y="696" font-size="22" fill="#111111">id</text>
+<rect x="25" y="25" width="310" height="72" fill="#FFFFFF" stroke="#2E7D32" stroke-width="2.5"/>
+<rect x="25" y="25" width="310" height="40" fill="#2E7D32"/>
+<text x="180" y="53" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">room_types</text>
+<rect x="35" y="71" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="54" y="87" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="83" y="88" font-size="22" fill="#111111">id</text>
+<rect x="25" y="185" width="310" height="104" fill="#FFFFFF" stroke="#2E7D32" stroke-width="2.5"/>
+<rect x="25" y="185" width="310" height="40" fill="#2E7D32"/>
+<text x="180" y="213" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">rooms</text>
+<rect x="35" y="231" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="54" y="247" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="83" y="248" font-size="22" fill="#111111">id</text>
+<rect x="35" y="263" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="54" y="279" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="83" y="280" font-size="22" fill="#111111">room_type_id</text>
+<rect x="25" y="377" width="310" height="104" fill="#FFFFFF" stroke="#2E7D32" stroke-width="2.5"/>
+<rect x="25" y="377" width="310" height="40" fill="#2E7D32"/>
+<text x="180" y="405" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">beds</text>
+<rect x="35" y="423" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="54" y="439" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="83" y="440" font-size="22" fill="#111111">id</text>
+<rect x="35" y="455" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="54" y="471" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="83" y="472" font-size="22" fill="#111111">room_id</text>
+<rect x="465" y="25" width="310" height="72" fill="#FFFFFF" stroke="#7B3F8F" stroke-width="2.5"/>
+<rect x="465" y="25" width="310" height="40" fill="#7B3F8F"/>
+<text x="620" y="53" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">patients</text>
+<rect x="475" y="71" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="494" y="87" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="523" y="88" font-size="22" fill="#111111">id</text>
+<rect x="465" y="185" width="310" height="136" fill="#FFFFFF" stroke="#7B3F8F" stroke-width="2.5"/>
+<rect x="465" y="185" width="310" height="40" fill="#7B3F8F"/>
+<text x="620" y="213" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">admissions</text>
+<rect x="475" y="231" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="494" y="247" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="523" y="248" font-size="22" fill="#111111">id</text>
+<rect x="475" y="263" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="494" y="279" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="523" y="280" font-size="22" fill="#111111">patient_id</text>
+<rect x="475" y="295" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="494" y="311" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="523" y="312" font-size="22" fill="#111111">created_by</text>
+<rect x="465" y="377" width="310" height="200" fill="#FFFFFF" stroke="#7B3F8F" stroke-width="2.5"/>
+<rect x="465" y="377" width="310" height="40" fill="#7B3F8F"/>
+<text x="620" y="405" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">placements</text>
+<rect x="475" y="423" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="494" y="439" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="523" y="440" font-size="22" fill="#111111">id</text>
+<rect x="475" y="455" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="494" y="471" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="523" y="472" font-size="22" fill="#111111">admission_id</text>
+<rect x="475" y="487" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="494" y="503" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="523" y="504" font-size="22" fill="#111111">room_id</text>
+<rect x="475" y="519" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="494" y="535" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="523" y="536" font-size="22" fill="#111111">bed_id</text>
+<rect x="475" y="551" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="494" y="567" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="523" y="568" font-size="22" fill="#111111">created_by</text>
+<rect x="905" y="377" width="310" height="104" fill="#FFFFFF" stroke="#B45F06" stroke-width="2.5"/>
+<rect x="905" y="377" width="310" height="40" fill="#B45F06"/>
+<text x="1060" y="405" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">audit_log</text>
+<rect x="915" y="423" width="38" height="22" rx="4" fill="#F2C94C"/>
+<text x="934" y="439" font-size="16" font-weight="bold" fill="#4A3A00" text-anchor="middle">PK</text>
+<text x="963" y="440" font-size="22" fill="#111111">id</text>
+<rect x="915" y="455" width="38" height="22" rx="4" fill="#9DC3E6"/>
+<text x="934" y="471" font-size="16" font-weight="bold" fill="#0B2E4F" text-anchor="middle">FK</text>
+<text x="963" y="472" font-size="22" fill="#111111">user_id</text>
+<text x="1070" y="153" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="1070" y="177" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="190" y="177" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="190" y="121" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="190" y="369" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="190" y="313" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="630" y="177" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="630" y="121" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="783" y="299" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="883" y="235" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="630" y="369" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="630" y="345" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="443" y="523" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="343" y="427" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="443" y="491" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="343" y="235" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="783" y="555" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="883" y="235" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="1100" y="369" font-size="20" font-weight="bold" fill="#333333">N</text>
+<text x="1100" y="281" font-size="20" font-weight="bold" fill="#333333">1</text>
+<text x="25" y="760" font-size="19" fill="#333333">PK = primary key, FK = foreign key. 1 and N mark the one side and the many side of a link. Dashed line = the link may be empty.</text>
+</svg>

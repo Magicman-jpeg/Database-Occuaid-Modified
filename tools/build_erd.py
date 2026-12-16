@@ -15,7 +15,11 @@ Then runs the consistency checks (also available alone as --check):
   * every SQL statement in database/CRUD.md appears verbatim in php/*.php
 
 The PNG (database/OccuAid_ERD.png) is rendered from the SVG with headless Chromium (not done by this script).
-Run from anywhere:  python3 tools/build_erd.py [--check]
+Run from anywhere:  python3 tools/build_erd.py [--check | --paper]
+
+--paper writes only docs/paper/figures/OccuAid_ERD_paper.svg: the same 10 tables reduced to names, primary keys and
+foreign-key columns, laid out to stay readable at the width of a page of the paper. It is rendered to PNG by
+tools/render_svgs.cjs. The full ERD above is not touched.
 """
 import os
 import re
@@ -933,10 +937,113 @@ def run_checks():
         len(TABLE_ORDER), ncols, len(rels), checked, skipped))
 
 
+# ------------------------------------------------------------------ simplified ERD for the paper (--paper)
+
+PAPER_GRID = [  # (table, column 0-2, row 0-3)
+    ("room_types", 0, 0), ("rooms", 0, 1), ("beds", 0, 2),
+    ("patients", 1, 0), ("admissions", 1, 1), ("placements", 1, 2),
+    ("sessions", 2, 0), ("users", 2, 1), ("audit_log", 2, 2), ("login_attempts", 2, 3),
+]
+# Row order inside a box is chosen so that connector lines do not cross.
+PAPER_ROW_ORDER = {"placements": ["id", "admission_id", "room_id", "bed_id", "created_by"]}
+P_BW, P_GAP, P_MARGIN, P_HEAD, P_ROW, P_VGAP = 310, 130, 25, 40, 32, 56
+
+
+def build_paper_svg(my):
+    f = facts(my)
+    rows_of = {}
+    for t in TABLE_ORDER:
+        keep = [r for r in f[t] if "PK" in r["keys"] or "FK" in r["keys"]]
+        order = PAPER_ROW_ORDER.get(t)
+        if order:
+            keep.sort(key=lambda r: order.index(r["name"]))
+        rows_of[t] = keep
+    nrows = 4
+    row_h = [max(P_HEAD + P_ROW * len(rows_of[t]) for t, c, r in PAPER_GRID if r == i) for i in range(nrows)]
+    row_y = [P_MARGIN]
+    for i in range(1, nrows):
+        row_y.append(row_y[-1] + row_h[i - 1] + P_VGAP)
+    box = {}
+    for t, c, r in PAPER_GRID:
+        box[t] = (P_MARGIN + c * (P_BW + P_GAP), row_y[r], P_BW, P_HEAD + P_ROW * len(rows_of[t]))
+    width = 2 * P_MARGIN + 3 * P_BW + 2 * P_GAP
+    height = row_y[-1] + row_h[-1] + P_MARGIN + 44  # legend line
+
+    def row_mid(t, col):
+        x, y, w, h = box[t]
+        i = [r["name"] for r in rows_of[t]].index(col)
+        return y + P_HEAD + P_ROW * i + P_ROW // 2
+
+    out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" font-family="%s">' % (width, height, width, height, "Times New Roman, Liberation Serif, serif")]
+    out.append('<rect width="100%" height="100%" fill="#FFFFFF"/>')
+    lines = []
+    labels = []
+
+    def link(child, col, parent, optional):
+        cx, cy, cw, ch = box[child]
+        px, py, pw, ph = box[parent]
+        dash = ' stroke-dasharray="9 6"' if optional else ""
+        if cx == px:  # same column: vertical link, parent above or below child
+            xm = cx + cw // 2 + (30 if child == "audit_log" else 0)
+            if cy > py:
+                y1, y2 = cy, py + ph
+                labels.append((xm + 10, y1 - 8, "N"))
+                labels.append((xm + 10, y2 + 24, "1"))
+            else:
+                y1, y2 = cy + ch, py
+                labels.append((xm + 10, y1 + 24, "N"))
+                labels.append((xm + 10, y2 - 8, "1"))
+            lines.append((xm, y1, xm, y2, dash))
+            return
+        y1 = row_mid(child, col)
+        pid = [r["name"] for r in rows_of[parent] if "PK" in r["keys"]][0]
+        y2 = row_mid(parent, pid)
+        if px < cx:  # parent to the left of child
+            x1, x2 = cx, px + pw
+            labels.append((x1 - 22, y1 - 6, "N"))
+            labels.append((x2 + 8, y2 - 6, "1"))
+        else:
+            x1, x2 = cx + cw, px
+            labels.append((x1 + 8, y1 - 6, "N"))
+            labels.append((x2 - 22, y2 - 6, "1"))
+        lines.append((x1, y1, x2, y2, dash))
+
+    for child, col, parent, refcol, nullable, ondel in single_fks(my):
+        link(child, col, parent, nullable)
+    for x1, y1, x2, y2, dash in lines:
+        out.append('<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="#333333" stroke-width="2.5"%s/>' % (x1, y1, x2, y2, dash))
+    for t in TABLE_ORDER:
+        x, y, w, h = box[t]
+        color = COLOR_OF[t]
+        out.append('<rect x="%d" y="%d" width="%d" height="%d" fill="#FFFFFF" stroke="%s" stroke-width="2.5"/>' % (x, y, w, h, color))
+        out.append('<rect x="%d" y="%d" width="%d" height="%d" fill="%s"/>' % (x, y, w, P_HEAD, color))
+        out.append('<text x="%d" y="%d" font-size="24" font-weight="bold" fill="#FFFFFF" text-anchor="middle">%s</text>' % (x + w // 2, y + 28, t))
+        for i, r in enumerate(rows_of[t]):
+            ry = y + P_HEAD + P_ROW * i + 23
+            tag = "PK" if "PK" in r["keys"] else "FK"
+            fill, ink = BADGE[tag]
+            out.append('<rect x="%d" y="%d" width="38" height="22" rx="4" fill="%s"/>' % (x + 10, ry - 17, fill))
+            out.append('<text x="%d" y="%d" font-size="16" font-weight="bold" fill="%s" text-anchor="middle">%s</text>' % (x + 29, ry - 1, ink, tag))
+            out.append('<text x="%d" y="%d" font-size="22" fill="#111111">%s</text>' % (x + 58, ry, r["name"]))
+    for lx, ly, txt in labels:
+        out.append('<text x="%d" y="%d" font-size="20" font-weight="bold" fill="#333333">%s</text>' % (lx, ly, txt))
+    ly = height - 14
+    out.append('<text x="%d" y="%d" font-size="19" fill="#333333">PK = primary key, FK = foreign key. 1 and N mark the one side and the many side of a link. Dashed line = the link may be empty.</text>' % (P_MARGIN, ly))
+    out.append("</svg>")
+    return "\n".join(out) + "\n"
+
+
 # ------------------------------------------------------------------ main
 
 
 def main():
+    if "--paper" in sys.argv:
+        out_dir = os.path.join(ROOT, "docs", "paper", "figures")
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "OccuAid_ERD_paper.svg"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(build_paper_svg(parse_mysql()))
+        print("wrote docs/paper/figures/OccuAid_ERD_paper.svg")
+        return
     if "--check" in sys.argv:
         run_checks()
         return
