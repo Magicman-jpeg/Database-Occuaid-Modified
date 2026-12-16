@@ -36,10 +36,10 @@ CITY = "Quezon City, Philippines"
 # To add or drop an author, add or delete one line here. The email may be None (the line is then left out).
 AUTHORS = [
     ("Marie Antoinette P. Alpuerto", "netalpuerto09@gmail.com"),
-    ("Jay Clifferson P. Arevalo", "jayclifferosnarevalo81@gmail.com"),
+    ("Jay Clifferson P. Arevalo", "jaycliffersonarevalo81@gmail.com"),
     ("Christopher Z. Balana", "christopherzbalana@iskolarngbayan.pup.edu.ph"),
     ("Fiona Lei B. Bravo", "leifiona21@gmail.com"),
-    ("Victor G. Quirit III", None),  # email not recorded yet: put it here as a string
+    ("Victor G. Quirit III", "victor.quiritiii@gmail.com"),
 ]
 
 KEYWORDS = "hospital bed management, room allocation, role-based access, admission records, web application"
@@ -532,7 +532,7 @@ def author_table():
 
     def block(a):
         name, email = a
-        lines = [name, DEPT, UNIV, CITY] + ([email] if email else [])
+        lines = [name, DEPT, UNIV, CITY, email]
         return "".join(para([run(t, size=SZ_AUTHOR, bold=(i == 0))], jc="center", after=0) for i, t in enumerate(lines))
 
     x = ('<w:tbl><w:tblPr><w:tblW w:w="%d" w:type="dxa"/><w:jc w:val="center"/><w:tblLayout w:type="fixed"/></w:tblPr>'
