@@ -46,20 +46,19 @@ KEYWORDS = "hospital bed management, room allocation, role-based access, admissi
 
 REFERENCES = [
     "J.-N. Kim and I.-H. Oh, \"Optimizing hospital bed capacity and resource allocation using inflow and outflow indices for effective healthcare management,\" INQUIRY: J. Health Care Org., Provision, Financing, vol. 61, 2024, doi: 10.1177/00469580241304244.",
-    "Centers for Disease Control and Prevention (CDC), \"Guidelines for Environmental Infection Control in Health-Care Facilities,\" CDC, Atlanta, GA, USA, Tech. Rep., 2019.",
+    "J. D. Siegel, E. Rhinehart, M. Jackson, L. Chiarello, and the Healthcare Infection Control Practices Advisory Committee, \"2007 Guideline for Isolation Precautions: Preventing Transmission of Infectious Agents in Health Care Settings,\" CDC, Atlanta, GA, USA, 2007 (last updated Jul. 2019).",
     "S. Banerjee, \"IoT-based smart hospital management system: Real-time patient monitoring, resource allocation, and workflow automation,\" Int. J. Res. Appl. Sci. Eng. Technol. (IJRASET), vol. 14, pp. 3550\u20133555, 2026, doi: 10.22214/ijraset.2026.84167.",
     "T. W. Araya and A. Mengsteab, \"Designing web-based library management system,\" Int. J. Eng. Res. Technol. (IJERT), vol. 9, no. 10, pp. 272\u2013277, Oct. 2020, doi: 10.17577/IJERTV9IS100131.",
     "R. T. Fielding, \"Architectural styles and the design of network-based software architectures,\" Ph.D. dissertation, Dept. Inf. Comput. Sci., Univ. California, Irvine, CA, USA, 2000.",
-    "SQLite Consortium, \"SQLite Documentation,\" SQLite Official Documentation, 2026.",
-    "The PHP Group, \"PHP Manual: PHP Data Objects (PDO),\" PHP Documentation, 2026.",
-    "OpenJS Foundation, \"Express: Fast, unopinionated, minimalist web framework for Node.js.\"",
+    "SQLite, \"SQLite Documentation.\" [Online]. Available: https://www.sqlite.org/docs.html (accessed Dec. 20, 2026).",
+    "The PHP Group, \"PHP Manual: PHP Data Objects (PDO).\" [Online]. Available: https://www.php.net/manual/en/book.pdo.php (accessed Dec. 20, 2026).",
     "S. Tilkov and S. Vinoski, \"Node.js: Using JavaScript to build high-performance network programs,\" IEEE Internet Comput., vol. 14, no. 6, pp. 80\u201383, Nov./Dec. 2010.",
-    "Mozilla Developer Network (MDN), \"Fetch API,\" MDN Web Docs, 2026.",
+    "Mozilla Developer Network, \"Fetch API,\" MDN Web Docs. [Online]. Available: https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API (accessed Dec. 20, 2026).",
     "E. F. Codd, \"A relational model of data for large shared data banks,\" Commun. ACM, vol. 13, no. 6, pp. 377\u2013387, Jun. 1970.",
     "C. J. Date, An Introduction to Database Systems, 8th ed. Boston, MA, USA: Addison-Wesley, 2004.",
-    "I. Hickson, \"Web storage (second edition),\" W3C Recommendation, Jan. 2021.",
+    "I. Hickson et al., \"Web Storage (Second Edition),\" W3C Recommendation, Apr. 19, 2016. [Online]. Available: https://www.w3.org/TR/webstorage/",
     "G. J. Myers, C. Sandler, and T. Badgett, The Art of Software Testing, 3rd ed. Hoboken, NJ, USA: John Wiley & Sons, 2011.",
-    "M. A. Umar, \"A study of software testing: Categories, levels, techniques, and types,\" TechRxiv, 2020, doi: 10.36227/techrxiv.12578714.v1.",
+    "M. A. Umar, \"A study of software testing: Categories, levels, techniques, and types,\" TechRxiv, preprint, 2020, doi: 10.36227/techrxiv.12578714.v1.",
 ]
 
 
@@ -147,9 +146,9 @@ def build_content(res):
          "exact name and birth date match (case differs, other contact): 409 duplicate_patient with the exact warning text"),
         ("T7", "Move keeps history", "Move a patient", "Old record kept", "workflow",
          "history: old placement MOVED with ended_at, new ACTIVE, same admission"),
-        ("T8", "Two users, one bed", "Two assigns at once", "One succeeds", "workflow",
+        ("T8", "Two users, one bed", "Two assigns at once, PHP backend", "One succeeds", "workflow",
          "two simultaneous assigns to one bed: exactly one succeeds (5 rounds)"),
-        ("T9", "Shared bed race", "Two devices, one bed", "One succeeds", "shared",
+        ("T9", "Shared bed race", "Two assigns at once, shared function", "One succeeds", "shared",
          "bed race: exactly one assignment wins"),
     ]
     rows4 = [(cid, cond, exp, actual(res, suite, key)) for cid, _purpose, cond, exp, suite, key in cases]
@@ -158,14 +157,16 @@ def build_content(res):
     abstract = (
         "Hospital admission desks often assign rooms and beds by hand, which slows admissions and invites mistakes, "
         "such as placing a contagious patient beside a weak one. This paper presents OccuAid, a web application that "
-        "helps three kinds of staff (Admitting Staff, Supervisor Nurse and Administrative Officer) see which rooms and "
+        "helps three roles (Admitting Staff, Supervisor Nurse and Administrative Officer) see which rooms and "
         "beds are free, register patients, place, move and discharge them, and keep a record of every step. The system "
-        "holds 32 rooms with 68 beds and checks each placement against simple rules on condition, age and sex. It warns "
-        "about duplicate patient records, locks sign-in after five wrong tries and writes every action to an audit log. "
-        "OccuAid runs in three ways: a PHP backend with a local database, a shared version on Vercel, and a version that "
-        "keeps data in each browser. The automated tests passed (%s checks, plus a %s-check browser walkthrough). They ran on "
-        "local servers and a fake Redis store. The MySQL schema was never run, the live Vercel site and a real Upstash "
-        "database were not tested, and no user acceptance test with real staff has been done." % (num(auto), e2e))
+        "holds 32 rooms with 68 beds and checks each placement against rules on patient condition, age and sex. It warns "
+        "about duplicate patient records, locks sign-in after five failed logins and writes every action to an audit log. "
+        "OccuAid runs in three configurations: a PHP backend with a local SQLite database, a shared Vercel function with "
+        "Upstash Redis storage, and a browser-only version in which each browser keeps its own independent storage. In "
+        "total, %s individual checks passed (%s in automated test suites and %s in a scripted browser walkthrough). They "
+        "ran on local servers and a simulated Redis store. The MySQL schema was prepared but never executed, the live "
+        "Vercel site and a real Upstash database were not tested, no user acceptance test with hospital staff has been "
+        "done, and response times were not measured." % (num(auto + e2e), num(auto), num(e2e)))
 
     B = []
     h1 = lambda t: B.append(("h1", t))
@@ -186,64 +187,73 @@ def build_content(res):
         "check every placement against written rules before it is saved;",
         "keep a record of each admission, move and discharge, so that nothing is overwritten."])
     p("The system is built for a hospital with 32 rooms and 68 beds. The rooms include wards for men and for women, "
-      "pediatric wards, private and semi-private rooms, intensive care rooms and isolation rooms. Billing, medical "
-      "charts and doctors' orders are outside the scope of OccuAid. It only answers where a patient is, where a "
-      "patient can go, and who changed what.")
+      "pediatric wards, private and semi-private rooms, intensive care rooms and isolation rooms. OccuAid is a "
+      "focused administrative application for rooms and beds, not a hospital information system. It only answers "
+      "where a patient is, where a patient can go, and who changed what.")
     p("This paper describes the problem, the design, the tests and their results. It also says plainly what has not "
       "been tested.")
 
     h1("II. BACKGROUND")
-    p("OccuAid follows the way an admission is handled in the hospital. Three kinds of staff take part, and each one "
+    p("OccuAid follows the way an admission is handled in the hospital. Three roles take part, and each one "
       "sees only the screens that belong to the job ({T:roles}). The process has seven steps:")
     nl(["The patient arrives and asks Admitting Staff for admission.",
         "Admitting Staff checks Home and Capacity for free rooms and beds.",
-        "Admitting Staff asks the Supervisor Nurse for a go-signal. If no suitable room exists, the admission is held or declined.",
-        "Staff discuss pricing with the patient. This happens outside OccuAid, which has no pricing or billing.",
-        "Admitting Staff checks for an existing record and registers the patient as Awaiting Placement.",
-        "The Supervisor Nurse assigns the room and bed, and later handles moves and discharges.",
-        "The Administrative Officer keeps the rooms and beds up to date."])
+        "Admitting Staff coordinates with the Supervisor Nurse to get a go-signal. This is manual coordination between staff, not an approval function in OccuAid.",
+        "If no suitable room exists, the admission is held or declined.",
+        "On the go-signal, Admitting Staff discusses pricing with the patient. This happens outside OccuAid, which has no pricing or billing.",
+        "Admitting Staff checks for an existing record and registers the patient as Awaiting Placement. The Supervisor Nurse then assigns the room and bed, and later handles moves and discharges.",
+        "The Administrative Officer keeps the rooms, beds and amenities up to date."])
     B.append(("table", "roles", "Staff roles", ["Role", "What they do", "What they cannot do"], [
-        ["Admitting Staff", "Check capacity, register patients, resolve duplicates", "Assign beds"],
+        ["Admitting Staff", "See availability, register patients, review duplicates", "Assign, move or discharge patients"],
         ["Supervisor Nurse", "Assign, move and discharge patients", "Register patients, manage rooms"],
-        ["Administrative Officer", "Manage rooms, beds and staff accounts", "See patient records"],
+        ["Administrative Officer", "Manage rooms, capacities, amenities and maintenance, approve staff accounts", "See patient records"],
     ], [1250, 2000, 1610]))
-    p("All three roles can read the audit log, which lists who did what and when. New staff can ask for an account "
-      "from the sign-in page, but the Administrative Officer must approve it before the person can sign in.")
+    p("All three roles can read the audit log, which lists who did what and when. Its entries use patient codes, but "
+      "the log still needs the same care as any other sensitive data. New staff can ask for an account from the "
+      "sign-in page, but the Administrative Officer must approve it before the person can sign in.")
 
     h1("III. LITERATURE REVIEW")
     p("Banerjee describes a smart hospital management system that combines real-time patient monitoring, resource "
       "allocation and workflow automation [3]. Such systems rely on sensors and connected devices, which a small "
-      "hospital may not have. OccuAid takes the resource allocation and workflow ideas only, and runs on an ordinary "
-      "web browser.")
-    p("Araya and Mengsteab present the design of a web-based library management system [4]. Their paper moves from "
-      "database design to architecture, interface, modules and testing. We use the same order in Section IV, because it "
-      "suits a student project and makes the design easy to follow. A library tracks books, while a hospital tracks "
-      "people, so OccuAid adds placement rules, a duplicate check and an audit trail that a library does not need.")
+      "hospital may not have. OccuAid therefore takes only the resource allocation and workflow ideas, and runs on an "
+      "ordinary web browser.")
+    p("Beyond hospital systems, Araya and Mengsteab present the design of a web-based library management system [4]. "
+      "We use it only as a comparison for developing a web-based system, not as a hospital reference. Their paper moves "
+      "from database design to architecture, interface, modules and testing. We use the same order in Section IV, "
+      "because it suits a student project and makes the design easy to follow. A library tracks books, while a "
+      "hospital tracks people, so OccuAid adds placement rules, a duplicate check and an audit trail that a library "
+      "does not need.")
 
     h1("IV. METHODOLOGY")
     p("OccuAid follows a client-server style in which the screen asks and the server answers through a simple, fixed "
       "set of requests [5]. Locally, data is kept in SQLite [6] and reached from PHP through its PDO interface [7]. "
-      "We did not use a web framework such as Express [8]. The shared version is a small Node.js function [9], and "
-      "the screens talk to the server with the browser's fetch feature [10].")
+      "The shared version is a small Node.js function [8], and the screens talk to the server with the browser's "
+      "fetch feature [9].")
 
     h2("A. Database Design")
     p("The design has three levels:")
     bl(["Conceptual: patients are admitted, and each admission is placed in beds that belong to rooms. Staff accounts act on them.",
-        "Logical: ten tables follow the relational model [11], [12]: users, sessions, login attempts, room types, rooms, beds, patients, admissions, placements and the audit log.",
+        "Logical: ten tables follow the relational model [10], [11]: Users, Sessions, Login Attempts, Room Types, Rooms, Beds, Patients, Admissions, Placements and Audit Log.",
         "Physical: a SQLite file is used and tested. A MySQL file is written but was never run."])
-    p("A placement never replaces an earlier one. When a patient moves, the old placement is marked as moved and a new "
-      "one is added, so the history stays complete. {F:erd} shows the ten tables as boxes. Each box lists its primary "
-      "key (PK) and its foreign keys (FK), and the lines join each table to the one it depends on, with 1 on the "
-      "single side and N on the many side. Sessions and the audit log hang from users, rooms and beds hang from room "
-      "types, and placements join admissions, beds, rooms and users.")
+    p("{F:erd} shows the ten tables as boxes. Each box lists its primary key (PK) and its foreign keys (FK). A line "
+      "joins a table to the table it depends on, with 1 on the single side and N on the many side. One user has many "
+      "sessions and many audit entries. One room type has many rooms, and one room has many beds. One patient has "
+      "many admissions, and one admission has many placements. Login Attempts is not joined to another table.")
+    p("A placement links an admission to a room and a bed. It stores room_id and bed_id together, and both schema files "
+      "declare a composite foreign key from them to the bed's own room, so the database rejects a bed that is not in "
+      "the stated room. A placement never replaces an earlier one. The Active placement is the patient's current bed. "
+      "When a patient moves, the old placement becomes Moved and a new Active one is added. When a patient is "
+      "discharged, the last placement becomes Discharged. Moved and Discharged placements are the history.")
     B.append(("fig", "erd", "Entity relationship diagram (keys only)", True, 6.4))
 
     h2("B. Architecture Design")
-    p("The same screens and rules run in three ways ({F:arch}). In API mode the browser talks to the PHP backend and a "
-      "local database. In shared mode a Vercel function applies the same rules and keeps one copy of the data in "
-      "Upstash Redis, so every device sees the same rooms. In store mode there is no server: the browser keeps its own "
-      "copy using web storage [13], and this is what GitHub Pages serves. The figure shows the browser on top, the "
-      "server side in the middle and the storage at the bottom, one column for each mode.")
+    p("The same screens run in three configurations ({F:arch}), with similar functions and rules but different storage "
+      "and sharing. In API Mode the browser talks to the PHP backend and a local SQLite database. In Shared Mode the "
+      "browser talks to a Vercel serverless function on Node.js, which keeps one shared data store in Upstash Redis, so "
+      "every device sees the same rooms. In Store Mode there is no backend server: each browser keeps its own "
+      "independent copy using web storage [12], and this is what GitHub Pages hosts. The security of the three is "
+      "not identical. The figure shows the browser on top, the server side in the middle and the storage at the "
+      "bottom, one column for each mode.")
     B.append(("fig", "arch", "Architecture of the three modes", False, 3.3))
 
     h2("C. Interface Design")
@@ -251,59 +261,63 @@ def build_content(res):
       "few plain principles of human-computer interaction: show the system state, prevent errors, and give feedback.")
     bl(["Capacity shows every room as a card with its status and one square per bed.",
         "Buttons make a click sound and show a pressed state, and the sound can be switched off.",
-        "A wrong sign-in five times locks the account for 30 seconds, with a visible countdown.",
+        "Five failed sign-ins lock the account for 30 seconds, with a visible countdown.",
         "Rules that must never be broken block the action, and the screen says why."])
-    p("Two more features protect the records. When Admitting Staff register a patient whose name and birth date "
-      "already exist, the screen stops and asks whether this is the same person. Every action, such as a placement, a "
-      "move, a discharge or a new room, is written to the audit log with the user's name and the time in the "
-      "Philippines.")
+    p("Two more features protect the records. When Admitting Staff register a patient with the same first name, last "
+      "name and birth date as an existing patient, the screen warns and asks for a review. Staff then choose the "
+      "existing patient or register a new one, because a match is not automatically the same person. Every action, "
+      "such as a placement, a move, a discharge or a new room, is written to the audit log with the user's name and "
+      "the time in the Philippines.")
     p("{F:capacity} shows the Capacity screen for Admitting Staff. The top bar holds the menu and the sound switch. "
-      "Below it are the room type and status filters and the room cards. Cards marked Near Full or Available, with "
-      "filled and empty bed squares, show the beds at a glance.")
+      "Below it are the room type and status filters and the room cards. Each card shows the room status (Near Full "
+      "or Available) and a row of filled and empty squares that show which beds are free.")
     B.append(("fig", "04-capacity", "Capacity screen with room cards and bed squares", False, 3.3))
 
     h2("D. Module Design")
-    p("The system has seven modules ({T:modules}). The main flow is shown in {F:flow}. It lists the steps from the "
-      "availability check to discharge, with the role that does each one. A dashed side box shows the case with no "
-      "suitable room, and a dashed line shows that a move is optional.")
+    p("The system has seven modules ({T:modules}). Room Management covers room information, bed capacity, amenities "
+      "and maintenance. Staff account approval is listed under Sign-in and Accounts. Only the Supervisor Nurse "
+      "assigns, moves and discharges patients.")
     B.append(("table", "modules", "Module summary", ["Module", "Purpose", "Main user", "Output"], [
-        ["Sign-in and accounts", "Safe entry, staff registration with approval", "All roles", "Session, pending accounts"],
+        ["Sign-in and Accounts", "Safe entry, staff registration with approval", "All roles", "Session, pending accounts"],
         ["Capacity", "Show rooms and beds", "All roles", "Room cards"],
         ["Registration", "Add a patient, check duplicates", "Admitting Staff", "Awaiting Placement"],
         ["Placement", "Assign, move and discharge", "Supervisor Nurse", "Bed taken or freed"],
         ["Admissions", "List stays and history", "Admitting, Nurse", "History view"],
-        ["Room management", "Add, edit, close rooms", "Administrative Officer", "Updated rooms"],
-        ["Audit log", "Record each action", "All roles", "Searchable list"],
+        ["Room Management", "Room info, bed capacity, amenities, maintenance", "Administrative Officer", "Updated rooms"],
+        ["Audit Log", "Record each action", "All roles", "Searchable list"],
     ], [1150, 1500, 1100, 1110]))
-    p("Placement follows rules based on condition (stable, contagious, critical, or both contagious and critical), "
-      "age and sex. Pediatric wards take patients aged 18 and under, and wards are matched to the patient's sex. "
-      "Registration compares name and birth date, and warns when a match exists. The user then picks the existing "
-      "patient or registers a new one. A move asks the nurse to review the condition first.")
-    B.append(("fig", "flow", "Main flow from registration to discharge", False, 2.9))
+    p("{F:matrix} shows which room types each patient may use, based on condition (stable, contagious, critical, or "
+      "both contagious and critical), age and sex. The rules apply only to rooms that are active, not under "
+      "maintenance and have a free bed. Stable patients aged 18 and under use the Pediatric Ward of their sex, and "
+      "stable patients aged 19 and over use the adult ward of their sex. Contagious or critical patients are never "
+      "placed in a Ward or Semi-Private room. A move asks the nurse to review the condition first.")
+    B.append(("fig", "matrix", "Patient Placement Restrictions", True, 6.4))
 
     h1("V. EVALUATION METHOD")
-    p("We followed the usual levels of software testing [14], [15]. Each level has its own tests, and every test "
+    p("We followed the usual levels of software testing [13], [14]. Each level has its own tests, and every test "
       "prints a PASS or FAIL line that was saved to a file.")
     h2("A. Unit Testing")
     p("The rule engine that runs in the browser, the PHP placement rules, the database schema scripts and the sound "
       "module were tested one piece at a time.")
     h2("B. Integration Testing")
-    p("Eight suites send real requests to the PHP backend and check the answers and the database, for example the "
-      "role limits, the validation, the full admission flow, room management, the demo data, the audit log and staff "
-      "accounts. All of them used SQLite.")
+    p("Eight PHP test suites send real requests to the PHP backend and check the answers and the database. They cover "
+      "role limits, validation, the admission workflow, room management, demo data, the audit log and staff accounts. "
+      "All of them used SQLite.")
     h2("C. System Testing")
-    p("The shared function was run in a local Node server with a fake Redis store. A scripted browser (headless "
-      "Chromium) then walked through the screens as each role. This walkthrough was run in the per-browser mode only.")
+    p("The shared function was run in a local Node server against a fake Redis store. A scripted browser (headless "
+      "Chromium) then walked through the screens as each role on the browser-storage configuration. No live Vercel "
+      "site or real Upstash database was used.")
     h2("D. User Acceptance Testing")
     p("User acceptance testing has not been conducted. No hospital staff or other real users have tried OccuAid. "
       "This is the first thing to do next.")
 
     h1("VI. EXPERIMENTAL RESULTS")
-    p("{T:eval} lists the checks that were run fresh for this paper, and every one passed. In total, %s automated "
-      "checks passed, plus %s browser checks. All tests ran on local servers. The MySQL schema was never executed, and "
-      "neither the live Vercel site nor a real Upstash database was tested." % (num(auto), e2e))
+    p("{T:eval} lists the checks that were run fresh for this paper, and every one passed. In total, %s individual "
+      "checks passed: %s in automated test suites and %s in a scripted browser walkthrough. All tests ran on local "
+      "servers. The MySQL schema was never executed, and neither the live Vercel site nor a real Upstash database was "
+      "tested." % (num(auto + e2e), num(auto), num(e2e)))
     B.append(("table", "eval", "Evaluation summary", ["Level", "What ran", "Checks", "Result"], [
-        ["Unit", "Browser rules %s, PHP scripts %s, sound %s" % (store, scripts, audio), num(unit), "All passed"],
+        ["Unit", "Browser rules %s, check scripts %s, sound %s" % (store, scripts, audio), num(unit), "All passed"],
         ["Integration", "Eight PHP suites on SQLite", num(php_http), "All passed"],
         ["System", "Shared function %s, browser walkthrough %s" % (shared, e2e), num(system), "All passed"],
         ["Acceptance", "Not conducted", "0", "Not done"],
@@ -313,36 +327,37 @@ def build_content(res):
       "the in-browser and shared tests repeat many of the questions that the PHP tests ask, which helps show that the "
       "versions agree.")
     p("{T:cases} shows nine of the checks by name. They cover sign-in, the room-first rule, hard blocks, the duplicate "
-      "warning, move history and two users reaching for one bed.")
+      "warning, move history and two assignments reaching for one bed.")
     B.append(("table", "cases", "Selected test cases", ["Case", "Condition", "Expected", "Actual"],
               [[a, b, c_, d] for a, b, c_, d in rows4], [520, 2000, 1500, 840]))
     p("The next figures show what staff see. {F:register} is the Register Patient form with the three condition "
-      "boxes (Stable, Contagious, Critical) over the patient list. {F:dup} shows the duplicate step, with the warning, "
+      "boxes (Stable, Contagious, Critical) over the patient list. {F:dup} shows duplicate checking, with the warning, "
       "the two choices and the matching patient found in the list.")
     B.append(("fig", "06-register-patient", "Register Patient with three condition choices", False, 3.3))
-    B.append(("fig", "08-duplicate-select-existing", "Duplicate step: choosing an existing patient", False, 3.3))
+    B.append(("fig", "08-duplicate-select-existing", "Duplicate checking: choosing an existing patient", False, 3.3))
     p("{F:assign} is the Assign Room step in the nurse's view. A room is picked first, and only then a bed from "
       "that room. In {F:move} the nurse must review the patient's condition before choosing the new room, and the "
       "screen lists only the rooms that suit the patient.")
     B.append(("fig", "12-assign-bed", "Assign Room: room first, then bed", False, 3.3))
     B.append(("fig", "13-move-patient", "Move Patient with condition review", False, 3.3))
-    p("{F:history} shows the admission history of a moved patient. The earlier room is listed under previous "
+    p("{F:history} shows the Admission History of a moved patient. The earlier room is listed under previous "
       "placements and the move is counted, so nothing is lost. {F:rooms} is the Administrative Officer's Room "
       "Management table, with one row per room and its actions.")
-    B.append(("fig", "15-view-history", "Admission history with a kept placement", False, 3.3))
+    B.append(("fig", "15-view-history", "Admission History with a kept placement", False, 3.3))
     B.append(("fig", "18-room-management", "Room Management for the Administrative Officer", False, 3.3))
     p("The screenshots were taken with simulated data on a computer without internet, so the web font and some "
       "icons are missing. They do not change how the system works.")
 
     h1("VII. CONCLUSION")
     p("OccuAid brings room and bed tracking, placement rules, duplicate checks, history and an audit log into one web "
-      "application for three hospital roles, and it runs in three ways with the same rules. All %s automated checks "
-      "and the %s browser checks passed." % (num(auto), e2e))
-    p("There are limits. The MySQL schema was written but never run. Only a fake Redis store was used, so the live "
-      "Vercel site and a real Upstash database are untested. The per-browser mode keeps data in one browser, and its "
-      "sign-in is not real security. No real users have tested the system, and response times were not measured. "
-      "Next steps are to run the backend on MySQL, to test the live shared site and to hold a user acceptance test "
-      "with hospital staff.")
+      "application for three roles, and it runs in three configurations with similar rules. In total, %s individual "
+      "checks passed: %s in automated test suites and %s in a scripted browser walkthrough." % (num(auto + e2e), num(auto), num(e2e)))
+    p("There are limits. The MySQL schema was prepared but never executed. The shared configuration was tested only "
+      "locally against a simulated Redis store, so the live Vercel site and a real Upstash database are untested. The "
+      "browser-only configuration keeps independent storage in each browser, and its sign-in is not real security. No "
+      "hospital staff have tested the system, and response times were not measured. Future work is to validate the "
+      "backend on MySQL, to test the live deployment, to hold a user acceptance test with hospital staff and to "
+      "evaluate performance.")
     return B, abstract, stats
 
 
@@ -403,7 +418,7 @@ def check_citations(blocks, abstract):
 # ------------------------------------------------------------------
 # Figures
 # ------------------------------------------------------------------
-DRAWN = {"erd": "OccuAid_ERD_paper.png", "arch": "architecture.png", "flow": "flow.png"}
+DRAWN = {"erd": "OccuAid_ERD_paper.png", "arch": "architecture.png", "matrix": "placement-matrix.png"}
 
 
 def fig_path(key):

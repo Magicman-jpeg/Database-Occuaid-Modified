@@ -27,4 +27,4 @@ Screenshots were taken with `tools/capture_screenshots.cjs` (headless Chromium, 
 | 19-add-room.png | Add Room dialog | Administrative Officer, Room Management, Add Room |
 | 20-staff-accounts.png | Staff Accounts with a pending registration | Administrative Officer, Staff Accounts |
 
-Figures drawn by script are in `docs/paper/figures/`: `OccuAid_ERD_paper` (`python3 tools/build_erd.py --paper`), `architecture` and `flow` (`python3 tools/build_paper_figures.py`), each rendered to PNG by `node tools/render_svgs.cjs`.
+Figures drawn by script are in `docs/paper/figures/`: `OccuAid_ERD_paper` (`python3 tools/build_erd.py --paper`), `architecture` and `placement-matrix` (`python3 tools/build_paper_figures.py`), each rendered to PNG by `node tools/render_svgs.cjs`.

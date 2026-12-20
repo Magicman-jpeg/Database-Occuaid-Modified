@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the two drawn figures of the paper as SVG (standard library only, deterministic):
   docs/paper/figures/architecture.svg   browser, server side and storage in the three ways OccuAid runs
-  docs/paper/figures/flow.svg           register, assign, move and discharge
+  docs/paper/figures/placement-matrix.svg   Patient Placement Restrictions (condition, age and sex against room types)
 
 The simplified ERD comes from `python3 tools/build_erd.py --paper`. All SVG files are turned into PNG for the
 paper by `node tools/render_svgs.cjs` (headless Chromium). Run from anywhere: python3 tools/build_paper_figures.py
@@ -44,64 +44,69 @@ def architecture():
     cols = [20, 238, 456]
     cw = 184
     top = [
-        ["PHP backend", "(reference)", "Rules run on", "the server"],
-        ["Vercel function", "(JavaScript)", "Rules run on", "the server"],
-        ["No server", "(GitHub Pages)", "Rules run in", "the browser"],
+        ["PHP backend", "Rules run on", "the server"],
+        ["Vercel serverless", "function (Node.js)", "Rules run on", "the server"],
+        ["No backend server", "Hosted on GitHub", "Pages. Rules run", "in the browser"],
     ]
     bottom = [
-        ["Database", "SQLite, local.", "MySQL file written", "but never run"],
-        ["Upstash Redis", "one shared copy", "for all devices"],
-        ["Browser", "storage", "One copy per", "browser"],
+        ["SQLite database", "local file", "MySQL file written", "but never run"],
+        ["Upstash Redis", "shared storage:", "one data store", "for all devices"],
+        ["Browser storage", "independent in", "each browser,", "not shared"],
     ]
-    tags = ["API mode", "Shared mode", "Store mode"]
+    tags = ["API Mode", "Shared Mode", "Store Mode"]
     for i, x in enumerate(cols):
         arrow(o, x + cw // 2, 126, x + cw // 2, 206)
-        o.append('<text x="%d" y="%d" font-size="20" font-style="italic" fill="#333333">%s</text>' % (x + cw // 2 + 10, 172, tags[i]))
-        box(o, x, 208, cw, 130, top[i], "#FDF1E3", "#B45F06")
+        o.append('<text x="%d" y="%d" font-size="18" font-style="italic" fill="#333333">%s</text>' % (x + cw // 2 + 10, 172, tags[i]))
+        box(o, x, 208, cw, 130, top[i], "#FDF1E3", "#B45F06", size=19)
         arrow(o, x + cw // 2, 338, x + cw // 2, 410)
-        box(o, x, 412, cw, 150, bottom[i], "#EAF5EA", "#2E7D32")
-    for i, t in enumerate(["Every mode shows the same screens and", "applies the same placement rules."]):
+        box(o, x, 412, cw, 150, bottom[i], "#EAF5EA", "#2E7D32", size=19)
+    for i, t in enumerate(["The modes offer similar functions and rules,", "but differ in storage, sharing and security."]):
         o.append('<text x="%d" y="%d" font-size="20" text-anchor="middle" fill="#333333">%s</text>' % (w // 2, 598 + i * 24, t))
     o.append("</svg>")
     return "\n".join(o) + "\n"
 
 
-def flow():
-    w, h = 660, 820
-    o = svg_open(w, h)
-    steps = [
-        (["1. Check availability", "Admitting Staff"], "#EAF0FA", "#2F5496"),
-        (["2. Go-signal", "Supervisor Nurse"], "#F4ECF7", "#7B3F8F"),
-        (["3. Duplicate check, then register", "Admitting Staff, Awaiting Placement"], "#EAF0FA", "#2F5496"),
-        (["4. Assign room, then bed", "Supervisor Nurse, Admitted"], "#F4ECF7", "#7B3F8F"),
-        (["5. Move (optional)", "Condition reassessed, old record kept"], "#F4ECF7", "#7B3F8F"),
-        (["6. Discharge", "Bed becomes available again"], "#F4ECF7", "#7B3F8F"),
+def placement_matrix():
+    """Grayscale table: which room types each patient condition may use (php/allocation.php, docs/store.js)."""
+    w = 900
+    cols = [(0, 230), (230, 320), (550, 350)]  # x offset, width
+    head = ["Patient Condition", "Eligible Room Types", "Additional Restrictions"]
+    rows = [
+        (["Stable (19 and over)"], ["Male Ward or Female Ward", "(matching sex), Semi-Private,", "Private"], ["Pediatric wards are not offered."]),
+        (["Stable (18 and under)"], ["Male or Female Pediatric Ward", "(matching sex), Semi-Private,", "Private"], ["Adult Male Ward and Female Ward", "are blocked."]),
+        (["Critical"], ["ICU Three-Bed, Private"], ["Not ICU Single or Isolation.", "No Ward or Semi-Private."]),
+        (["Contagious"], ["Isolation, Private"], ["No Ward, Semi-Private or ICU."]),
+        (["Contagious and Critical"], ["ICU Single, Private"], ["Not ICU Three-Bed or Isolation.", "No Ward or Semi-Private."]),
     ]
-    bw, bh, gap = 410, 78, 38
-    x = 30
-    y = 16
-    ys = []
-    for lines, fill, stroke in steps:
-        box(o, x, y, bw, bh, lines, fill, stroke)
-        ys.append(y)
-        y += bh + gap
-    for i in range(len(steps) - 1):
-        arrow(o, x + bw // 2, ys[i] + bh, x + bw // 2, ys[i + 1])
-    # No suitable room: hold or decline (side branch from step 2).
-    box(o, 480, ys[1] + 4, 170, 70, ["No suitable room", "Hold or decline"], "#FDF1E3", "#B45F06", size=17)
-    arrow(o, x + bw, ys[1] + bh // 2, 480, ys[1] + bh // 2, dash=True)
-    # Move loops back to placement is optional: skip arrow from step 4 to 6 on the right.
-    ex = x + bw + 28
-    o.append('<path d="M %d %d L %d %d L %d %d L %d %d" fill="none" stroke="#333333" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#a)"/>' % (x + bw, ys[3] + bh // 2, ex + 60, ys[3] + bh // 2, ex + 60, ys[5] + bh // 2, x + bw, ys[5] + bh // 2))
-    # Pricing note and officer.
-    box(o, 30, y - 8, 610, 80, ["Pricing is discussed outside OccuAid.", "The Administrative Officer keeps rooms and beds up to date."], "#F2F2F2", "#888888", bold_first=False, size=19)
+    size, lh, pad = 16, 22, 8
+    hh = 36
+    heights = [max(len(c) for c in r) * lh + 2 * pad for r in rows]
+    note_h = 36
+    h = hh + sum(heights) + note_h + 4
+    o = svg_open(w, h)
+    y = 2
+    o.append('<rect x="2" y="%d" width="%d" height="%d" fill="#D9D9D9" stroke="#000000" stroke-width="1.5"/>' % (y, w - 4, hh))
+    for (cx, cw), t in zip(cols, head):
+        o.append('<text x="%d" y="%d" font-size="%d" font-weight="bold" fill="#000000">%s</text>' % (cx + 12, y + 27, size, escape(t)))
+    y += hh
+    for r, rh in zip(rows, heights):
+        o.append('<rect x="2" y="%d" width="%d" height="%d" fill="#FFFFFF" stroke="#000000" stroke-width="1.5"/>' % (y, w - 4, rh))
+        for ci, ((cx, cw), lines) in enumerate(zip(cols, r)):
+            for li, t in enumerate(lines):
+                wt = "bold" if ci == 0 else "normal"
+                o.append('<text x="%d" y="%d" font-size="%d" font-weight="%s" fill="#000000">%s</text>' % (cx + 12, y + pad + 16 + li * lh, size, wt, escape(t)))
+        y += rh
+    o.append('<rect x="2" y="%d" width="%d" height="%d" fill="#F2F2F2" stroke="#000000" stroke-width="1.5"/>' % (y, w - 4, note_h))
+    o.append('<text x="12" y="%d" font-size="%d" fill="#000000">Every room must be active, not under maintenance, and have a free bed.</text>' % (y + 24, size))
+    for cx, _ in cols[1:]:
+        o.append('<line x1="%d" y1="2" x2="%d" y2="%d" stroke="#000000" stroke-width="1.5"/>' % (cx, cx, y))
     o.append("</svg>")
     return "\n".join(o) + "\n"
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    for name, text in (("architecture.svg", architecture()), ("flow.svg", flow())):
+    for name, text in (("architecture.svg", architecture()), ("placement-matrix.svg", placement_matrix())):
         with open(os.path.join(OUT, name), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
         print("wrote docs/paper/figures/" + name)

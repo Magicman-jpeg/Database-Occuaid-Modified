@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="398" viewBox="0 0 900 398" font-family="Times New Roman, Liberation Serif, serif">
+<defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker></defs>
+<rect width="100%" height="100%" fill="#FFFFFF"/>
+<rect x="2" y="2" width="896" height="36" fill="#D9D9D9" stroke="#000000" stroke-width="1.5"/>
+<text x="12" y="29" font-size="16" font-weight="bold" fill="#000000">Patient Condition</text>
+<text x="242" y="29" font-size="16" font-weight="bold" fill="#000000">Eligible Room Types</text>
+<text x="562" y="29" font-size="16" font-weight="bold" fill="#000000">Additional Restrictions</text>
+<rect x="2" y="38" width="896" height="82" fill="#FFFFFF" stroke="#000000" stroke-width="1.5"/>
+<text x="12" y="62" font-size="16" font-weight="bold" fill="#000000">Stable (19 and over)</text>
+<text x="242" y="62" font-size="16" font-weight="normal" fill="#000000">Male Ward or Female Ward</text>
+<text x="242" y="84" font-size="16" font-weight="normal" fill="#000000">(matching sex), Semi-Private,</text>
+<text x="242" y="106" font-size="16" font-weight="normal" fill="#000000">Private</text>
+<text x="562" y="62" font-size="16" font-weight="normal" fill="#000000">Pediatric wards are not offered.</text>
+<rect x="2" y="120" width="896" height="82" fill="#FFFFFF" stroke="#000000" stroke-width="1.5"/>
+<text x="12" y="144" font-size="16" font-weight="bold" fill="#000000">Stable (18 and under)</text>
+<text x="242" y="144" font-size="16" font-weight="normal" fill="#000000">Male or Female Pediatric Ward</text>
+<text x="242" y="166" font-size="16" font-weight="normal" fill="#000000">(matching sex), Semi-Private,</text>
+<text x="242" y="188" font-size="16" font-weight="normal" fill="#000000">Private</text>
+<text x="562" y="144" font-size="16" font-weight="normal" fill="#000000">Adult Male Ward and Female Ward</text>
+<text x="562" y="166" font-size="16" font-weight="normal" fill="#000000">are blocked.</text>
+<rect x="2" y="202" width="896" height="60" fill="#FFFFFF" stroke="#000000" stroke-width="1.5"/>
+<text x="12" y="226" font-size="16" font-weight="bold" fill="#000000">Critical</text>
+<text x="242" y="226" font-size="16" font-weight="normal" fill="#000000">ICU Three-Bed, Private</text>
+<text x="562" y="226" font-size="16" font-weight="normal" fill="#000000">Not ICU Single or Isolation.</text>
+<text x="562" y="248" font-size="16" font-weight="normal" fill="#000000">No Ward or Semi-Private.</text>
+<rect x="2" y="262" width="896" height="38" fill="#FFFFFF" stroke="#000000" stroke-width="1.5"/>
+<text x="12" y="286" font-size="16" font-weight="bold" fill="#000000">Contagious</text>
+<text x="242" y="286" font-size="16" font-weight="normal" fill="#000000">Isolation, Private</text>
+<text x="562" y="286" font-size="16" font-weight="normal" fill="#000000">No Ward, Semi-Private or ICU.</text>
+<rect x="2" y="300" width="896" height="60" fill="#FFFFFF" stroke="#000000" stroke-width="1.5"/>
+<text x="12" y="324" font-size="16" font-weight="bold" fill="#000000">Contagious and Critical</text>
+<text x="242" y="324" font-size="16" font-weight="normal" fill="#000000">ICU Single, Private</text>
+<text x="562" y="324" font-size="16" font-weight="normal" fill="#000000">Not ICU Three-Bed or Isolation.</text>
+<text x="562" y="346" font-size="16" font-weight="normal" fill="#000000">No Ward or Semi-Private.</text>
+<rect x="2" y="360" width="896" height="36" fill="#F2F2F2" stroke="#000000" stroke-width="1.5"/>
+<text x="12" y="384" font-size="16" fill="#000000">Every room must be active, not under maintenance, and have a free bed.</text>
+<line x1="230" y1="2" x2="230" y2="360" stroke="#000000" stroke-width="1.5"/>
+<line x1="550" y1="2" x2="550" y2="360" stroke="#000000" stroke-width="1.5"/>
+</svg>

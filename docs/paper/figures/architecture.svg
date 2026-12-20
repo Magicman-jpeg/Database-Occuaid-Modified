@@ -7,43 +7,43 @@
 <text x="330" y="90" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">Administrative Officer</text>
 <text x="330" y="118" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">Screens built with HTML, CSS and JavaScript</text>
 <line x1="112" y1="126" x2="112" y2="206" stroke="#333333" stroke-width="2.5" marker-end="url(#a)"/>
-<text x="122" y="172" font-size="20" font-style="italic" fill="#333333">API mode</text>
+<text x="122" y="172" font-size="18" font-style="italic" fill="#333333">API Mode</text>
 <rect x="20" y="208" width="184" height="130" rx="8" fill="#FDF1E3" stroke="#B45F06" stroke-width="2.5"/>
-<text x="112" y="237" font-size="22" font-weight="bold" text-anchor="middle" fill="#111111">PHP backend</text>
-<text x="112" y="265" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">(reference)</text>
-<text x="112" y="293" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">Rules run on</text>
-<text x="112" y="321" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">the server</text>
+<text x="112" y="252" font-size="19" font-weight="bold" text-anchor="middle" fill="#111111">PHP backend</text>
+<text x="112" y="277" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">Rules run on</text>
+<text x="112" y="302" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">the server</text>
 <line x1="112" y1="338" x2="112" y2="410" stroke="#333333" stroke-width="2.5" marker-end="url(#a)"/>
 <rect x="20" y="412" width="184" height="150" rx="8" fill="#EAF5EA" stroke="#2E7D32" stroke-width="2.5"/>
-<text x="112" y="451" font-size="22" font-weight="bold" text-anchor="middle" fill="#111111">Database</text>
-<text x="112" y="479" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">SQLite, local.</text>
-<text x="112" y="507" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">MySQL file written</text>
-<text x="112" y="535" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">but never run</text>
+<text x="112" y="454" font-size="19" font-weight="bold" text-anchor="middle" fill="#111111">SQLite database</text>
+<text x="112" y="479" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">local file</text>
+<text x="112" y="504" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">MySQL file written</text>
+<text x="112" y="529" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">but never run</text>
 <line x1="330" y1="126" x2="330" y2="206" stroke="#333333" stroke-width="2.5" marker-end="url(#a)"/>
-<text x="340" y="172" font-size="20" font-style="italic" fill="#333333">Shared mode</text>
+<text x="340" y="172" font-size="18" font-style="italic" fill="#333333">Shared Mode</text>
 <rect x="238" y="208" width="184" height="130" rx="8" fill="#FDF1E3" stroke="#B45F06" stroke-width="2.5"/>
-<text x="330" y="237" font-size="22" font-weight="bold" text-anchor="middle" fill="#111111">Vercel function</text>
-<text x="330" y="265" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">(JavaScript)</text>
-<text x="330" y="293" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">Rules run on</text>
-<text x="330" y="321" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">the server</text>
+<text x="330" y="240" font-size="19" font-weight="bold" text-anchor="middle" fill="#111111">Vercel serverless</text>
+<text x="330" y="265" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">function (Node.js)</text>
+<text x="330" y="290" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">Rules run on</text>
+<text x="330" y="315" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">the server</text>
 <line x1="330" y1="338" x2="330" y2="410" stroke="#333333" stroke-width="2.5" marker-end="url(#a)"/>
 <rect x="238" y="412" width="184" height="150" rx="8" fill="#EAF5EA" stroke="#2E7D32" stroke-width="2.5"/>
-<text x="330" y="465" font-size="22" font-weight="bold" text-anchor="middle" fill="#111111">Upstash Redis</text>
-<text x="330" y="493" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">one shared copy</text>
-<text x="330" y="521" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">for all devices</text>
+<text x="330" y="454" font-size="19" font-weight="bold" text-anchor="middle" fill="#111111">Upstash Redis</text>
+<text x="330" y="479" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">shared storage:</text>
+<text x="330" y="504" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">one data store</text>
+<text x="330" y="529" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">for all devices</text>
 <line x1="548" y1="126" x2="548" y2="206" stroke="#333333" stroke-width="2.5" marker-end="url(#a)"/>
-<text x="558" y="172" font-size="20" font-style="italic" fill="#333333">Store mode</text>
+<text x="558" y="172" font-size="18" font-style="italic" fill="#333333">Store Mode</text>
 <rect x="456" y="208" width="184" height="130" rx="8" fill="#FDF1E3" stroke="#B45F06" stroke-width="2.5"/>
-<text x="548" y="237" font-size="22" font-weight="bold" text-anchor="middle" fill="#111111">No server</text>
-<text x="548" y="265" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">(GitHub Pages)</text>
-<text x="548" y="293" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">Rules run in</text>
-<text x="548" y="321" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">the browser</text>
+<text x="548" y="240" font-size="19" font-weight="bold" text-anchor="middle" fill="#111111">No backend server</text>
+<text x="548" y="265" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">Hosted on GitHub</text>
+<text x="548" y="290" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">Pages. Rules run</text>
+<text x="548" y="315" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">in the browser</text>
 <line x1="548" y1="338" x2="548" y2="410" stroke="#333333" stroke-width="2.5" marker-end="url(#a)"/>
 <rect x="456" y="412" width="184" height="150" rx="8" fill="#EAF5EA" stroke="#2E7D32" stroke-width="2.5"/>
-<text x="548" y="451" font-size="22" font-weight="bold" text-anchor="middle" fill="#111111">Browser</text>
-<text x="548" y="479" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">storage</text>
-<text x="548" y="507" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">One copy per</text>
-<text x="548" y="535" font-size="22" font-weight="normal" text-anchor="middle" fill="#111111">browser</text>
-<text x="330" y="598" font-size="20" text-anchor="middle" fill="#333333">Every mode shows the same screens and</text>
-<text x="330" y="622" font-size="20" text-anchor="middle" fill="#333333">applies the same placement rules.</text>
+<text x="548" y="454" font-size="19" font-weight="bold" text-anchor="middle" fill="#111111">Browser storage</text>
+<text x="548" y="479" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">independent in</text>
+<text x="548" y="504" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">each browser,</text>
+<text x="548" y="529" font-size="19" font-weight="normal" text-anchor="middle" fill="#111111">not shared</text>
+<text x="330" y="598" font-size="20" text-anchor="middle" fill="#333333">The modes offer similar functions and rules,</text>
+<text x="330" y="622" font-size="20" text-anchor="middle" fill="#333333">but differ in storage, sharing and security.</text>
 </svg>
