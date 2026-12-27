@@ -192,10 +192,10 @@ async function api(method, path, body) {
 
 const errMsg = (r) => {
   if (r.data && (r.data.message || r.data.error)) return r.data.message || r.data.error;
-  if (r.status === 404) return 'Error 404: the server route was not found. Redeploy the site, then hard-refresh (Ctrl+Shift+R).';
-  if (r.status >= 500) return `Error ${r.status}: the server failed. Open /api/health?deep=1 on this site for details.`;
-  if (r.status >= 400) return `Error ${r.status}: the server sent an unexpected reply. Hard-refresh (Ctrl+Shift+R) and try again.`;
-  return 'Something went wrong. Try again.';
+  if (r.status === 404) return 'Hmm, we could not find that. Redeploy the site, then hard-refresh (Ctrl+Shift+R).';
+  if (r.status >= 500) return `Hmm, the server hit a snag (error ${r.status}). Try again in a moment, or open /api/health?deep=1 on this site for details.`;
+  if (r.status >= 400) return `Hmm, that did not go through (error ${r.status}). Hard-refresh (Ctrl+Shift+R) and try again.`;
+  return 'Hmm, that did not go through. Try again in a moment.';
 };
 
 function badgeFor(status) {
@@ -445,7 +445,7 @@ function renderLogin(notice) {
         form.password.focus();
         snd('success');
       } else {
-        setAlert(form, 'err', esc(r.status === 404 ? 'Badge not recognised.' : errMsg(r)));
+        setAlert(form, 'err', esc(r.status === 404 ? 'We could not find that badge. Check the number and try again.' : errMsg(r)));
         snd('error');
       }
     });
@@ -513,7 +513,7 @@ function renderLogin(notice) {
     form.password.value = '';
     if (r.status === 429 && r.data.retry_after_seconds > 0) { startLock(r.data.retry_after_seconds, username); form.password.focus(); return; }
     setPending(btn, false, 'Sign in');
-    setAlert(form, 'err', esc(r.status === 401 ? 'Invalid username or password.' : errMsg(r)));
+    setAlert(form, 'err', esc(r.status === 401 ? 'That username and password did not match. Try again.' : errMsg(r)));
     if (loose.length) setAlert(form, 'err', esc(loose[0]));
     form.password.value = '';
     form.password.focus();
@@ -619,7 +619,7 @@ async function boot() {
   } else if (r.status === 401) {
     renderLogin();
   } else {
-    appEl.innerHTML = `<main id="main-content" class="auth-wrap"><section class="auth-card"><h1>Cannot load Occuaid</h1>
+    appEl.innerHTML = `<main id="main-content" class="auth-wrap"><section class="auth-card"><h1>We could not load Occuaid</h1>
       <p class="page-intro">${esc(errMsg(r))}</p>${r.data && r.data.code ? `<p class="page-intro">Error code: ${esc(r.data.code)}. Open /api/health?deep=1 on this site for details.</p>` : ''}<button type="button" class="button button--primary" id="boot-retry">Try again</button></section></main>`;
     $('#boot-retry').addEventListener('click', boot);
   }
@@ -632,7 +632,7 @@ function navigate() {
   let name = (location.hash || '#home').slice(1);
   if (!ROUTES[name]) name = 'home';
   if (!ROUTES[name].roles.includes(state.user.role)) {
-    toast(`${ROUTES[name].label} is not available for your role.`, 'err');
+    toast(`${ROUTES[name].label} is not part of your role. Pick a page from the menu.`, 'err');
     name = 'home';
     history.replaceState(null, '', '#home');
   }
@@ -1133,10 +1133,10 @@ const VIEWS = {};
 
 VIEWS.home = (main, token) => {
   main.innerHTML = `
-    <header class="page-header">
+    <header class="page-header halftone">
       <div>
         <p class="eyebrow">Hospital operations</p>
-        <h1 class="page-title">Welcome, ${esc(WELCOME[state.user.role] || ROLES[state.user.role] || 'User')}!</h1>
+        <h1 class="page-title">Welcome, ${esc(WELCOME[state.user.role] || ROLES[state.user.role] || 'Staff')}!</h1>
         <p class="page-intro">Live room and bed capacity, patient placement and admission records. Figures update every 15 seconds and whenever you change page.</p>
       </div>
       <div class="page-actions">
@@ -1196,7 +1196,7 @@ VIEWS.capacity = (main, token) => {
     const status = $('#f-status', main).value;
     const shown = rooms.filter((r) => (!type || r.type_name === type) && (!status || r.status === status));
     $('#cap-count', main).textContent = `Showing ${shown.length} of ${rooms.length} rooms`;
-    $('#room-grid', main).innerHTML = shown.length ? shown.map(roomCard).join('') : '<p class="empty-note">No rooms match these filters.</p>';
+    $('#room-grid', main).innerHTML = shown.length ? shown.map(roomCard).join('') : '<p class="empty-note halftone">No rooms match these filters.</p>';
   };
   roomTypes().then((types) => {
     if (stale(token)) return;
@@ -1370,7 +1370,7 @@ VIEWS.rooms = (main, token) => {
       <p class="page-intro">The latest 50 room changes and demo resets, newest first. No patient details are recorded.</p>
       <div class="table-wrap" role="region" aria-label="Audit log table" tabindex="0">
         <table class="data-table"><thead><tr>
-          <th scope="col">When (Manila)</th><th scope="col">User</th><th scope="col">Action</th><th scope="col">Detail</th>
+          <th scope="col">When (Manila)</th><th scope="col">Staff</th><th scope="col">Action</th><th scope="col">Detail</th>
         </tr></thead><tbody id="audit-body"><tr><td colspan="4" class="table-loading">Loading audit log...</td></tr></tbody></table>
       </div>
     </section>`;
@@ -1544,7 +1544,7 @@ function loadSampleDialog(onDone) {
     title: 'Load Simulated Data',
     alert: true,
     html: `
-      <p class="modal-help">This adds a set of sample patients with admissions, bed placements and placement history. It works only while the system has no patients. Rooms, maintenance settings and user accounts are not changed.</p>
+      <p class="modal-help">This adds a set of sample patients with admissions, bed placements and placement history. It works only while the system has no patients. Rooms, maintenance settings and staff accounts are not changed.</p>
       <p class="modal-help">The load is recorded in the audit log under your name.</p>
       <div data-alert></div>
       <div class="form-actions">
@@ -1579,7 +1579,7 @@ function resetDemoDialog(onDone) {
     html: `
       <div data-step="1">
         <p class="modal-help"><strong>Cleared:</strong> all patients, admissions and bed placements, including placement history. Every bed becomes free.</p>
-        <p class="modal-help"><strong>Kept:</strong> rooms, room types, bed capacities, amenities, maintenance settings, user accounts and the audit log.</p>
+        <p class="modal-help"><strong>Kept:</strong> rooms, room types, bed capacities, amenities, maintenance settings, staff accounts and the audit log.</p>
         <div class="form-actions">
           <button type="button" class="button button--secondary" data-cancel>Cancel</button>
           <button type="button" class="button button--primary" id="reset-next">Continue</button>
@@ -1873,7 +1873,7 @@ VIEWS.audit = (main, token) => {
   $('#au-role', main).addEventListener('change', () => view.refresh(true));
   $('#au-type', main).addEventListener('change', () => view.refresh(true));
   $('#au-export', main).addEventListener('click', () => {
-    if (!rows.length) { toast('There are no audit entries to export.', 'err'); return; }
+    if (!rows.length) { toast('There are no audit entries to export yet.', 'err'); return; }
     const blob = new Blob(['\ufeff' + auditCsv(rows)], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

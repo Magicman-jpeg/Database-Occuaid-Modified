@@ -48,7 +48,7 @@ Text on tinted badges uses the `-dark` variant on the `-soft` background (all ab
 
 ### Type
 
-Geist for text, Geist Mono for room numbers, codes and small labels, Geist Pixel Square for pixel accents, Source Serif 4 for editorial copy, Nunito for friendly accents. Every face has a `local()` source and system fallbacks (system-ui, ui-monospace, Georgia) so the site works offline. Two body steps plus display:
+Geist for text, Geist Mono for room numbers, codes and small labels, Geist Pixel Square for pixel accents, Source Serif 4 for editorial copy, Nunito for friendly accents. Every face has a `local()` source and system fallbacks (system-ui, ui-monospace, Georgia) so the site works offline. Geist, Geist Mono, Source Serif 4 and Nunito also load from Google Fonts (`display=swap`) in `docs/index.html`; Geist Pixel Square is local only, with Geist Mono as its fallback. Two body steps plus display:
 
 - `--fs-sm` .875rem: labels, metadata, table cells.
 - `--fs-base` 1rem: body and form values.
