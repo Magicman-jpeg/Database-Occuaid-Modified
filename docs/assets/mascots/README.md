@@ -1,8 +1,7 @@
 # Mascot artwork
 
 The mascots on the site are the owner's own artwork, uploaded to this folder. `tools/build_mascot_art.mjs` cuts them into
-web assets in `art/` (WebP with a transparent background, at most 480 px on the long side and under 60 KB each) and points
-`mascotRegistry.json` at them. The uploaded originals are only read: never rename, move or edit them.
+web assets in `art/` (V7.1 sprites, see "Sprite spec" below) and points `mascotRegistry.json` at them. The uploaded originals are only read: never rename, move or edit them.
 
 The in-house SVGs in this folder (from `tools/build_mascots.mjs`) are kept as the fallback. Each registry entry has:
 
@@ -12,22 +11,61 @@ The in-house SVGs in this folder (from `tools/build_mascots.mjs`) are kept as th
 The loader in `docs/mascots.js` tries the WebP, then `.png` if the entry has a `png` key, then the SVG, then an inline
 placeholder with the character's initials. A file that fails to load never triggers Bog's fault boundary.
 
+## Sprite spec (V7.1)
+
+Every sprite in `art/` except `aida_favicon*` follows one contract, so all mascots stand on the same ground line and
+swap without jumping:
+
+- 256x256 px, transparent WebP, written with `canvas.toDataURL('image/webp', 1.0)`. Quality 1.0 is not truly lossless:
+  canvas cannot encode lossless WebP.
+- Ground anchor: the lowest opaque row (alpha 16 or more) is Y=236, which leaves 20 px of transparent padding at the
+  bottom. Nothing is opaque at row 237 or lower.
+- Horizontal center: the figure's bounding box is centered on X=128.
+- Fit: the figure is scaled to fit inside 232x220 px, then placed on the anchor.
+- One figure per file: only the largest 8-connected opaque island is kept (alpha under 16 ignored). The mask is
+  dilated by 2-3 px first, so thin-gap parts (an ear tip, a raised flipper, a tail) stay attached to the body.
+- `aida_favicon` is the exception: a centered square head crop in WebP, plus `aida_favicon_32.png` and
+  `aida_favicon_180.png`. It has no ground anchor.
+
+CSS accounts for the padding: the mascot images in `docs/style.css` are sized and offset for about 20 px of transparent
+space at the bottom and about 12 px on each side, so the visible figure sits on the intended baseline.
+
+### Cutting rules
+
+1. Crop the panel from the source. Cut the bottom caption (default `bottomTrimPct` about 14% of the panel) and inset each
+   cell by about 2.5% (`inset`) before measuring, so frames, captions and neighbors do not enter the bounding box.
+2. Flood-fill from the crop border to remove near-white and light-gray background (tolerance about 28). Fill that is
+   enclosed by the outline stays.
+3. Keep the largest 8-connected island (with the 2-3 px dilation above), then scale and place it per the spec.
+4. Any panel that needs a different caption trim or inset overrides `bottomTrimPct` or `inset` in its row of the `ART`
+   table in the build script.
+
+### Parts dropped by the largest-island rule
+
+Parts that are not connected to the main figure are removed (floating sparkles, stray text, a detached prop). Details are
+listed per panel in the comments of the `ART` table in `tools/build_mascot_art.mjs`.
+
 ## Rebuilding
 
 The build needs headless Chromium only (no npm packages). All image work runs in the page: canvas `drawImage` crops,
 WebCodecs `ImageDecoder` for GIF frames, an edge flood-fill that removes near-white and light-gray pixels connected to
 the crop border (so white fur, bellies and nurse caps inside the outline stay), a 1 px feathered edge, and
-`toDataURL('image/webp', 0.9)`.
+`toDataURL('image/webp', 1.0)`.
 
 ```
-HOME=/projects/sandbox/.chrome-tmp node tools/build_mascot_art.mjs [--contact path/to/contact-sheet.png]
+HOME=/projects/sandbox/.chrome-tmp node tools/build_mascot_art.mjs [--contact path/to/contact-sheet.png] [--verify] [--before-after path/to/compare.png]
 node tools/build_mascots.mjs   # optional: rewrites the SVGs; entries that point at art/ keep it, SVG becomes the fallback
+node tests/sprites.test.mjs    # checks every sprite against the spec (needs headless Chromium, no server)
 node tools/check_mascots.mjs   # lists registry files (art and fallbacks) missing from docs/ (exit 1 if any)
 ```
 
 Env overrides: `CHROME` (Chromium binary), `PLAYWRIGHT_CORE` (playwright-core path). Crop rectangles live in the `ART`
 table at the top of the build script, one row per asset, with the source file and panel. To change a crop, edit its
-row and rebuild. `--contact` writes every output on white, mid-gray and #0C0C0F for review.
+row and rebuild. `--contact` writes every output on white, mid-gray and #0C0C0F for review. `--verify` re-measures the written files
+against the spec and exits 1 on a miss. `--before-after` writes a comparison of the previous art and the new art.
+`tests/sprites.test.mjs` runs the same checks independently: 256x256, transparency, lowest opaque row 236 (+-1), nothing
+opaque from row 237, bbox center X 128 (+-6), exactly one 8-connected island, and 256x256 for every non-favicon
+registry `src` and `frames` entry. It also self-tests its checker on synthetic images.
 
 Animations play as a ping-pong (1, 2, 3, 2) at 8 FPS and freeze on frame 1 under `prefers-reduced-motion`. Idle keys
 use 3 frames spread across the character's GIF. A pose with one panel on the sheet gets 3 frames of the same crop with a
