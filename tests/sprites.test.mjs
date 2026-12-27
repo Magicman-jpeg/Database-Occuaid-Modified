@@ -12,18 +12,21 @@ const registry = JSON.parse(readFileSync(new URL('../docs/assets/mascots/mascotR
 
 // Spec numbers. The horizontal tolerance is 6 px: the build centers the largest island's bbox on X=128 and rounds, but a
 // 2-3 px dilation and the 1 px feather can move the measured bbox by a few pixels. Not widened beyond that.
+// Minimum opaque pixels (alpha >= 16). A sprite that lost a limb or prop to the largest-island rule falls well below the
+// smallest real figure, so this floor catches a bad crop. MIN_AREA is about half the smallest current sprite (doe_idle_2, 12584 px).
+const MIN_AREA = 6000;
 const SIZE = 256, GROUND = 236, GROUND_TOL = 1, BELOW = 237, CENTER = 128, CENTER_TOL = 6, ALPHA = 16;
 
 // Runs in the page: given RGBA pixels, returns the measured facts. Kept as a source string so the same code checks the
 // real art and the synthetic images.
 const MEASURE_SRC = `(w, h, d, ALPHA) => {
   const op = new Uint8Array(w * h);
-  let transparent = 0, minX = w, maxX = -1, minY = h, maxY = -1;
+  let area = 0, transparent = 0, minX = w, maxX = -1, minY = h, maxY = -1;
   for (let i = 0; i < w * h; i++) {
     const a = d[i * 4 + 3];
     if (a < 255) transparent++;
     if (a >= ALPHA) {
-      op[i] = 1;
+      op[i] = 1; area++;
       const x = i % w, y = (i - x) / w;
       if (x < minX) minX = x; if (x > maxX) maxX = x;
       if (y < minY) minY = y; if (y > maxY) maxY = y;
@@ -46,7 +49,7 @@ const MEASURE_SRC = `(w, h, d, ALPHA) => {
       }
     }
   }
-  return { w, h, transparent, minX, maxX, minY, maxY, islands };
+  return { w, h, area, transparent, minX, maxX, minY, maxY, islands };
 }`;
 
 // Pure verdict on measured facts. Returns a list of problems (empty = pass).
@@ -59,6 +62,7 @@ function verdict(m) {
   if (m.maxY >= BELOW) bad.push(`opaque pixels at row ${m.maxY}, nothing may be at row ${BELOW} or lower`);
   const cx = (m.minX + m.maxX) / 2;
   if (Math.abs(cx - CENTER) > CENTER_TOL) bad.push(`bbox center x ${cx}, want ${CENTER}+-${CENTER_TOL}`);
+  if (m.area < MIN_AREA) bad.push(`opaque area ${m.area}px, want at least ${MIN_AREA}`);
   if (m.islands !== 1) bad.push(`${m.islands} opaque islands, want 1`);
   return bad;
 }
@@ -98,6 +102,7 @@ try {
     'floats above ground (lowest row 220)': [[[88, 40, 80, 181]], /lowest opaque row/],
     'sinks below ground (row 245)': [[[88, 40, 80, 206]], /lowest opaque row|nothing may be/],
     'off-center (bbox center 60)': [[[20, 40, 80, 197]], /bbox center/],
+    'too little opaque area (lost limb)': [[[120, 200, 16, 37]], /opaque area/],
     'two islands (stray speck)': [[[88, 40, 80, 197], [10, 10, 4, 4]], /islands/],
   };
   for (const [name, spec] of Object.entries(fails)) {
@@ -138,6 +143,29 @@ try {
     if (m.w !== SIZE || m.h !== SIZE) wrong.push(`${p} (${m.w}x${m.h})`);
   }
   check('registry: src/frames of non-favicon art are 256x256', wrong.length === 0, wrong.join(', '));
+
+  // ---- style.css per-pose compensation (--mf/--mt/--mb/--mx) is tuned to the art. These checks recompute what the rule
+  // implies from the decoded sprite and fail when the art changed but the rule did not. The numbers are not generated;
+  // see "style.css compensation" in docs/assets/mascots/README.md.
+  const css = readFileSync(new URL('../docs/style.css', import.meta.url), 'utf8');
+  const rules = {};
+  for (const m of css.matchAll(/\.mascot\[src\*="art\/(\w+?)_"\], \.mascot\[src\*="art\/\w+\.webp"\] \{([^}]*)\}/g)) {
+    rules[m[1]] = Object.fromEntries([...m[2].matchAll(/--(\w+): ([-\d.]+)/g)].map((a) => [a[1], +a[2]]));
+  }
+  const cssBad = [];
+  for (const f of files) {
+    const base = f.replace(/(_\d)?\.webp$/, ''), r = rules[base], m = dims[f];
+    if (!r) { cssBad.push(`${f}: no rule`); continue; }
+    const k = r.mf / 256, left = (m.minX) * k + r.mx, right = (256 - 1 - m.maxX) * k + r.mx;
+    const top = m.minY * k + r.mt, bottom = (256 - 1 - m.maxY) * k + r.mb;
+    if (Math.abs(r.mx - (1 - r.mf) / 2) > 0.003) cssBad.push(`${f}: --mx ${r.mx} is not centered for --mf ${r.mf}`);
+    if (Math.abs(left - right) > 0.06) cssBad.push(`${f}: figure off-center in its box (${left.toFixed(3)} vs ${right.toFixed(3)})`);
+    if (bottom < -0.02 || bottom > 0.05) cssBad.push(`${f}: feet ${bottom.toFixed(3)} from the box bottom`);
+    if (top < -0.02 || top > 0.12) cssBad.push(`${f}: head ${top.toFixed(3)} from the box top`);
+  }
+  const ruleNames = new Set(files.map((f) => f.replace(/(_\d)?\.webp$/, '')));
+  for (const b of Object.keys(rules)) if (!ruleNames.has(b)) cssBad.push(`rule for missing art ${b}`);
+  check('style.css: every sprite has a rule that still fits its art', cssBad.length === 0, cssBad.join('; '));
 } finally {
   await browser.close();
 }

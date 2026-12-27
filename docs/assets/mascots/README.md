@@ -22,8 +22,10 @@ swap without jumping:
   bottom. Nothing is opaque at row 237 or lower.
 - Horizontal center: the figure's bounding box is centered on X=128.
 - Fit: the figure is scaled to fit inside 232x220 px, then placed on the anchor.
-- One figure per file: only the largest 8-connected opaque island is kept (alpha under 16 ignored). The mask is
-  dilated by 2-3 px first, so thin-gap parts (an ear tip, a raised flipper, a tail) stay attached to the body.
+- One figure per file: only the largest 8-connected opaque island is kept (alpha under 16 ignored). A row can set
+  `dilate: N` in the `ART` table to grow the mask by N px before labeling, so a part joined by a thin gap (ear tip,
+  flipper, tail) stays. No panel uses it today: every needed part is already attached to the body, so nothing is
+  dilated. The option stays available.
 - `aida_favicon` is the exception: a centered square head crop in WebP, plus `aida_favicon_32.png` and
   `aida_favicon_180.png`. It has no ground anchor.
 
@@ -36,14 +38,34 @@ space at the bottom and about 12 px on each side, so the visible figure sits on 
    cell by about 2.5% (`inset`) before measuring, so frames, captions and neighbors do not enter the bounding box.
 2. Flood-fill from the crop border to remove near-white and light-gray background (tolerance about 28). Fill that is
    enclosed by the outline stays.
-3. Keep the largest 8-connected island (with the 2-3 px dilation above), then scale and place it per the spec.
+3. Keep the largest 8-connected island (with `dilate` where a row sets it; none do), then scale and place it per the spec.
 4. Any panel that needs a different caption trim or inset overrides `bottomTrimPct` or `inset` in its row of the `ART`
    table in the build script.
 
 ### Parts dropped by the largest-island rule
 
 Parts that are not connected to the main figure are removed (floating sparkles, stray text, a detached prop). Details are
-listed per panel in the comments of the `ART` table in `tools/build_mascot_art.mjs`.
+listed per panel in the trailing comment of each `ART` row in `tools/build_mascot_art.mjs`. Summary: confetti (aida, bog,
+doe and mii celebrate poses), "?" and "!" marks and badges (aida_confused, aida_error, bog_error, bog_crash, the PATCHED
+badge), steam and cups (bog_chill), "z z" (bog_nap), window-bar dots (bog_dangle), a detached UI tile (mii_wave) and motion
+dashes (pip_celebrate) are dropped. Attached props stay: party popper and hat, magnifying glass, cable ends, bed, title
+bar under bog_nap.
+
+Safeguard: the build prints the dropped area per panel and exits 1 when a panel drops more opaque pixels than its
+`maxDropPx` (default 300, set per row to the expected loss plus about 20%). A lost limb is far larger than debris, so it
+trips the check. `tests/sprites.test.mjs` also requires at least 6000 opaque pixels per sprite (the smallest real one has
+12584).
+
+### style.css compensation
+
+The per-pose `--mf/--mt/--mb/--mx` rules in `docs/style.css` (the `.mascot[src*="art/..."]` block) are tuned to the layout
+box of the earlier tight crops, so they are not generated from the art alone. If you change a crop, rebuild, then re-tune
+that pose's rule. `tests/sprites.test.mjs` recomputes from the decoded sprite where the figure falls in its box and fails
+when a rule no longer fits (not centered, feet off the box bottom, head off the box top, or a missing rule).
+
+Cache: the WebP URLs keep their names. Vercel serves static files with `max-age=0, must-revalidate`, so browsers
+revalidate the art on each load and do not pair the new CSS with an old cached crop. The registry paths are checked by
+`tools/check_mascots.mjs` and `tests/mascot.test.mjs`, so no cache-bust query was added.
 
 ## Rebuilding
 
