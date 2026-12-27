@@ -1075,15 +1075,17 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
   .bog-pet:hover .bog-pet__tip, .bog-pet:focus-visible .bog-pet__tip { opacity: 1; }
 }
 
-/* ---- Brand lockup and mascot artwork (in-house SVGs from tools/build_mascots.mjs) ---- */
+/* ---- Brand lockup and mascot artwork (owner's art from tools/build_mascot_art.mjs, SVG fallback from tools/build_mascots.mjs) ---- */
 /* Emblem: rounded square with a plus of 4 squares around a blue centre. Text "+" stays in the markup for no-CSS readers. */
 .brand { font-family: var(--font-sans); font-weight: 700; letter-spacing: -.045em; text-transform: lowercase; }
 .brand-mark { background: url("assets/mascots/emblem.svg") center / contain no-repeat; color: transparent; font-size: 0; border-radius: 0; }
 @media (prefers-color-scheme: dark) { .brand-mark { background-image: url("assets/mascots/emblem_dark.svg"); } }
-/* Sign-in card: Aida peeking over the emblem, then the wordmark, the LIVE CAPACITY pill and the mono subline. */
-.auth-mascot:not(:empty) { float: left; margin: -.25rem .9rem .25rem -.25rem; --mascot-size: 5.25rem; }
-.auth-mascot:not(:empty) + .brand .brand-mark { display: none; }
-.auth-mascot ~ h1 { clear: both; }
+/* Sign-in card, as in the owner's "Aida with logo" lockup: the SVG emblem, the owner's Aida standing over its right
+   edge, then the HTML wordmark, the LIVE CAPACITY pill and the mono subline. */
+.auth-card .brand--lockup .brand-mark { width: 3.6rem; height: 3.6rem; align-self: end; }
+.auth-card .brand--lockup .auth-mascot { display: block; margin: -1.5rem .1rem 0 -1.55rem; align-self: end; --mascot-size: 3.4rem; position: relative; }
+.auth-card .brand--lockup .auth-mascot .mascot { display: block; }
+.auth-card .brand--lockup .auth-mascot:empty { display: none; }
 .auth-card .brand { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; min-height: 5.5rem; align-content: center; font-size: 2.1rem; line-height: 1; }
 .auth-card .brand-word-accent::after {
   content: "LIVE CAPACITY";
@@ -1096,5 +1098,4 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 }
 /* Hide-mascots hook: set data-mascots="off" on <html> to remove every mascot (the emblem stays). */
 html[data-mascots="off"] .mascot, html[data-mascots="off"] .bog-pet { display: none !important; }
-html[data-mascots="off"] .auth-mascot { float: none; margin: 0; }
-html[data-mascots="off"] .auth-mascot + .brand .brand-mark { display: grid; }
+html[data-mascots="off"] .auth-mascot { display: none; }

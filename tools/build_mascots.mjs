@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Builds the in-house mascot and emblem SVGs into docs/assets/mascots/ and rewrites mascotRegistry.json.
+// Entries that point at the owner's artwork (tools/build_mascot_art.mjs) keep it and get the SVG as their fallback.
 // Drawn from the owner's reference sheets. No dependencies. Run: node tools/build_mascots.mjs
 // Every character is composed from shared parts on a 240x320 canvas (feet near y=300).
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -586,6 +587,15 @@ for (const [name, svg] of Object.entries(files)) {
   writeFileSync(path.join(OUT_DIR, `${name}.svg`), svg);
   total += svg.length;
   if (svg.length > 15000) console.warn(`warning: ${name}.svg is ${svg.length} bytes`);
+}
+// Entries already pointed at the owner's artwork (tools/build_mascot_art.mjs) keep it; the SVG becomes their fallback.
+let prev = {};
+try { prev = JSON.parse(readFileSync(path.join(OUT_DIR, 'mascotRegistry.json'), 'utf8')).mascots || {}; } catch (e) { prev = {}; }
+for (const [k, p] of Object.entries(prev)) {
+  if (!p.src || /\.svg$/.test(p.src)) continue;
+  const svg = reg[k];
+  reg[k] = { ...p };
+  if (svg) { reg[k].fallback = svg.src; if (svg.frames) reg[k].fallbackFrames = svg.frames; else delete reg[k].fallbackFrames; }
 }
 const ordered = Object.fromEntries(Object.keys(reg).sort().map((k) => [k, reg[k]]));
 writeFileSync(path.join(OUT_DIR, 'mascotRegistry.json'), JSON.stringify({ version: 2, mascots: ordered }, null, 1) + '\n');

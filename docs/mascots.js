@@ -1,7 +1,8 @@
 /* Occuaid mascots: registry loader, <img> renderer with inline SVG placeholders, the Bog desktop pet,
  * the occuaid:event bus and the fault boundary logic. Plain script: window.Mascots.
  * Node/CommonJS: module.exports = Mascots, with Mascots.create(env) for tests.
- * Never throws. Artwork is in-house SVG (tools/build_mascots.mjs); a file that fails to load shows an inline SVG placeholder.
+ * Never throws. Artwork is the owner's art cut by tools/build_mascot_art.mjs (WebP); if it fails to load the in-house SVG
+ * (tools/build_mascots.mjs) is shown, then an inline SVG placeholder.
  * Registry paths are relative (assets/mascots/...) so the site works at a domain root and under a sub-path. */
 (function (root, factory) {
   var api = factory(root);
@@ -135,10 +136,13 @@
       img.setAttribute('decoding', 'async');
       img.src = placeholder;
 
-      var a = { frames: [], fallback: false, idx: 0, stage: 0, timer: null, dead: false };
+      // Load chain per frame: the artwork (src/frames), then the same path as .png when the entry has a png key, then
+      // the in-house SVG (fallback/fallbackFrames), then the inline placeholder.
+      var a = { frames: [], svg: [], fallback: false, idx: 0, stage: 0, timer: null, dead: false };
       function url(i) {
-        var s = a.frames[i] || a.frames[0];
-        return resolve(a.stage === 0 ? s : s.replace(/\.[a-z0-9]+$/i, '.png'));
+        var list = a.stage === 2 ? a.svg : a.frames;
+        var s = list[i] || list[0];
+        return resolve(a.stage === 1 ? s.replace(/\.[a-z0-9]+$/i, '.png') : s);
       }
       function show(i) { a.idx = i; img.src = url(i); }
       function stop() { if (a.timer !== null) { clearI(a.timer); a.timer = null; } }
@@ -156,6 +160,7 @@
       img.onerror = function () {
         if (a.dead) return;
         if (a.stage === 0 && a.fallback) { a.stage = 1; show(a.idx); return; }
+        if (a.stage < 2 && a.svg.length) { a.stage = 2; show(a.idx); return; }
         a.dead = true; stop();
         img.src = placeholder;
         img.setAttribute('data-placeholder', 'true');
@@ -166,6 +171,7 @@
         if (!e) { a.dead = true; img.setAttribute('data-placeholder', 'true'); return; }
         a.frames = e.frames && e.frames.length ? e.frames.slice() : [e.src];
         a.fallback = !!e.png;
+        a.svg = e.fallbackFrames && e.fallbackFrames.length ? e.fallbackFrames.slice() : e.fallback ? [e.fallback] : [];
         show(0);
         a.sync();
       });
@@ -336,7 +342,8 @@
         var e = entry('aida_favicon');
         if (!e) return;
         var probe = new env.Image();
-        probe.onload = function () { link.setAttribute('href', probe.src); };
+        probe.onload = function () { link.setAttribute('href', probe.src); if (/\.webp$/i.test(probe.src)) link.setAttribute('type', 'image/webp'); };
+        probe.onerror = function () { probe.onerror = null; if (e.fallback) probe.src = resolve(e.fallback); };
         probe.src = resolve(e.src);
       });
     }

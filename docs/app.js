@@ -415,8 +415,7 @@ function renderLogin(notice) {
   appEl.innerHTML = `
     <main id="main-content" class="auth-wrap" tabindex="-1">
       <section class="auth-card" aria-labelledby="login-title">
-        <span class="auth-mascot" data-mascot="aida_wordmark"></span>
-        <span class="brand"><span class="brand-mark" aria-hidden="true">+</span><span>Occu<span class="brand-word-accent">aid</span></span></span>
+        <span class="brand brand--lockup"><span class="brand-mark" aria-hidden="true">+</span><span class="auth-mascot" data-mascot="aida_wordmark"></span><span>Occu<span class="brand-word-accent">aid</span></span></span>
         <h1 id="login-title">Sign in</h1>
         <p class="page-intro">Hospital room and bed management for authorized staff.</p>
         <form id="login-form" class="form-stack" novalidate>
