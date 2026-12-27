@@ -1,6 +1,6 @@
 # Occuaid Design System
 
-Calm clinical interface for hospital staff. Operate mode: scanability and precision over expression. The client lives in `docs/` (tokens in `docs/style.css`).
+Calm clinical interface for hospital staff. Operate mode: scanability and precision over expression (mascots never appear in dense data views). The client lives in `docs/` (tokens in `docs/style.css`).
 
 ## 1. Principles
 
@@ -12,40 +12,59 @@ Calm clinical interface for hospital staff. Operate mode: scanability and precis
 
 ## 2. Tokens
 
-### Color
+### Color (V6.0)
+
+One accent: Clinical Status Blue. Theme follows `prefers-color-scheme` with a 500ms crossfade (off under reduced motion).
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--accent` / `--blue` | `#2563EB` | `#3B82F6` | The single accent: primary action, links, focus |
+| `--paper` | `#FFFFFF` | `#0C0C0F` | Page background |
+| `--ink` | `#0A0A0A` | `#F4F4F5` | Body text |
+| `--gray-1` | `#FAFAFA` | `#18181B` | Cards, forms, modal |
+| `--gray-2` | `#F5F5F5` | `#1E1E22` | Chips, table head, patient rows |
+| `--gray-3` | `#E9E9E9` | `#2A2A30` | Dividers |
+| `--gray-4` | `#D4D4D4` | `#3A3A42` | Control borders |
+| `--gray-5` | `#A3A3A3` | `#8A8A92` | Placeholder, disabled |
+| `--gray-6` | `#737373` | `#A0A0A8` | Secondary text |
+
+Semantic status tokens (status only, never decoration; accent is the single blue):
 
 | Token | Value | Use |
 |---|---|---|
-| `--paper` | `#f4f7f6` | Page background |
-| `--surface` | `#ffffff` | Cards, tables, forms, modal |
-| `--surface-sunk` | `#eef2f0` | Chips, table head, patient rows |
-| `--ink` | `#13231e` | Body text (about 15:1 on paper) |
-| `--muted` | `#55655e` | Secondary text (about 5.6:1 on paper) |
-| `--line` / `--line-strong` | `#d6dfdb` / `#a9b8b1` | Dividers / control borders |
-| `--blue`, `--blue-dark`, `--blue-soft` | `#005ea8`, `#004477`, `#e8f2fa` | Primary action, links, focus |
 | `--green`, `--green-dark`, `--green-soft` | `#147d64`, `#0c5c49`, `#e8f5f0` | Available, success |
 | `--amber`, `--amber-dark`, `--amber-soft` | `#8a5700`, `#674100`, `#fff3d6` | Near full |
 | `--orange`, `--orange-dark`, `--orange-soft` | `#b54708`, `#7a2e0e`, `#fff0e0` | Contagious / Infectious condition |
 | `--red`, `--red-dark`, `--red-soft` | `#b42318`, `#861c14`, `#fcebea` | Full, isolation, contagion, errors |
 
-Text on tinted badges uses the `-dark` variant on the `-soft` background (all above 7:1).
+Text on tinted badges uses the `-dark` variant on the `-soft` background (all above 7:1). Dark theme status values may be lightened to keep contrast.
 
 ### Radius, spacing, elevation
 
-- Radius: `--r-sm` 8px (controls, buttons), `--r-md` 12px (cards, panels), `--r-lg` 16px (modal, snapshot, metric strip). Badges and chips are pills.
+- Radius: `--r-xs` 6px (small tags), `--r-sm` 8px (controls, buttons), `--r-md` 12px (cards, panels), `--r-lg` 16px (modal, snapshot, metric strip), `--r-pill` 999px (badges and chips).
 - Spacing: `--s-1` .25rem, `--s-2` .5rem, `--s-3` .75rem, `--s-4` 1rem, `--s-5` 1.5rem, `--s-6` 2rem, `--s-7` 3rem.
 - Elevation: `--shadow-1` resting cards, `--shadow-2` hover and toast, `--shadow-3` modal.
 - Touch target: `--touch` 2.75rem (44px) for every button, input, select, nav link and icon button.
 
 ### Type
 
-IBM Plex Sans for text, IBM Plex Mono for room numbers and small labels. Two body steps plus display:
+Geist for text, Geist Mono for room numbers, codes and small labels, Geist Pixel Square for pixel accents, Source Serif 4 for editorial copy, Nunito for friendly accents. Every face has a `local()` source and system fallbacks (system-ui, ui-monospace, Georgia) so the site works offline. Two body steps plus display:
 
 - `--fs-sm` .875rem: labels, metadata, table cells.
 - `--fs-base` 1rem: body and form values.
 - `--fs-display` `clamp(2.5rem, 6vw, 4.75rem)` with `--track-display` -.045em tracking, weight 600, line height .98. Page headers use a smaller clamp. Metric values use large tabular figures.
 
 All numbers use `font-variant-numeric: tabular-nums` (set on `body`).
+
+## 2b. Brand, voice, mascots and Bog
+
+Full rules are in `.kiro/steering/occuaid-brand.md`.
+
+- **Brand**: halftone dot motif for empty areas and hero, never behind data. At 1024px and wider, navigation is a 14rem sidebar.
+- **Voice**: Duolingo is a voice reference only, not palette. Playful but calm for clinical content. Buttons are ALL CAPS with no punctuation (done with CSS `text-transform`), headers in sentence case, digits for numerals, say staff, patients and coordinators (never users), errors never blame.
+- **Mascots**: Aida (Tier 1, painterly: wordmark, favicon, available and empty states). Tier 2 flat chibi: Bog (404, errors, desktop pet), Doe (Admitting Staff), Mii (Supervisor Nurse, whale), Pip (Administrative Officer, Shiba). Paths come from `docs/assets/mascots/mascotRegistry.json`; a missing file falls back to an inline SVG placeholder. Motion is a 3-frame ping-pong at 8 FPS plus CSS bob and tilt, frozen under `prefers-reduced-motion`. Artwork is supplied by the owner.
+- **Operate mode**: mascots are excluded from dense data views (tables, room grids, forms in progress). They appear in empty, error, 404 and landing states only.
+- **Bog**: 20% spawn chance on route change, tooltip `BOG-01 // SYSTEMS NOMINAL`, click opens a diagnostics drawer (sync latency, cache timestamp, `LET BOG NAP`). Pats count in `localStorage` key `occuaid_bog_pats`; every 5 pats fires `bog.resolved`. The fault boundary shows Bog on offline, 5xx or 404 (`bog.crash` or `bog.error`, then `bog.patched` for 3 seconds).
 
 ## 3. Components
 
