@@ -27,7 +27,7 @@ const ROUTES = {
 };
 const REFRESH_MS = 15000;
 
-const state = { user: null, view: null, token: 0, timer: null, types: null, apiFault: null };
+const state = { user: null, view: null, token: 0, timer: null, types: null, apiFault: null, loading: false };
 const appEl = document.getElementById('app');
 const dialogRoot = document.getElementById('dialog-root');
 const toastRegion = document.getElementById('toast-region');
@@ -164,6 +164,9 @@ function noteApi(out, method, ms) {
   const dbSetup = out.status === 503 && out.data && out.data.error === 'database_not_configured';
   if (out.status === 200 && method === 'GET') M.noteRefresh();
   if (dbSetup || out.status === 401) return; // handled by the setup and sign-in screens
+  // Only the requests that load a page can break it. Lookups (a 404 such as an unknown badge), the 15s poll and
+  // mutations are handled by their callers, and unknown routes are reported by navigate().
+  if (!state.loading || !state.user || out.status === 404) return;
   const info = M.fault.report({ status: out.status });
   if (info) state.apiFault = info;
 }
@@ -656,15 +659,19 @@ function faultPanel(main, info, retry) {
   state.view = null;
 }
 
-function showFault(input) {
+function showFault(input, retry) {
   if (!M || !state.user) return;
   const info = M.fault.report(input);
   const main = $('#main-content');
   if (!info || !main) return;
   state.token++;
-  faultPanel(main, info, navigate);
+  state.loading = false;
+  closeDialogs();
+  faultPanel(main, info, retry || navigate);
   main.focus({ preventScroll: true });
 }
+
+function closeDialogs() { if (activeDialog) activeDialog.close(false); }
 
 function patchedNote(main) {
   const el = document.createElement('p');
@@ -686,7 +693,7 @@ function navigate() {
     $$('.site-nav a').forEach((a) => a.removeAttribute('aria-current'));
     document.title = 'Page not found - Occuaid';
     state.apiFault = null;
-    showFault({ status: 404 });
+    showFault({ status: 404 }, () => { location.hash = '#home'; });
     return;
   }
   if (unknown) name = 'home';
@@ -702,17 +709,21 @@ function navigate() {
   state.token++;
   const token = state.token;
   state.apiFault = null;
+  state.loading = true;
   document.title = `${ROUTES[name].label} - Occuaid`;
   try {
     const view = VIEWS[name](main, state.token);
     state.view = view;
     const done = Promise.resolve(view.refresh(false)).then(() => {
-      if (!M || stale(token)) return;
+      if (stale(token)) return;
+      state.loading = false;
+      if (!M) return;
       if (state.apiFault) { const f = state.apiFault; state.apiFault = null; showFault({ status: f.kind === 'offline' ? 0 : f.kind === 'notfound' ? 404 : 500 }); return; }
       if (M.fault.recover()) patchedNote(main);
     });
     done.catch((e) => { if (!stale(token)) showFault({ script: true, error: e }); else console.error(e); });
   } catch (e) {
+    state.loading = false;
     if (!M) throw e;
     showFault({ script: true, error: e });
     return;
@@ -722,10 +733,12 @@ function navigate() {
 }
 window.addEventListener('hashchange', navigate);
 if (M) {
-  window.addEventListener('offline', () => showFault({ online: false }));
-  window.addEventListener('online', () => { if (M.fault.current() && state.user) navigate(); });
-  window.addEventListener('error', (e) => { if (state.user) showFault({ script: true, error: e.error }); });
-  window.addEventListener('unhandledrejection', (e) => { if (state.user) showFault({ script: true, error: e.reason }); });
+  // Offline is only a problem when data comes from the server. Say so without wiping the page or any open form.
+  window.addEventListener('offline', () => { if (USE_API && state.user) toast('You are offline. Changes will not save until you reconnect.', 'err'); });
+  window.addEventListener('online', () => { if (USE_API && state.user) toast('Back online.'); if (M.fault.current() && state.user) navigate(); });
+  // Only real script errors replace the page. Benign notices (no e.error) and stray rejected promises just get a toast.
+  window.addEventListener('error', (e) => { if (state.user && e.error instanceof Error) showFault({ script: true, error: e.error }); });
+  window.addEventListener('unhandledrejection', (e) => { if (state.user) toast('Something went wrong in the background. Your page is unchanged.', 'err'); });
   M.favicon();
 }
 

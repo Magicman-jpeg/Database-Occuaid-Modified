@@ -1,0 +1,31 @@
+{
+  "id": "FEAT-003",
+  "type": "feat",
+  "description": "Mascot system, Bog desktop pet and fault boundary. Depends on FEAT-002 (tokens).",
+  "steps": [
+    "Create docs/assets/mascots/mascotRegistry.json with about 50 entries mapping keys to /assets/mascots/<name>.webp (relative-safe: resolve against document base so sub-path deploys like /occuaid/ work). Cover Aida (wordmark, favicon, available, empty-state variants), Bog (idle, wave, nap, crash, error, patched, 404, resolved frames), Doe, Mii, Pip (idle, wave, 3 ping-pong frames each). Each entry: {src, png (fallback), frames?:[..], tier, character}. Frame naming e.g. bog_idle_1..3.",
+    "Create docs/mascots.js (loaded in docs/index.html before app.js, no modules needed to match existing style) exposing window.Mascots: load registry via fetch with cache, `render(key, opts)` returns an <img> element (alt text set, aria-hidden when decorative) that ping-pongs 3 frames at 8 FPS (0,1,2,1) and has CSS classes for bob and tilt; on image error swap to a built-in inline SVG placeholder (simple labeled circle with initials, in accent blue) so nothing breaks when artwork is missing. Freeze animation and show frame 0 when matchMedia('(prefers-reduced-motion: reduce)') matches, and react to changes. Prefer PNG with CSS bob+tilt; also fall back webp->png.",
+    "CSS in docs/style.css: .mascot, @keyframes mascot-bob, mascot-tilt, wrapped so reduced-motion disables them.",
+    "Placement: Aida in wordmark and empty/available states (grep empty-state and 'No ' messages in docs/app.js); role mascots on the Home welcome for each role (Doe Admitting Staff, Mii Supervisor Nurse, Pip Administrative Officer; check ROLE names in docs/store.js and WELCOME map in docs/app.js); favicon link in docs/index.html pointing at Aida favicon with an inline data: SVG fallback. Mascots never appear inside dense data tables.",
+    "Bog pet in docs/bog.js (or inside mascots.js): on each navigate() route change in docs/app.js dispatch a `routechange` CustomEvent; the pet spawns with 20% probability (Math.random() < 0.2, injectable for tests), at most one at a time, fixed bottom-right, desktop only (min-width 1024px). Hover tooltip text exactly 'BOG-01 // SYSTEMS NOMINAL'. Click opens an accessible diagnostics drawer (role=dialog, focus trap, Esc closes) with: sync latency (measure from the existing health fetch near docs/app.js:146 or last api() round trip), cache timestamp (last successful data refresh), a 'LET BOG NAP' button (hides pet for the session), and a pat counter in localStorage key occuaid_bog_pats; clicking the pet itself pats; every 5th pat emits `bog.resolved`.",
+    "Event bus: simple window.dispatchEvent(new CustomEvent('occuaid:event', {detail:{name}})) helper named emit(name) for bog.crash, bog.error, bog.patched, bog.resolved; document in DESIGN.md.",
+    "Fault boundary: wrap view render in navigate() with try/catch plus window 'error'/'unhandledrejection' handlers; detect offline (navigator.onLine false or 'offline' event), 5xx from api(), and 404 from api() or unknown route. Show a Bog panel with zero-blame copy and a TRY AGAIN button (all caps no punctuation), emit bog.crash for offline/5xx, bog.error for 404, then after the retry succeeds or on recovery emit bog.patched and show the patched Bog state for exactly 3000 ms. Must not break the existing setup page (database_not_configured 503 uses renderSetup) or the existing tests: check tests/e2e.browser.cjs for expectations about 404/503 text first.",
+    "Add tests/mascot.test.mjs (plain node, like tests/audio.test.mjs: see how it loads browser code with a stub DOM) covering: registry has >=50 entries and all paths start with /assets/mascots/ and end .webp; ping-pong frame sequence 0,1,2,1; reduced motion freezes; 20% spawn threshold with injected rng (0.19 spawns, 0.2 does not); pat counter persists and fires bog.resolved on pats 5 and 10 but not others; fault classification maps offline/500/503/404 correctly and patched lasts 3000 ms (fake timers). Tests must fail if logic is reverted.",
+    "Add docs/assets/mascots/README.md explaining the owner must drop the Aida, Bog, Doe, Mii, Pip artwork (names listed from registry) there, since the images were chat attachments that are not in the repo; the SVG placeholders are used until then. Update README.md to mention the new test and assets. Bump ?v= strings."
+  ],
+  "acceptance_criteria": [
+    "node tests/mascot.test.mjs passes and exercises real code in docs/mascots.js",
+    "All existing node tests still pass",
+    "App renders with placeholders when no images exist (no broken-image icons, no console errors other than expected 404s for images)",
+    "Reduced-motion freezes animation",
+    "Bog drawer works by keyboard (Esc, focus return)"
+  ],
+  "verification": [
+    "for f in docs/*.js; do node --check $f; done",
+    "node tests/mascot.test.mjs && node tests/store.test.mjs && node tests/shared.test.mjs && node tests/audio.test.mjs",
+    "If playwright and Chromium are available, serve docs/ and run MODE=static node tests/e2e.browser.cjs, plus a quick headless check that the Bog pet spawns when Math.random is forced to 0"
+  ],
+  "status": "completed",
+  "blocked_reason": null,
+  "findings": "Added docs/mascots.js (UMD, create(env) for tests), registry (62 entries), CSS, placements (home role mascot, login Aida, capacity empty states, favicon), Bog pet, event bus, fault boundary in navigate() and api(). Unknown hash routes now show a 404 Bog panel instead of Home. No playwright, so E2E not run; e2e has no 404/503/offline text expectations. tests/mascot.test.mjs 56 checks, mutation-checked (spawn threshold, patched ms, pat modulus, sequence). Steering attachments were not visible, spec.md used. Committed via temp-index workaround because of pre-existing missing blobs. Review v1 fixes (docs/app.js): faults reported only from page-load requests (state.loading) and never for 404 (issues 1-3); error handler needs a real Error, rejections toast instead of replacing page, showFault closes open dialogs (4); offline/online toast only when USE_API (5); unknown-route Try again goes to #home (6). Issue 7 not fixed: app.js is not loadable without a DOM and the repo has no jsdom or Playwright here; needs an e2e case for #bogus, a login 404 and a first-load 500 once a browser is available."
+}
