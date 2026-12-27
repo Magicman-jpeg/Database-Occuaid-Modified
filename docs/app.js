@@ -160,6 +160,7 @@ const IS_DEMO = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.env === 'demo'
 const M = window.Mascots || null;
 function noteApi(out, method, ms) {
   if (!M) return;
+  M.setSource(USE_API ? 'server' : 'local');
   M.noteRoundTrip(ms);
   const dbSetup = out.status === 503 && out.data && out.data.error === 'database_not_configured';
   if (out.status === 200 && method === 'GET') M.noteRefresh();

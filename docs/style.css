@@ -1066,7 +1066,10 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 .bog-drawer__list dt { color: var(--muted); }
 .bog-drawer__list dd { margin: 0; font-family: var(--font-mono); text-align: right; }
 @media (min-width: 1024px) {
-  .bog-pet { position: fixed; z-index: 50; right: 1.25rem; bottom: 1.25rem; display: grid; place-items: center; min-width: var(--touch); min-height: var(--touch); padding: .25rem; border: 0; border-radius: var(--r-lg); background: transparent; cursor: pointer; --mascot-size: 4.5rem; }
+  /* Bog sits under dialogs (50), the drawer (60) and toasts (70), so it can never cover their buttons. Only the drawn
+     character takes the pointer; the button box and the tooltip let clicks through to the page. */
+  .bog-pet { position: fixed; z-index: 35; right: 1.25rem; bottom: 1.25rem; display: grid; place-items: center; min-width: var(--touch); min-height: var(--touch); padding: .25rem; border: 0; border-radius: var(--r-lg); background: transparent; cursor: pointer; pointer-events: none; --mascot-size: 4.5rem; }
+  .bog-pet > .mascot { pointer-events: auto; }
   .bog-pet:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   .bog-pet__tip { position: absolute; right: 0; bottom: 100%; margin-bottom: .35rem; padding: .3rem .6rem; border-radius: var(--r-sm); background: var(--ink); color: var(--paper); font-family: var(--font-mono); font-size: .75rem; white-space: nowrap; opacity: 0; pointer-events: none; }
   .bog-pet:hover .bog-pet__tip, .bog-pet:focus-visible .bog-pet__tip { opacity: 1; }

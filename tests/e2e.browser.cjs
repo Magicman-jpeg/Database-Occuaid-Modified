@@ -38,9 +38,23 @@ let sharedCtx;
 const openContexts = [];
 let shotN = 0;
 
-async function newContext() {
+/** New browser context. Bog's random 20% desktop spawn is switched off with the app's own "Let Bog nap" session key
+    (sessionStorage occuaid_bog_nap = '1'), so runs are deterministic. { bogPet: true } instead makes Bog spawn on every
+    route change: mascots.js keeps the Math.random it sees when it loads, so a stub that is restored at DOMContentLoaded
+    only affects the spawn roll. */
+async function newContext({ bogPet = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   await ctx.route(/fonts\.(googleapis|gstatic)\.com|cdn\./, (r) => r.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+  if (bogPet) {
+    await ctx.addInitScript(() => {
+      try { sessionStorage.removeItem('occuaid_bog_nap'); } catch (e) { /* about:blank */ }
+      const real = Math.random;
+      Math.random = () => 0.05;
+      document.addEventListener('DOMContentLoaded', () => { Math.random = real; }, { once: true });
+    });
+  } else {
+    await ctx.addInitScript(() => { try { sessionStorage.setItem('occuaid_bog_nap', '1'); } catch (e) { /* about:blank */ } });
+  }
   openContexts.push(ctx);
   return ctx;
 }
@@ -1620,6 +1634,141 @@ async function assertBlank(role, label) {
       check('after the response: one click then one success, no repeat on the held button', done.filter((c) => c === 'success').length === 1 && !done.includes('denied'), JSON.stringify(done));
       await bp.close();
     }
+  });
+
+  // ---------------------------------------------------------------- V6 mascots, Bog pet and fault boundary
+  await group('S10 V6 mascots, Bog pet and fault boundary', async () => {
+    const errors = [];
+    const watch = (pg) => { pg.on('pageerror', (e) => errors.push(e.message)); return pg; };
+    const imgState = (pg, sel) => pg.$$eval(sel, (ims) => ims.map((i) => ({ src: i.getAttribute('src') || '', ok: i.complete && i.naturalWidth > 0, ph: i.getAttribute('data-placeholder') === 'true' })));
+    const imagesReady = (pg, sel) => pg.waitForFunction((q) => { const ims = Array.from(document.querySelectorAll(q)); return ims.length > 0 && ims.every((i) => i.complete && /\.svg$/.test(i.getAttribute('src') || '')); }, sel);
+    const brokenImages = (pg) => pg.evaluate(() => Array.from(document.images).filter((i) => i.offsetParent !== null && !(i.complete && i.naturalWidth > 0)).map((i) => i.getAttribute('src')));
+
+    // Sign-in card: Aida over the emblem is the real SVG, not the placeholder
+    const ctx = await newContext();
+    const lp = watch(await ctx.newPage());
+    lp.setDefaultTimeout(8000);
+    await lp.goto(BASE);
+    await lp.waitForSelector('#login-submit');
+    await imagesReady(lp, '.auth-mascot img').catch(() => {});
+    const auth = await imgState(lp, '.auth-mascot img');
+    check('sign-in card shows Aida as a loaded SVG (naturalWidth > 0, no placeholder)', auth.length === 1 && auth[0].ok && !auth[0].ph && /assets\/mascots\/aida_wordmark\.svg$/.test(auth[0].src), JSON.stringify(auth));
+    check('sign-in page has no broken images', (await brokenImages(lp)).length === 0, JSON.stringify(await brokenImages(lp)));
+    check('suite default: Bog nap key is set, so the random spawn is off', (await lp.evaluate(() => sessionStorage.getItem('occuaid_bog_nap'))) === '1');
+    await lp.close();
+
+    // Home header: the role mascot is a real SVG
+    const page = watch(await session('nurse', ctx));
+    await page.waitForSelector('#metrics .metric-card');
+    await imagesReady(page, '.role-mascot img').catch(() => {});
+    const role = await imgState(page, '.role-mascot img');
+    check('home header shows the role mascot (Mii) as a loaded SVG', role.length === 1 && role[0].ok && !role[0].ph && /assets\/mascots\/mii_idle_[123]\.svg$/.test(role[0].src), JSON.stringify(role));
+    check('home page has no broken images', (await brokenImages(page)).length === 0, JSON.stringify(await brokenImages(page)));
+    for (let i = 0; i < 3; i++) { await go(page, 'capacity'); await go(page, 'home'); }
+    check('with the nap key no Bog pet spawns over six route changes', (await page.locator('.bog-pet').count()) === 0);
+
+    // prefers-reduced-motion freezes mascots on frame 1 with no CSS animation
+    const sample = () => page.evaluate(async () => {
+      const img = document.querySelector('.role-mascot img');
+      const seen = new Set();
+      for (let i = 0; i < 8; i++) { seen.add(img.getAttribute('src')); await new Promise((r) => setTimeout(r, 90)); }
+      return { srcs: [...seen], anim: getComputedStyle(img).animationName };
+    });
+    const moving = await sample();
+    check('normal motion: frames ping-pong and the CSS bob runs', moving.srcs.length > 1 && moving.anim !== 'none', JSON.stringify(moving));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForTimeout(150);
+    const still = await sample();
+    check('prefers-reduced-motion: mascot stays on frame 1 and CSS animation is none', still.srcs.length === 1 && /_1\.svg$/.test(still.srcs[0]) && still.anim === 'none', JSON.stringify(still));
+    await go(page, 'capacity'); await go(page, 'home');
+    await imagesReady(page, '.role-mascot img').catch(() => {});
+    const still2 = await sample();
+    check('prefers-reduced-motion: a newly rendered mascot also starts frozen', still2.srcs.length === 1 && /_1\.svg$/.test(still2.srcs[0]) && still2.anim === 'none', JSON.stringify(still2));
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+    // Unknown hash route: Bog 404 panel, Try again goes Home
+    await page.evaluate(() => { location.hash = '#bogus'; });
+    await page.waitForSelector('.fault-panel');
+    const nf = await page.$eval('.fault-panel', (p) => ({ title: p.querySelector('h1').textContent.trim(), role: p.getAttribute('role'), btn: (p.querySelector('#fault-retry') || {}).textContent }));
+    check('#bogus shows the 404 panel with role=alert', nf.title === 'We could not find that page' && nf.role === 'alert' && nf.btn === 'Try again', JSON.stringify(nf));
+    await imagesReady(page, '.fault-panel img').catch(() => {});
+    const nfImg = await imgState(page, '.fault-panel img');
+    check('404 panel shows Bog (bog_404 SVG loaded)', nfImg.length === 1 && nfImg[0].ok && /bog_404_[123]\.svg$/.test(nfImg[0].src), JSON.stringify(nfImg));
+    check('404 page title and no nav item marked current', (await page.title()) === 'Page not found - Occuaid' && (await page.locator('.site-nav a[aria-current="page"]').count()) === 0);
+    await page.click('#fault-retry');
+    await page.waitForSelector('#metrics .metric-card');
+    check('Try again on the 404 panel goes to #home', (await page.evaluate(() => location.hash)) === '#home' && (await page.locator('.fault-panel').count()) === 0);
+    await page.close();
+
+    // Bog pet forced on: never blocks clicks, drawer shows the data source
+    const petCtx = await newContext({ bogPet: true });
+    const pp = watch(await session('admitting', petCtx));
+    await pp.waitForSelector('#metrics .metric-card');
+    await pp.waitForSelector('.bog-pet');
+    await imagesReady(pp, '.bog-pet img').catch(() => {});
+    const petInfo = await pp.$eval('.bog-pet', (b) => {
+      const r = b.getBoundingClientRect();
+      const img = b.querySelector('img');
+      const pe = (e) => getComputedStyle(e).pointerEvents;
+      const hit = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && b.contains(e); };
+      return { pet: pe(b), tip: pe(b.querySelector('.bog-pet__tip')), img: pe(img), z: Number(getComputedStyle(b).zIndex), imgOk: img.complete && img.naturalWidth > 0,
+        corner: hit(r.left + 1, r.top + 1), center: [r.left + r.width / 2, r.top + r.height / 2] };
+    });
+    check('Bog pet renders a loaded SVG', petInfo.imgOk, JSON.stringify(petInfo));
+    check('Bog pet box and tooltip have pointer-events none (only the drawn character is clickable)', petInfo.pet === 'none' && petInfo.tip === 'none' && petInfo.img === 'auto' && !petInfo.corner, JSON.stringify(petInfo));
+    // An app dialog opened while Bog is out covers him, so his box cannot steal the dialog's clicks
+    await pp.evaluate(() => { window.__dlg = openDialog({ title: 'Bog check', html: '<button type="button" id="under-bog" style="position:fixed;right:1.25rem;bottom:1.25rem;width:6rem;height:6rem">Under</button>' }); });
+    await pp.waitForSelector('#under-bog');
+    const top = await pp.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return { id: e && e.id, inPet: !!(e && e.closest('.bog-pet')) }; }, petInfo.center);
+    check('an open dialog sits above Bog (z-index), so a dialog button under him gets the click', top.id === 'under-bog' && !top.inPet && petInfo.z < 50, JSON.stringify({ top, z: petInfo.z }));
+    await pp.click('#under-bog');
+    await pp.evaluate(() => window.__dlg.close());
+    check('nav still works with Bog on screen', await go(pp, 'capacity').then(() => true, () => false));
+    await go(pp, 'home');
+    await pp.waitForSelector('.bog-pet');
+    // The bob animation never settles, so click Bog with the mouse at his centre (the drawn character takes the pointer)
+    const c2 = await pp.$eval('.bog-pet img', (i) => { const r = i.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+    await pp.mouse.click(c2[0], c2[1]);
+    await pp.waitForSelector('.bog-drawer');
+    const drawer = await pp.$eval('.bog-drawer', (d) => ({ src: (d.querySelector('#bog-source') || {}).textContent || '', lat: (d.querySelector('#bog-latency') || {}).textContent || '', text: d.textContent }));
+    if (MODE === 'static') check('static mode: Bog drawer shows "local" for the data source and latency', /^local/.test(drawer.src) && /^local/.test(drawer.lat), JSON.stringify(drawer));
+    else check(`${MODE} mode: Bog drawer shows the server and a latency in ms`, drawer.src === 'server' && /^\d+ ms$/.test(drawer.lat), JSON.stringify(drawer));
+    await pp.click('.bog-drawer button:has-text("Let Bog nap")');
+    check('Let Bog nap removes the pet and the drawer', (await pp.locator('.bog-pet').count()) === 0 && (await pp.locator('.bog-drawer').count()) === 0);
+    await go(pp, 'capacity'); await go(pp, 'home');
+    check('after Let Bog nap no pet spawns on route change', (await pp.locator('.bog-pet').count()) === 0);
+    await pp.close();
+
+    // Forced 500 on first load (api and shared): recovery screens, no JS error
+    if (MODE !== 'static') {
+      const fctx = await newContext();
+      const fp = watch(await fctx.newPage());
+      fp.setDefaultTimeout(8000);
+      let hits = 0;
+      await fp.route('**/api/auth/me', (r) => { hits++; return r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'server_error' }) }); });
+      await fp.goto(BASE);
+      await fp.waitForSelector('#boot-retry');
+      check('500 on the first /api/auth/me shows the "could not load" screen with Try again', hits >= 1 && /We could not load Occuaid/.test(await fp.textContent('main')), await fp.textContent('main'));
+      await fp.unroute('**/api/auth/me');
+      await fp.click('#boot-retry');
+      await fp.waitForSelector('#login-submit');
+      check('Try again after the 500 reaches the sign-in screen', (await fp.locator('#login-username').count()) === 1);
+      await fp.close();
+
+      const sp = watch(await session('nurse', fctx));
+      await sp.waitForSelector('#metrics .metric-card');
+      await sp.route('**/api/summary', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+      await sp.reload();
+      await sp.waitForSelector('.fault-panel');
+      const sf = await sp.$eval('.fault-panel', (p) => ({ title: p.querySelector('h1').textContent.trim(), img: (p.querySelector('img') || {}).getAttribute && p.querySelector('img').getAttribute('src') }));
+      check('500 on the first page load after sign-in shows Bog\'s server fault panel', sf.title === 'The server needs a moment' && /bog_crash/.test(sf.img || ''), JSON.stringify(sf));
+      await sp.unroute('**/api/summary');
+      await sp.click('#fault-retry');
+      await sp.waitForSelector('#metrics .metric-card');
+      check('Try again recovers the page and shows the patched note', (await sp.locator('.fault-panel').count()) === 0 && (await sp.locator('.bog-patched').count()) === 1);
+      await sp.close();
+    }
+    check('no JS errors (pageerror) during the V6 checks', errors.length === 0, errors.join(' | '));
   });
 
   await browser.close();

@@ -68,7 +68,7 @@
     var registry = null;
     var loading = null;
     var listeners = [];
-    var metrics = { latencyMs: null, refreshedAt: null };
+    var metrics = { latencyMs: null, refreshedAt: null, source: null };
 
     // ---------------------------------------------------------------- event bus
     function emit(name) {
@@ -190,6 +190,8 @@
     // ---------------------------------------------------------------- metrics
     function noteRoundTrip(ms) { if (typeof ms === 'number' && isFinite(ms)) metrics.latencyMs = Math.round(ms); }
     function noteRefresh(t) { metrics.refreshedAt = t === undefined ? now() : t; }
+    /** 'local' (data kept in this browser, no server round trip) or 'server'. The drawer shows it. */
+    function setSource(s) { metrics.source = s === 'local' || s === 'server' ? s : null; }
 
     // ---------------------------------------------------------------- fault boundary
     var fault = (function () {
@@ -270,7 +272,9 @@
         var dd = doc.createElement('dd'); dd.textContent = value; if (id) dd.id = id;
         list.appendChild(dt); list.appendChild(dd);
       }
-      row('Sync latency', metrics.latencyMs === null ? 'No reading yet' : metrics.latencyMs + ' ms', 'bog-latency');
+      var local = metrics.source === 'local';
+      row('Data source', local ? 'local (this browser)' : metrics.source === 'server' ? 'server' : 'Not known yet', 'bog-source');
+      row('Sync latency', local ? 'local, no server' : metrics.latencyMs === null ? 'No reading yet' : metrics.latencyMs + ' ms', 'bog-latency');
       row('Cache timestamp', fmtTime(metrics.refreshedAt), 'bog-cache');
       row('Pats', String(pats()), 'bog-pats');
       var nap = doc.createElement('button'); nap.type = 'button'; nap.className = 'button button--primary'; nap.textContent = 'Let Bog nap';
@@ -361,7 +365,8 @@
       on: on,
       noteRoundTrip: noteRoundTrip,
       noteRefresh: noteRefresh,
-      metrics: function () { return { latencyMs: metrics.latencyMs, refreshedAt: metrics.refreshedAt }; },
+      setSource: setSource,
+      metrics: function () { return { latencyMs: metrics.latencyMs, refreshedAt: metrics.refreshedAt, source: metrics.source }; },
       pat: pat,
       pats: pats,
       maybeSpawn: maybeSpawn,

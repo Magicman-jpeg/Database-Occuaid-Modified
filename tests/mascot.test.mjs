@@ -185,6 +185,19 @@ check('frame interval is 8 FPS', mod.FRAME_MS === 125);
   const dlg = t.doc.body.children.find((c) => c.getAttribute && c.getAttribute('role') === 'dialog');
   check('drawer displays the latency reading', dlg.find((n) => n.id === 'bog-latency')[0].textContent === '42 ms');
 }
+{
+  const t = make({ rng: () => 0 });
+  t.m.setSource('server'); t.m.noteRoundTrip(12);
+  t.m.maybeSpawn(); t.doc.body.children[0].fire('click');
+  let dlg = t.doc.body.children.find((c) => c.getAttribute && c.getAttribute('role') === 'dialog');
+  const txt = (d, id) => d.find((n) => n.id === id)[0].textContent;
+  check('drawer shows the server source and its latency', txt(dlg, 'bog-source') === 'server' && txt(dlg, 'bog-latency') === '12 ms');
+  t.m.closeDrawer();
+  t.m.setSource('local');
+  t.m.openDrawer();
+  dlg = t.doc.body.children.find((c) => c.getAttribute && c.getAttribute('role') === 'dialog');
+  check('drawer says local in static mode (no server latency)', /^local/.test(txt(dlg, 'bog-source')) && /^local/.test(txt(dlg, 'bog-latency')) && t.m.metrics().source === 'local');
+}
 
 // ---- pats and event bus
 {
