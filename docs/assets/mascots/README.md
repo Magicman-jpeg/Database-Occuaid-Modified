@@ -94,6 +94,89 @@ use 3 frames spread across the character's GIF. A pose with one panel on the she
 small squash and stretch; the CSS bob and tilt add the rest. Setting `data-mascots="off"` on `<html>` hides every mascot
 and keeps the emblem.
 
+## Aliases (V8.1)
+
+`mascotRegistry.json` has a top-level `aliases` object that maps spec names to real registry keys. `Mascots.entry(key)`
+resolves one hop (an alias of an alias is not followed), and `render` and `hydrate` go through `entry()`, so
+`data-mascot="doe_form_check"` shows `doe_confused`. A real key always wins over an alias of the same name. Spec names
+that are already real keys (`aida_available`, `bog_error`, `bog_patched`, `bog_resolved`, `bog_peek`, `bog_chill`,
+`bog_walk`, `bog_nap`, `bog_dangle`, `bog_crash`) are not listed. There is no plain `aida_empty` key, so `aida_empty_bed`
+points at `aida_empty_1`. Helpers: `Mascots.aliases()` (a copy), `Mascots.keys()`, `Mascots.character(key)`.
+`tests/mascot.test.mjs` checks that every target exists in the registry and on disk and that no alias chains.
+
+| Alias | Target |
+|---|---|
+| `aida_celebrating` | `aida_celebrate` |
+| `aida_cross` | `aida_emblem` |
+| `aida_empty_bed` | `aida_empty_1` |
+| `aida_hero` | `aida_idle` |
+| `aida_overworked` | `aida_confused` |
+| `bog_alert` | `bog_crash` |
+| `bog_available` | `bog_wave` |
+| `bog_debugging` | `bog_404` |
+| `bog_triage` | `bog_404` |
+| `doe_admitted` | `doe_celebrate` |
+| `doe_bed_assigned` | `doe_wave` |
+| `doe_escort` | `doe_wave` |
+| `doe_form_check` | `doe_confused` |
+| `doe_intake` | `doe_idle` |
+| `doe_missing_field` | `doe_confused` |
+| `mii_floorplan` | `mii_wave` |
+| `mii_overview` | `mii_idle` |
+| `mii_rerouting` | `mii_confused` |
+| `mii_surge_resolved` | `mii_celebrate` |
+| `mii_ward_clear` | `mii_wave` |
+| `mii_ward_full` | `mii_confused` |
+| `pip_checklist` | `pip_inspect` |
+| `pip_maintenance` | `pip_error` |
+| `pip_ready` | `pip_wave` |
+| `pip_sanitized` | `pip_wave` |
+| `pip_sensor_check` | `pip_confused` |
+| `pip_turnover_done` | `pip_celebrate` |
+
+## Turnaround sprites (V8.1)
+
+Key pattern: `<char>_turn_front`, `<char>_turn_three_quarter`, `<char>_turn_side`, `<char>_turn_back`. A view is
+registered only if the character's sheet really has that panel. All five sheets (Aida, Bog, Doe, Mii, Pip) have all four
+panels, so there are 20 turnaround sprites and no character is missing a view.
+
+| Character | Sheet | Views |
+|---|---|---|
+| Aida | Aida character sheet.jpeg | front, three_quarter, side, back |
+| Bog | Bog character sheet.jpeg | front, three_quarter, side, back |
+| Doe | Doe Character sheet.jpeg | front, three_quarter, side, back |
+| Mii | Mii character sheet.jpeg | front, three_quarter, side, back |
+| Pip | Pip character sheet.jpeg | front, three_quarter, side, back |
+
+They follow the V7.1 sprite spec (256x256, ground anchor Y=236, one island) and each has an SVG fallback (`aida_available.svg`
+for Aida, the `<char>_idle_1.svg` for the others). They are gallery art: no `.mascot` rule in `style.css` exists for them, so
+`tests/sprites.test.mjs` exempts `_turn_` sprites from the `--mf/--mt/--mb/--mx` fit check only. `Mascots.turnaround(char)`
+returns `[{view, key}]` for the views present in the registry, in front, three_quarter, side, back order, and the gallery
+(`docs/landing.js`) renders one button per entry.
+
+Build only these rows, without touching existing art: `HOME=/projects/sandbox/.chrome-tmp node tools/build_mascot_art.mjs --only _turn_`
+(`--only <regex>` filters `ART` rows by key).
+
+## Pet layer notes (V8.1)
+
+The desktop pet layer is `docs/pets.js` and `docs/pets.css` (`window.OccuPets`). It draws from this registry (`bog_walk` for
+Bog's stroll, `<char>_idle` for everyone else) and keeps one `#pet-root` on `document.body`, outside `#app`.
+
+- All five characters can spawn: `OccuPets.spawn(char)`. The gallery's SPAWN AS DESKTOP PET uses `{ sandbox: true }`, which
+  ignores the nap key, the toggle and the 1024px gate, and still obeys reduced motion.
+- Sprites are 72px. The container is `pointer-events: none`, sprites are `auto`, z-index 35. Pets stay out of tables and
+  forms: they roam the bottom edge and snap to a viewport edge when dropped.
+- Storage: `occuaid_pets` (`1` or `0`), `occuaid_pet_pats_<char>`, `occuaid_pet_pos_<char>`. Gallery pats use
+  `occuaid_gallery_pats`. `occuaid_bog_pats` is unchanged and Bog pats go through `Mascots.pat()`, so every fifth pat
+  still fires `bog.resolved`.
+- `sessionStorage occuaid_bog_nap = 1` hides every pet (the E2E contexts set it). `data-mascots="off"` on `<html>` still
+  hides all mascots.
+- The existing route-spawn Bog (`button.bog-pet`, 20% chance, diagnostics drawer) in `docs/mascots.js` is separate and
+  unchanged. The role pet follows the signed-in role: Doe (Admitting Staff), Mii (Supervisor Nurse), Pip (Administrative
+  Officer).
+- Hover-peek uses `<char>_peek` keys through `.peek-slot[data-peek-mascot]`. Only `bog_peek` exists today, so other
+  characters have no peek sprite.
+
 ## Where each asset comes from
 
 | Registry keys | Source file and panel |
@@ -107,6 +190,7 @@ and keeps the emblem.
 | `aida_empty_1`, `aida_empty_2`, `aida_empty_3` | Ada on a clinic bed idle.jpeg, Aida and the bed (card border and backdrop removed) |
 | `aida_wordmark` | Aida.png, full figure (sits beside the HTML emblem and "occuaid" text, as in Aida with logo.jpg) |
 | `aida_favicon` | Aida.png, head |
+| `<char>_turn_front`, `_turn_three_quarter`, `_turn_side`, `_turn_back` | Each character sheet's turnaround panels (see Turnaround sprites) |
 | `bog_idle`, `bog_idle_1`..`_3` | Bog.gif, frames 0/5/15 (eyes open) |
 | `bog_wave`, `bog_wave_1`..`_3` | Bog expression sample sheet, 01 HAPPY / AVAILABLE (waving; AVAILABLE pill removed) |
 | `bog_resolved`, `bog_resolved_1`..`_3` | Bog expression sample sheet, 04 CELEBRATING / RESOLVED |

@@ -154,6 +154,7 @@ try {
   }
   const cssBad = [];
   for (const f of files) {
+    if (/_turn_/.test(f)) continue; // turnaround sheets are gallery art, not rendered through the .mascot compensation rules
     const base = f.replace(/(_\d)?\.webp$/, ''), r = rules[base], m = dims[f];
     if (!r) { cssBad.push(`${f}: no rule`); continue; }
     const k = r.mf / 256, left = (m.minX) * k + r.mx, right = (256 - 1 - m.maxX) * k + r.mx;
@@ -163,7 +164,7 @@ try {
     if (bottom < -0.02 || bottom > 0.05) cssBad.push(`${f}: feet ${bottom.toFixed(3)} from the box bottom`);
     if (top < -0.02 || top > 0.12) cssBad.push(`${f}: head ${top.toFixed(3)} from the box top`);
   }
-  const ruleNames = new Set(files.map((f) => f.replace(/(_\d)?\.webp$/, '')));
+  const ruleNames = new Set(files.filter((f) => !/_turn_/.test(f)).map((f) => f.replace(/(_\d)?\.webp$/, '')));
   for (const b of Object.keys(rules)) if (!ruleNames.has(b)) cssBad.push(`rule for missing art ${b}`);
   check('style.css: every sprite has a rule that still fits its art', cssBad.length === 0, cssBad.join('; '));
 } finally {

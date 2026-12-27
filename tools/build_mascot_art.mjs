@@ -30,6 +30,10 @@ const CONTACT = contactArg > 0 ? process.argv[contactArg + 1] : null;
 const baArg = process.argv.indexOf('--before-after');
 const BEFORE_AFTER_OUT = baArg > 0 ? process.argv[baArg + 1] : null;
 const VERIFY = process.argv.includes('--verify');
+// --only <regex>: build just the ART rows whose key matches (e.g. --only '_turn_'). Existing art files are left untouched
+// (nothing is deleted) and only the matching registry entries are added or updated.
+const onlyArg = process.argv.indexOf('--only');
+const ONLY = onlyArg > 0 ? new RegExp(process.argv[onlyArg + 1]) : null;
 
 // ------------------------------------------------------------------ sources (the owner's uploads, never modified)
 const SRC = {
@@ -107,6 +111,22 @@ const ART = [
   { bottomTrimPct: 0, maxDropPx: 600, key: 'pip_celebrate', src: 'pipSheet', rect: [1845, 944, 2179, 1302], from: 'Pip character sheet, CELEBRATING / TURNOVER DONE (floor shadow left out)' }, // dropped: motion dashes (6 islands). floor shadow left out via rect.
   { bottomTrimPct: 0, key: 'pip_inspect', src: 'pipSheet', rect: [2262, 976, 2551, 1336], from: 'Pip character sheet, INSPECTING / CHECKLIST' }, // dropped: none. kept: checklist.
 ];
+
+// Turnaround panels (FRONT / 3/4 / SIDE / BACK) of the five character sheets. All five sheets really have all four views.
+// Rects were measured on a 2576 px wide preview of the 2688 px sheets, so sc() scales them to source pixels.
+const sc = (r) => r.map((v) => Math.round(v * 2688 / 2576));
+const TURN_SVG = { aida: 'assets/mascots/aida_available.svg', bog: 'assets/mascots/bog_idle_1.svg', doe: 'assets/mascots/doe_idle_1.svg', mii: 'assets/mascots/mii_idle_1.svg', pip: 'assets/mascots/pip_idle_1.svg' }; // in-house SVG fallback per character
+const TURN = { front: 'FRONT VIEW', three_quarter: '3/4 VIEW', side: 'SIDE PROFILE', back: 'BACK VIEW' };
+const TURN_RECTS = {
+  aida: { src: 'aidaSheet', name: 'Aida', r: { front: [75, 575, 375, 1085], three_quarter: [385, 575, 680, 1085], side: [690, 575, 944, 1085], back: [946, 575, 1250, 1085] } },
+  bog: { src: 'bogSheet', name: 'Bog', r: { front: [60, 565, 372, 1060], three_quarter: [378, 565, 672, 1060], side: [680, 565, 936, 1060], back: [938, 565, 1245, 1060] } },
+  doe: { src: 'doeSheet', name: 'Doe', r: { front: [88, 515, 385, 1180], three_quarter: [400, 515, 685, 1180], side: [690, 515, 940, 1180], back: [942, 515, 1245, 1180] } },
+  mii: { src: 'miiSheet', name: 'Mii', r: { front: [215, 422, 610, 816], three_quarter: [700, 422, 1122, 816], side: [215, 918, 625, 1308], back: [700, 918, 1100, 1308] } },
+  pip: { src: 'pipSheet', name: 'Pip', r: { front: [215, 422, 610, 816], three_quarter: [700, 422, 1122, 816], side: [215, 918, 625, 1308], back: [700, 918, 1100, 1308] } },
+};
+for (const [ch, t] of Object.entries(TURN_RECTS)) for (const [view, r] of Object.entries(t.r)) {
+  ART.push({ bottomTrimPct: 0, maxDropPx: 6000, tol: 40, key: `${ch}_turn_${view}`, svg: TURN_SVG[ch], src: t.src, rect: sc(r), from: `${t.name} character sheet, turnaround ${TURN[view]}` }); // dropped: neighbor whisker tips, floor shadow/grid bits.
+}
 
 // V7.1 sprite spec: every sprite is a transparent 256x256 canvas. The lowest visible pixel sits on GROUND_Y, the
 // bbox is centered on CENTER_X, and the sprite is scaled proportionally to fit MAX_W x MAX_H. Frames of one
@@ -428,9 +448,10 @@ try {
     }, { name, b64, gif: /\.gif$/i.test(file) });
   }
   mkdirSync(OUT, { recursive: true });
-  for (const f of readdirSync(OUT)) if (/\.(webp|png)$/.test(f)) unlinkSync(path.join(OUT, f));
+  if (!ONLY) for (const f of readdirSync(OUT)) if (/\.(webp|png)$/.test(f)) unlinkSync(path.join(OUT, f));
   const log = [];
   for (const job of ART) {
+    if (ONLY && !ONLY.test(job.key)) continue;
     const res = await page.evaluate(pageBuild, { job, KEY, SPEC, QUALITY, BUDGET });
     const names = res.length === 1 ? [job.key] : res.map((_, i) => `${job.key}_${i + 1}`);
     const rel = [];
@@ -497,6 +518,7 @@ for (const [k, { rel, svg }] of Object.entries(files)) {
     if (list.length === 3) e.frames = list; else delete e.frames;
   }
 }
+// reg.aliases (spec name -> real key) is hand-maintained and is written back untouched.
 reg.mascots = Object.fromEntries(Object.keys(M).sort().map((k) => [k, M[k]]));
 writeFileSync(regPath, JSON.stringify(reg, null, 1) + '\n');
 

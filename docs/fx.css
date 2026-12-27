@@ -1,0 +1,87 @@
+/* Occuaid motion effects (V8). Only transform, opacity, border-color and box-shadow animate. No layout properties.
+   Everything here is off under prefers-reduced-motion. Hover rules need a real hover device. */
+
+/* Completion toast with a drawn checkmark. Sits above the regular toast; the regular toast keeps its own text. */
+.fx-toast {
+  position: fixed; left: 50%; bottom: 5.25rem; z-index: 69; display: flex; align-items: center; gap: .5rem;
+  padding: .55rem 1.1rem; border: 1px solid var(--line-strong); border-radius: 999px;
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow-2); pointer-events: none;
+  font-family: Nunito, var(--font-sans, system-ui, sans-serif); font-weight: 800; font-size: var(--fs-sm, .875rem);
+  letter-spacing: .06em; text-transform: uppercase; max-width: calc(100vw - 2rem);
+  transform: translateX(-50%); animation: fx-toast-in 2.4s both;
+}
+.fx-toast .fx-check { color: var(--accent); flex: none; }
+.fx-toast--warn .fx-check { color: var(--muted); }
+.fx-check__path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: fx-draw 420ms 120ms ease-out forwards; }
+.fx-toast--static { animation: none; }
+.fx-toast--static .fx-check__path { animation: none; stroke-dashoffset: 0; }
+@keyframes fx-draw { to { stroke-dashoffset: 0; } }
+@keyframes fx-toast-in {
+  0% { opacity: 0; transform: translateX(-50%) translateY(10px); }
+  10%, 80% { opacity: 1; transform: translateX(-50%) translateY(0); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(-6px); }
+}
+
+/* Error: red alert hairline (shake itself is WAAPI in fx.js). */
+.fx-fault-line { border-color: var(--red-line) !important; box-shadow: inset 0 2px 0 var(--red); }
+
+/* Peek host: positioning is always set so slots are anchored; the mascot only exists after the first hover. */
+.peek-host { position: relative; }
+.peek-host > .peek-slot { position: absolute; top: 0; right: 1rem; width: 0; height: 0; pointer-events: none; }
+.peek-mascot {
+  position: absolute; right: 0; bottom: 0; display: block; width: 3.5rem; height: 3.5rem; pointer-events: none;
+  opacity: 0; transform: translateY(70%); transition: transform 240ms cubic-bezier(.3,.7,.4,1), opacity 160ms ease-out;
+}
+.peek-mascot img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.peek-host.is-peeking .peek-mascot { opacity: 1; transform: translateY(0); }
+
+@media (hover: hover) and (pointer: fine) {
+  .metric-card, .gallery-card, .stage-tab, .button:not(:disabled) {
+    transition: transform 160ms cubic-bezier(.3,.7,.4,1), border-color 160ms ease-out, box-shadow 160ms ease-out, background-color 160ms ease-out, color 160ms ease-out;
+  }
+  .metric-card:hover, .gallery-card:hover { transform: translateY(-2px); border-color: var(--blue-line); box-shadow: var(--shadow-2); }
+  .stage-tab:hover { transform: translateY(-2px); }
+  .button:not(:disabled):hover { transform: translateY(-2px); }
+  .button:not(:disabled):active { transform: translateY(0); }
+  .data-table .button:not(:disabled):hover, .data-table .stage-tab:hover { transform: none; }
+}
+
+/* Border beam on the primary card: a conic gradient ring that rotates by transform only. */
+.fx-beam {
+  position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; opacity: 0; overflow: hidden;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask-composite: exclude;
+  transition: opacity 200ms ease-out;
+}
+.fx-beam::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 240%; aspect-ratio: 1; margin: 0;
+  background: conic-gradient(from 0deg, transparent 0 70%, var(--accent) 90%, transparent 100%);
+  transform: translate(-50%, -50%) rotate(0deg); animation: fx-spin 2.4s linear infinite; animation-play-state: paused;
+}
+.peek-host:hover > .fx-beam, .peek-host:focus-within > .fx-beam { opacity: 1; }
+.peek-host:hover > .fx-beam::before, .peek-host:focus-within > .fx-beam::before { animation-play-state: running; }
+@keyframes fx-spin { to { transform: translate(-50%, -50%) rotate(360deg); } }
+
+/* Page enter: header reveal and a short card stagger (total stagger under 250ms), first 12 table rows fade. */
+@keyframes fx-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes fx-fade { from { opacity: 0; } to { opacity: 1; } }
+.fx-enter .page-header { animation: fx-rise 200ms ease-out both; }
+.fx-enter .metric-card, .fx-enter .room-card, .fx-enter .data-card, .fx-enter .gallery-card { animation: fx-fade 200ms ease-out both; }
+.fx-enter .metric-card:nth-child(2), .fx-enter .room-card:nth-child(2), .fx-enter .data-card:nth-child(2) { animation-delay: 40ms; }
+.fx-enter .metric-card:nth-child(3), .fx-enter .room-card:nth-child(3), .fx-enter .data-card:nth-child(3) { animation-delay: 80ms; }
+.fx-enter .metric-card:nth-child(4), .fx-enter .room-card:nth-child(4), .fx-enter .data-card:nth-child(4) { animation-delay: 120ms; }
+.fx-enter .metric-card:nth-child(5), .fx-enter .room-card:nth-child(5), .fx-enter .data-card:nth-child(5) { animation-delay: 160ms; }
+.fx-enter .metric-card:nth-child(n+6), .fx-enter .room-card:nth-child(n+6), .fx-enter .data-card:nth-child(n+6) { animation-delay: 200ms; }
+.fx-enter .data-table tbody tr:nth-child(-n+12) { animation: fx-fade 160ms ease-out both; }
+
+/* Bog line on the fault panel. */
+.fault-panel__bog { margin: .5rem 0 0; font-family: Nunito, var(--font-sans, system-ui, sans-serif); font-weight: 700; color: var(--muted); }
+
+/* Touch devices and reduced motion: no peek, no beam, no motion. State still changes instantly. */
+@media (hover: none), (pointer: coarse) { .peek-mascot, .fx-beam { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .peek-mascot, .fx-beam, canvas[data-fx="burst"] { display: none; }
+  .fx-toast, .fx-toast .fx-check__path, .fx-enter *, .fx-beam::before { animation: none !important; }
+  .fx-check__path { stroke-dashoffset: 0; }
+  .metric-card:hover, .gallery-card:hover, .stage-tab:hover, .button:hover { transform: none !important; }
+}

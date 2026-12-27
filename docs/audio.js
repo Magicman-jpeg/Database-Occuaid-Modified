@@ -1,9 +1,11 @@
 /* OccuAudio: tiny zero-dependency Web Audio feedback synth, plus an optional ambient music loop.
  * Plain script: window.OccuAudio. Node/CommonJS: module.exports = OccuAudio,
  * with OccuAudio.create(env) for tests. Never throws; silent when unsupported.
- * Music: off by default (localStorage occuaid_music = '1' turns it on), starts only after a user gesture,
- * follows the sound mute, pauses while the tab is hidden. If assets/audio/bgm.mp3 exists it loops that file
- * instead of the generated loop. */
+ * Music: off by default (localStorage occuaid_bgm_enabled = '1' turns it on, occuaid_bgm_vol 0..1 sets the level;
+ * the old occuaid_music key is migrated once), starts only after a user gesture,
+ * follows the sound mute, pauses while the tab is hidden. If assets/audio/bgm.mp3 exists it is decoded to an
+ * AudioBuffer and looped gaplessly (AudioBufferSourceNode.loop), else played through an <audio> element, else the
+ * generated loop plays. The engine is a singleton, so route changes never restart it. */
 (function (root, factory) {
   var api = factory(root);
   if (typeof module === 'object' && module && module.exports) module.exports = api;
@@ -12,7 +14,10 @@
   'use strict';
   var KEY = 'occuaid.sound.muted';
   var MASTER = 0.06; // low volume
-  var MUSIC_KEY = 'occuaid_music';
+  var MUSIC_KEY = 'occuaid_bgm_enabled';
+  var LEGACY_MUSIC_KEY = 'occuaid_music'; // pre-V8 key, migrated once
+  var VOL_KEY = 'occuaid_bgm_vol';
+  var DEFAULT_VOL = 0.6;
   var MUSIC_LEVEL = MASTER * Math.pow(10, -24 / 20); // music bus: about -24 dB under the UI sounds
   var MUSIC_URL = 'assets/audio/bgm.mp3';
   var FADE = 1.5; // seconds, music fade in and out
@@ -80,7 +85,22 @@
     var musicOn = false, musicListeners = [], hidden = false, playing = false, mode = null;
     var timer = null, killTimer = null, bus = null, duckGain = null, lowpass = null;
     var live = [], nextTime = 0, step = 0, bar = 0, probe = null, probing = null, fileEl = null;
+    var volume = DEFAULT_VOL, srcNode = null, audioBuf = env.musicBuffer || null, bufLoading = false;
+    try {
+      if (store) {
+        var legacy = store.getItem(LEGACY_MUSIC_KEY);
+        if (legacy !== null && legacy !== undefined) {
+          if (store.getItem(MUSIC_KEY) === null || store.getItem(MUSIC_KEY) === undefined) store.setItem(MUSIC_KEY, legacy === '1' ? '1' : '0');
+          if (store.removeItem) store.removeItem(LEGACY_MUSIC_KEY);
+        }
+      }
+    } catch (e) { /* ignore */ }
     try { musicOn = !!store && store.getItem(MUSIC_KEY) === '1'; } catch (e) { musicOn = false; }
+    try {
+      var sv = store ? store.getItem(VOL_KEY) : null;
+      if (sv !== null && sv !== undefined && sv !== '' && isFinite(Number(sv))) volume = Math.min(1, Math.max(0, Number(sv)));
+    } catch (e) { volume = DEFAULT_VOL; }
+    function level() { return MUSIC_LEVEL * (volume / DEFAULT_VOL); }
     var setI = env.setInterval || null, clearI = env.clearInterval || null;
     var setT = env.setTimeout || null, clearT = env.clearTimeout || null;
     var doc = env.document || null;
@@ -198,13 +218,57 @@
         if (p && p.catch) p.catch(fileFailed);
       } catch (e) { fileFailed(); }
     }
+    function dropSource() {
+      if (!srcNode) return;
+      try { srcNode.onended = null; srcNode.stop(); } catch (e) { /* already stopped */ }
+      try { srcNode.disconnect && srcNode.disconnect(); } catch (e) { /* ignore */ }
+      srcNode = null;
+    }
+    function playBuffer() {
+      if (!playing || !audioBuf || !ctx) return;
+      dropSource();
+      var s = ctx.createBufferSource();
+      s.buffer = audioBuf;
+      s.loop = true; // gapless: the engine loops the decoded samples, no <audio> restart gap
+      s.connect(bus);
+      s.start(0);
+      srcNode = s;
+    }
+    function bufferFailed() {
+      audioBuf = null; bufLoading = false;
+      if (mode !== 'buffer') return;
+      mode = null;
+      if (!playing) return;
+      if (env.Audio && ctx && ctx.createMediaElementSource) startFile(); else startSynth();
+    }
+    function startBuffer() {
+      mode = 'buffer';
+      if (audioBuf) { playBuffer(); return; }
+      if (bufLoading) return;
+      bufLoading = true;
+      try {
+        Promise.resolve(env.fetch(env.musicUrl || MUSIC_URL))
+          .then(function (r) { if (!r || !r.ok) throw new Error('bgm fetch'); return r.arrayBuffer(); })
+          .then(function (ab) {
+            return new Promise(function (res, rej) {
+              var p = ctx.decodeAudioData(ab, res, rej);
+              if (p && p.then) p.then(res, rej);
+            });
+          })
+          .then(function (buf) { audioBuf = buf; bufLoading = false; if (mode === 'buffer') playBuffer(); })
+          .catch(function () { bufferFailed(); });
+      } catch (e) { bufferFailed(); }
+    }
     function beginSource() {
       if (!playing || mode) return;
-      if (probe === true && env.Audio && ctx.createMediaElementSource) startFile(); else startSynth();
+      if (probe === true && (audioBuf || (env.fetch && ctx.decodeAudioData && ctx.createBufferSource))) startBuffer();
+      else if (probe === true && env.Audio && ctx.createMediaElementSource) startFile();
+      else startSynth();
     }
     // One HEAD request per page load, and only once music is wanted. A missing file is one 404, then the synth plays.
     function runProbe() {
       if (probing) return probing;
+      if (audioBuf) { probe = true; return null; }
       if (!env.fetch || !env.Audio) { probe = false; return null; }
       try {
         probing = Promise.resolve(env.fetch(env.musicUrl || MUSIC_URL, { method: 'HEAD', cache: 'no-store' }))
@@ -224,7 +288,8 @@
         ensureBus(c);
         if (killTimer !== null && clearT) { clearT(killTimer); killTimer = null; }
         playing = true;
-        ramp(bus.gain, MUSIC_LEVEL, FADE);
+        ramp(bus.gain, level(), FADE);
+        if (mode === 'buffer') { if (!srcNode) startBuffer(); return; }
         if (mode === 'file' && fileEl) { var p = fileEl.play(); if (p && p.catch) p.catch(fileFailed); return; }
         if (mode === 'synth') { nextTime = (c.currentTime || 0) + 0.1; if (timer === null && setI) timer = setI(tick, TICK_MS); tick(); return; }
         if (probe === null) runProbe();
@@ -237,6 +302,7 @@
         try { v.o.stop(); } catch (e) { /* already stopped */ }
         release(v);
       }
+      dropSource();
       if (fileEl) { try { fileEl.pause(); } catch (e) { /* ignore */ } }
     }
     function stopMusic() {
@@ -251,7 +317,7 @@
       playing = false;
       if (timer !== null && clearI) { try { clearI(timer); } catch (e) { /* ignore */ } timer = null; }
       try { silenceAll(); } catch (e) { /* ignore */ }
-      mode = null;
+      mode = null; bufLoading = false;
     }
     function syncMusic() {
       try {
@@ -313,6 +379,15 @@
         return musicOn;
       },
       isMusicOn: function () { return musicOn; },
+      getVolume: function () { return volume; },
+      setVolume: function (v) {
+        v = Number(v);
+        if (!isFinite(v)) v = DEFAULT_VOL;
+        volume = Math.min(1, Math.max(0, v));
+        try { if (store) store.setItem(VOL_KEY, String(volume)); } catch (e) { /* ignore */ }
+        try { if (playing && bus) ramp(bus.gain, level(), 0.1); } catch (e) { /* ignore */ }
+        return volume;
+      },
       toggleMusic: function () { return api.setMusic(!musicOn); },
       isMusicPlaying: function () { return playing; },
       onMusicChange: function (fn) {
@@ -321,8 +396,10 @@
         return function () { var i = musicListeners.indexOf(fn); if (i >= 0) musicListeners.splice(i, 1); };
       },
       // Diagnostics for tests: live = scheduled voices not yet released (each is one oscillator and one gain).
-      musicStats: function () { return { playing: playing, mode: mode, live: live.length, bars: bar, level: MUSIC_LEVEL, fileProbe: probe }; },
+      musicStats: function () { return { playing: playing, mode: mode, live: live.length, bars: bar, level: level(), volume: volume, fileProbe: probe }; },
       MUSIC_KEY: MUSIC_KEY,
+      VOL_KEY: VOL_KEY,
+      LEGACY_MUSIC_KEY: LEGACY_MUSIC_KEY,
       isMuted: function () { return muted; },
       toggleMuted: function () { return api.setMuted(!muted); },
       onChange: function (fn) {

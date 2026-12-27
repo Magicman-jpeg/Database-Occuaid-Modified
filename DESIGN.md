@@ -6,7 +6,7 @@ Calm clinical interface for hospital staff. Operate mode: scanability and precis
 
 1. Status is never color alone. Every status shows an icon plus a text label.
 2. Glass is chrome only: the sticky header, the mobile nav and the toast. Tables, forms, modals, room cards and room data are always solid.
-3. One signature interaction: a single entrance (fade and 14px rise) on the landing hero. Everything else is quiet: a 2px card lift on hover and a 1px press on buttons.
+3. One signature entrance (fade and 14px rise) on the landing hero. Everything else is quiet: a 2px card lift on hover, a 1px press on buttons, and the short V8 motion effects in section 3b (all off under reduced motion).
 4. One system, equal edges: one radius scale, one shadow scale, one spacing scale.
 5. The site must work if the Tailwind CDN fails. Layout utilities the markup uses (`hidden`, `flex`, `fixed`, `inset-0`, `sr-only` and similar) are redefined in `style.css`.
 
@@ -45,6 +45,9 @@ Text on tinted badges uses the `-dark` variant on the `-soft` background (all ab
 - Spacing: `--s-1` .25rem, `--s-2` .5rem, `--s-3` .75rem, `--s-4` 1rem, `--s-5` 1.5rem, `--s-6` 2rem, `--s-7` 3rem.
 - Elevation: `--shadow-1` resting cards, `--shadow-2` hover and toast, `--shadow-3` modal.
 - Touch target: `--touch` 2.75rem (44px) for every button, input, select, nav link and icon button.
+- Mono labels are 11px (`.6875rem`) or larger. The V8.1 spec's 9px mono is raised to 11px for legibility.
+- V8 layers: pets and hover-peeks z-index 35, drawer and modals 50 and up, toast 70. Overlay containers use `pointer-events: none`; only clickable sprites use `auto`.
+- V8 sizes: right rail 16rem (at 1280px and wider), card grid `repeat(auto-fill, minmax(260px, 1fr))` with a 16px gap, list rows 44px, pet sprite 72px.
 
 ### Type
 
@@ -62,7 +65,7 @@ Full rules are in `.kiro/steering/occuaid-brand.md`.
 
 - **Brand**: halftone dot motif for empty areas and hero, never behind data. At 1024px and wider, navigation is a 14rem sidebar.
 - **Voice**: Duolingo is a voice reference only, not palette. Playful but calm for clinical content. Buttons are ALL CAPS with no punctuation (done with CSS `text-transform`), headers in sentence case, digits for numerals, say staff, patients and coordinators (never users), errors never blame.
-- **Mascots**: Aida (Tier 1, flat chibi in-house version of a painterly reference: wordmark, favicon, available and empty states). Tier 2 flat chibi: Bog (404, errors, desktop pet), Doe (Admitting Staff), Mii (Supervisor Nurse, whale), Pip (Administrative Officer, Shiba). Paths come from `docs/assets/mascots/mascotRegistry.json` (WebP in `assets/mascots/art/`, with the SVG as fallback); a missing file falls back to an inline SVG placeholder and never triggers the fault boundary. Motion is a 3-frame ping-pong at 8 FPS plus CSS bob and tilt, frozen under `prefers-reduced-motion`. The artwork is the owner's own, cut by `tools/build_mascot_art.mjs`; the in-house SVGs from `tools/build_mascots.mjs` are the fallback.
+- **Mascots**: Aida (Tier 1, flat chibi in-house version of a painterly reference: wordmark, favicon, available and empty states). Tier 2 flat chibi: Bog (404, errors, desktop pet), Doe (Admitting Staff), Mii (Supervisor Nurse, whale), Pip (Administrative Officer, Shiba). Paths come from `docs/assets/mascots/mascotRegistry.json` (WebP in `assets/mascots/art/`, with the SVG as fallback; a top-level `aliases` map resolves spec names such as `doe_form_check` to real keys, and `<char>_turn_*` turnaround sprites feed the gallery); a missing file falls back to an inline SVG placeholder and never triggers the fault boundary. Motion is a 3-frame ping-pong at 8 FPS plus CSS bob and tilt, frozen under `prefers-reduced-motion`. The artwork is the owner's own, cut by `tools/build_mascot_art.mjs`; the in-house SVGs from `tools/build_mascots.mjs` are the fallback.
 - **Sprite spec (V7.1)**: every sprite except `aida_favicon*` is a 256x256 transparent WebP (canvas quality 1.0, not truly lossless). The figure sits on a ground anchor at Y=236 (20 px bottom padding), centered on X=128, fitted inside 232x220. The build trims about 14% caption from the panel bottom and insets each cell 2.5% before measuring, flood-fills the edge background (tolerance about 28), and keeps only the largest 8-connected island (a per-row `dilate` option can grow the mask first; no panel uses it today, since every needed part is attached). The build fails when a panel drops more than its `maxDropPx` allowance, and `tests/sprites.test.mjs` enforces a minimum opaque area. Per-panel `bottomTrimPct` and `inset` overrides live in the `ART` table. `aida_favicon` is a centered square plus 32 and 180 px PNGs. CSS allows for about 20 px of transparent space at the bottom and about 12 px at the sides. Flags: `--contact`, `--verify`, `--before-after`. `tests/sprites.test.mjs` enforces the spec and checks that each per-pose `--mf/--mt/--mb/--mx` rule in `docs/style.css` still fits its art (the values are tuned by hand, not generated). Details: `docs/assets/mascots/README.md`.
 - **Logo lockup**: emblem (`emblem.svg`, dark `emblem_dark.svg`) plus the HTML wordmark `occuaid` in Geist bold. The sign-in card adds Aida peeking over the emblem, a `LIVE CAPACITY` pill and the mono subline `HOSPITAL ROOM & BED AVAILABILITY SYSTEM`. Favicon: `aida_favicon.svg`.
 - **Operate mode**: mascots are excluded from dense data views (tables, room grids, forms in progress). They appear in empty, error, 404 and landing states only.
@@ -86,6 +89,20 @@ Full rules are in `.kiro/steering/occuaid-brand.md`.
 - **Toast**: glass chrome, left border and glyph per kind (check for ok, warning for error), plus text.
 - **Hero**: static CSS radial gradient mesh (three radial gradients, masked to fade at the edges) behind the landing hero only. The snapshot card stays solid.
 
+## 3b. V8 workspace, landing, pets, BGM and motion
+
+Additive layers from the V8.1 spec, built as vanilla scripts (`docs/layout.js`, `landing.js`, `pets.js`, `fx.js`, each with its own `.css`). The full spec and the mapped and skipped list are in `.kiro/steering/occuaid-v8-final.md`.
+
+- **Layout** (`layout.js`): the 14rem left rail stays at 1024px and wider. Below 1024px the site header becomes a drawer (Menu button, focus trap, Esc, scrim). A sticky stage bar shows breadcrumbs and four role-gated tabs: Overview, Beds & Rooms, Admissions, Maintenance (`role="tab"` anchors, roving tabindex, arrow keys, Home and End).
+- **Right rail**: 16rem at 1280px and wider with Live activity, Room queue and Quick filters, fed by the views' own refreshes (no extra API calls) and empty-state copy when there is nothing. Under 1280px an Activity button toggles it (`aria-expanded`, `occuaid_rail_open`).
+- **View toggle**: List or Card on Beds & Rooms, Patients and Admissions, stored in `occuaid_view_mode` (capacity defaults to card, patients and admissions to list). Card grids are `repeat(auto-fill, minmax(260px, 1fr))` with a 16px gap and cards proxy the real table buttons. List rows are 44px. Tables stay solid and mascot free.
+- **Landing and gallery** (`landing.js`): the sign-in card sits in a Z layout (wordmark and LIVE CAPACITY pill, SIGN IN / MASCOT GALLERY toggle, headline with Aida, telemetry bar, bento cards). Before sign-in it shows only the data mode, online state, Asia/Manila clock and "Sign in to see live capacity". The gallery has five cards with an expression switcher, turnaround buttons (real views only), PAT counter, GREET cycler and SPAWN AS DESKTOP PET.
+- **Pets** (`pets.js`): one `#pet-root` outside `#app`. Pets roam the bottom edge, drag and snap to the nearest viewport edge, and show a speech bubble and count a pat on click. The role pet follows the signed-in role (Doe, Mii, Pip). The header Pets toggle persists in `occuaid_pets`. `occuaid_bog_nap` suppresses all pets. The route-spawn Bog and its diagnostics drawer are unchanged.
+- **BGM** (`audio.js`): off by default. `occuaid_bgm_enabled` toggles it, `occuaid_bgm_vol` (0 to 1, default 0.6) sets the level through the header slider. It starts after a user gesture, follows the Sound mute and pauses on hidden tabs. A `assets/audio/bgm.mp3` loops gaplessly through an AudioBuffer when present; without it the generated ambient loop plays.
+- **Motion** (`fx.js`): GPU-composited only (transform, opacity, border-color, box-shadow). A completion burst (one canvas, 35 particles at most, removed after about 1.5s), an SVG checkmark draw, a role mascot bounce and a short toast line on admit, place, discharge and maintenance success. A 400ms KPI ticker that ends on the exact value. Hover lift, a border beam on the primary card only, and hover-peek on `peek-host` cards only. A card shake on faults and validation errors. A 250ms staggered fade on navigation (first 12 table rows). Under `prefers-reduced-motion` there is no canvas and no movement; state changes are instant.
+- **Fault panel**: adds the verbatim line "Something broke—no worries, we're fixing it." below the existing copy, then shakes. Recovery still shows `bog_patched`.
+- **Status colors**: semantic green, orange and red stay the only exception to the single blue accent, always with icon and text.
+
 ## 4. Do and don't
 
 Do
@@ -97,8 +114,9 @@ Do
 
 Don't
 - Don't use `backdrop-filter` on anything containing a table, field or room data.
-- Don't add more than one entrance animation, tilt effects, carousels or parallax.
-- Don't add WebGL, shaders, React, animation libraries or vendored third-party code.
+- Don't add more than one entrance animation, carousels or parallax. Motion beyond that is limited to the effects in section 3b.
+- Don't add WebGL, shaders (Vanta included), React, animation libraries or vendored third-party code. V8 effects are vanilla.
+- Don't put pets, peeks or bursts over tables, forms in progress or room data (Operate mode).
 - Don't color-code without text.
 - Don't write copy or CSS copied from the references.
 

@@ -192,6 +192,7 @@ document.addEventListener('click', (e) => {
   setTimeout(() => { if (lastCueAt < at) snd('click'); }, 0);
 }, true);
 
+const fx = (fn) => { try { if (window.OccuFx) fn(window.OccuFx); } catch (e) { /* effects never break the app */ } };
 function toast(message, kind = 'ok') {
   snd(kind === 'err' ? 'error' : 'success');
   const el = document.createElement('div');
@@ -401,7 +402,7 @@ function setFieldErrors(panel, errors) {
       loose.push(msg);
     }
   }
-  if (Object.keys(errors || {}).length) snd('error');
+  if (Object.keys(errors || {}).length) { snd('error'); fx((f) => f.shake(panel.closest('.modal-panel') || panel)); }
   const first = $('[aria-invalid="true"]', panel);
   if (first) first.focus();
   return loose;
@@ -436,6 +437,7 @@ function setAlert(panel, kind, html) {
   if (!box) return;
   if (!html) { box.className = ''; box.innerHTML = ''; return; }
   box.className = 'alert alert--' + kind;
+  if (kind === 'err') fx((f) => f.shake(box));
   box.setAttribute('role', kind === 'err' ? 'alert' : 'status');
   box.innerHTML = html;
 }
@@ -509,6 +511,7 @@ function renderLogin(notice) {
         </form>` : ''}
       </section>
     </main>`;
+  if (window.OccuLanding) { try { window.OccuLanding.mount(appEl, { mode: USE_API ? 'api' : SHARED ? 'shared' : 'static' }); } catch (e) { /* the plain card still works */ } }
   const form = $('#login-form');
   if (notice) setAlert(form, 'info', esc(notice));
   $('#login-username').focus();
@@ -627,6 +630,7 @@ function renderShell() {
     </header>
     <main id="main-content" class="view" tabindex="-1"></main>
     ${SHARED ? '<p class="shared-note" id="shared-note" aria-label="Data is shared across devices">Shared across devices</p>' : ''}`;
+  if (window.OccuLayout) window.OccuLayout.mount({ role: u.role, routes: ROUTES });
   $('#logout-btn').addEventListener('click', async () => {
     await api('POST', '/api/auth/logout', {});
     state.user = null;
@@ -722,10 +726,12 @@ function faultPanel(main, info, retry) {
       <span class="fault-panel__mascot" data-mascot="${c.mascot}"></span>
       <h1 class="page-title" id="fault-title">${esc(c.title)}</h1>
       <p class="page-intro">${esc(c.body)}</p>
+      <p class="fault-panel__bog">${esc(window.OccuFx && window.OccuFx.FAULT_LINE ? window.OccuFx.FAULT_LINE : "Something broke\u2014no worries, we're fixing it.")}</p>
       <button type="button" class="button button--primary" id="fault-retry">${esc(M.COPY.retry)}</button>
     </section>`;
   M.hydrate(main);
   $('#fault-retry', main).addEventListener('click', retry);
+  fx((f) => f.shake($('.fault-panel', main)));
   state.view = null;
 }
 
@@ -762,6 +768,7 @@ function navigate() {
     // An unknown route is a 404: say so instead of silently showing Home.
     $$('.site-nav a').forEach((a) => a.removeAttribute('aria-current'));
     document.title = 'Page not found - Occuaid';
+    if (window.OccuLayout) window.OccuLayout.route(null);
     state.apiFault = null;
     showFault({ status: 404 }, () => { location.hash = '#home'; });
     return;
@@ -775,6 +782,7 @@ function navigate() {
   $$('.site-nav a').forEach((a) => {
     if (a.dataset.route === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
+  if (window.OccuLayout) window.OccuLayout.route(name);
   const main = $('#main-content');
   state.token++;
   const token = state.token;
@@ -782,6 +790,7 @@ function navigate() {
   state.loading = true;
   document.title = `${ROUTES[name].label} - Occuaid`;
   try {
+    fx((f) => f.enter(main));
     const view = VIEWS[name](main, state.token);
     state.view = view;
     const done = Promise.resolve(view.refresh(false)).then(() => {
@@ -799,7 +808,7 @@ function navigate() {
     return;
   }
   main.focus({ preventScroll: true });
-  if (M) window.dispatchEvent(new CustomEvent('routechange', { detail: { name } }));
+  if (M) window.dispatchEvent(new CustomEvent('routechange', { detail: { name, role: state.user ? state.user.role : null } }));
 }
 window.addEventListener('hashchange', navigate);
 if (M) {
@@ -1027,6 +1036,7 @@ function registerPatientDialog(onDone) {
     if (r.status === 201) {
       dlg.close();
       toast(`Registered ${fullName(r.data.patient)} (${r.data.patient_code}). Awaiting placement.`);
+      fx((f) => f.complete('admit', { role: state.user && state.user.role }));
       onDone();
       return;
     }
@@ -1161,6 +1171,7 @@ function placementDialog(row, mode, onDone) {
     if (r.status === 200) {
       dlg.close();
       toast(`${fullName(row)} ${moving ? 'moved to' : 'assigned to'} Room ${room.room_number}, Bed ${r.data.bed_number}.`);
+      fx((f) => f.complete('placed', { role: state.user && state.user.role }));
       onDone();
       return;
     }
@@ -1201,7 +1212,7 @@ function dischargeDialog(row, onDone) {
     setPending(btn, true, 'Discharging...');
     const r = await api('POST', `/api/admissions/${row.admission_id}/discharge`, {});
     if (r.handled) { dlg.close(false); return; }
-    if (r.status === 200) { dlg.close(); toast(`${fullName(row)} discharged.`); onDone(); return; }
+    if (r.status === 200) { dlg.close(); toast(`${fullName(row)} discharged.`); fx((f) => f.complete('discharged', { role: state.user && state.user.role })); onDone(); return; }
     setPending(btn, false, 'Discharge');
     setAlert(form, 'err', esc(errMsg(r)));
   });
@@ -1333,12 +1344,22 @@ VIEWS.home = (main, token) => {
       const r = await api('GET', '/api/summary');
       if (stale(token) || r.handled) return;
       const box = $('#metrics', main);
+      if (r.status === 200 && window.OccuLayout) window.OccuLayout.publish({ summary: r.data });
       if (r.status !== 200) { box.innerHTML = `<p class="alert alert--err">${esc(errMsg(r))}</p>`; return; }
+      const before = {};
+      $$('.metric-card', box).forEach((card, i) => { const v = $('.metric__value', card); if (v) before[tiles[i] && tiles[i][1]] = v.firstChild && v.firstChild.nodeValue.trim(); });
       box.innerHTML = tiles.map(([label, key, tone], i) => `
         <div class="metric-card metric--${tone === 'amber' ? 'blue' : tone} ${tone === 'amber' ? 'metric-card--amber' : ''}">
           <div class="metric__top"><p class="metric__label">${esc(label)}</p><span class="metric__index" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span></div>
           <p class="metric__value">${esc(r.data[key])}${key === 'maintenance_rooms' ? ` <span class="metric__unit">${Number(r.data[key]) === 1 ? 'Room' : 'Rooms'}</span>` : ''}</p>
         </div>`).join('');
+      fx((f) => {
+        f.decorate(box);
+        $$('.metric-card', box).forEach((card, i) => {
+          const key = tiles[i][1], old = before[key];
+          if (old !== undefined && old !== '' && String(old) !== String(r.data[key])) f.ticker($('.metric__value', card), old, r.data[key]);
+        });
+      });
     },
   };
   const loadBtn = $('#load-sample', main);
@@ -1369,6 +1390,7 @@ VIEWS.capacity = (main, token) => {
     $('#cap-count', main).textContent = `Showing ${shown.length} of ${rooms.length} rooms`;
     $('#room-grid', main).innerHTML = shown.length ? shown.map(roomCard).join('') : '<p class="empty-note halftone"><span class="empty-mascot" data-mascot="aida_empty_1"></span>No rooms match these filters.</p>';
     if (M) M.hydrate($('#room-grid', main));
+    if (window.OccuLayout) window.OccuLayout.afterPaint('capacity', main, shown);
   };
   roomTypes().then((types) => {
     if (stale(token)) return;
@@ -1383,6 +1405,7 @@ VIEWS.capacity = (main, token) => {
       if (stale(token) || r.handled) return;
       if (r.status !== 200) { $('#room-grid', main).innerHTML = `<p class="alert alert--err">${esc(errMsg(r))}</p>`; return; }
       rooms = r.data;
+      if (window.OccuLayout) window.OccuLayout.publish({ rooms });
       paint();
     },
   };
@@ -1448,6 +1471,7 @@ VIEWS.patients = (main, token) => {
         <td>${p.room_number ? esc(p.room_number) : 'Not Assigned'}</td><td>${p.bed_number ? esc(p.bed_number) : 'Not Assigned'}</td>
         <td>${esc(p.admissions_count)}</td><td><div class="table-actions">${acts.join('')}</div></td></tr>`;
     }).join('') : '<tr><td colspan="9" class="table-loading">No patients match.</td></tr>';
+    if (window.OccuLayout) window.OccuLayout.afterPaint('patients', main, shown);
   };
   const view = {
     async refresh() {
@@ -1504,6 +1528,7 @@ VIEWS.admissions = (main, token) => {
       <td class="nowrap">${dash(a.placed_at)}</td><td class="nowrap">${dash(a.discharged_at)}</td>
       <td>${admissionBadges(a)}</td>
       <td><button type="button" class="button button--quiet" data-act="history" data-pid="${a.patient.id}">View History</button></td></tr>`).join('') : '<tr><td colspan="9" class="table-loading">No admissions match.</td></tr>';
+    if (window.OccuLayout) window.OccuLayout.afterPaint('admissions', main, shown);
   };
   $('#ad-body', main).addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-act="history"]');
@@ -1517,6 +1542,7 @@ VIEWS.admissions = (main, token) => {
       if (stale(token) || r.handled) return;
       if (r.status !== 200) { $('#ad-body', main).innerHTML = `<tr><td colspan="9" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
       rows = r.data;
+      if (window.OccuLayout) window.OccuLayout.publish({ admissions: rows });
       paint();
     },
   };
@@ -1553,6 +1579,7 @@ VIEWS.rooms = (main, token) => {
       if (stale(token) || r.handled) return;
       if (r.status !== 200) { $('#rm-body', main).innerHTML = `<tr><td colspan="7" class="table-loading">${esc(errMsg(r))}</td></tr>`; return; }
       rooms = r.data;
+      if (window.OccuLayout) window.OccuLayout.publish({ rooms });
       $('#rm-body', main).innerHTML = rooms.map((room) => {
         const occupied = room.occupied > 0;
         const maint = room.is_maintenance;
@@ -1568,6 +1595,7 @@ VIEWS.rooms = (main, token) => {
       }).join('') || '<tr><td colspan="7" class="table-loading">No rooms.</td></tr>';
       const log = await api('GET', '/api/admin/audit-log?limit=50');
       if (stale(token) || log.handled) return;
+      if (log.status === 200 && window.OccuLayout) window.OccuLayout.publish({ audit: log.data });
       $('#audit-body', main).innerHTML = log.status !== 200
         ? `<tr><td colspan="4" class="table-loading">${esc(errMsg(log))}</td></tr>`
         : log.data.map((a) => `<tr><td class="nowrap">${esc(a.created_at)}</td><td>${esc(a.username)}</td><td class="font-mono">${esc(a.action)}</td><td>${esc(a.detail)}</td></tr>`).join('')
@@ -1588,7 +1616,7 @@ VIEWS.rooms = (main, token) => {
       setPending(btn, true);
       const r = await api('PATCH', `/api/rooms/${room.id}/status`, { status: room.is_maintenance ? 'available' : 'maintenance' });
       if (r.handled) return;
-      if (r.status === 200) toast(`Room ${room.room_number} is now ${r.data.status}.`); else toast(errMsg(r), 'err');
+      if (r.status === 200) { toast(`Room ${room.room_number} is now ${r.data.status}.`); fx((f) => f.complete(room.is_maintenance ? 'ready' : 'maintenance', { el: btn, role: state.user && state.user.role })); } else toast(errMsg(r), 'err');
       view.refresh(true);
     }
   });

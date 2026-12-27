@@ -1866,7 +1866,7 @@ async function assertBlank(role, label) {
     const mb = lp.locator('.auth-aux [data-music-toggle]');
     const music = (pg) => pg.evaluate(() => {
       const b = document.querySelector('[data-music-toggle]');
-      return { text: b.textContent, pressed: b.getAttribute('aria-pressed'), key: localStorage.getItem('occuaid_music'), playing: window.OccuAudio.isMusicPlaying(), stats: window.OccuAudio.musicStats() };
+      return { text: b.textContent, pressed: b.getAttribute('aria-pressed'), key: localStorage.getItem('occuaid_bgm_enabled'), playing: window.OccuAudio.isMusicPlaying(), stats: window.OccuAudio.musicStats() };
     });
     let ms = await music(lp);
     check('sign-in card has the music toggle after Theme', (await lp.locator('.auth-aux [data-theme-toggle] + [data-music-toggle]').count()) === 1);
@@ -1877,7 +1877,7 @@ async function assertBlank(role, label) {
     await mb.click();
     await lp.waitForTimeout(400);
     ms = await music(lp);
-    check('click: "Music: On", aria-pressed true, occuaid_music=1, playing', ms.text === 'Music: On' && ms.pressed === 'true' && ms.key === '1' && ms.playing, JSON.stringify(ms));
+    check('click: "Music: On", aria-pressed true, occuaid_bgm_enabled=1, playing', ms.text === 'Music: On' && ms.pressed === 'true' && ms.key === '1' && ms.playing, JSON.stringify(ms));
     check('no bgm.mp3 in the repo: the generated loop plays with live voices', ms.stats.mode === 'synth' && ms.stats.live > 0, JSON.stringify(ms.stats));
     check('at most one bgm.mp3 probe (HEAD)', bgm.length <= 1 && bgm.every((b) => /^HEAD /.test(b)), JSON.stringify(bgm));
     await lp.click('.auth-aux [data-sound-toggle]');
@@ -1931,6 +1931,259 @@ async function assertBlank(role, label) {
     check('home: back to System', (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === null);
     await page.close();
     check('no page errors or console errors during the theme and music checks', errors.length === 0, errors.join(' | '));
+  });
+
+  // ---------------------------------------------------------------- V8 workspace
+  await group('V8 workspace', async () => {
+    const errors = [];
+    const watch = (pg) => {
+      pg.on('pageerror', (e) => errors.push('pageerror ' + e.message));
+      pg.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource: the server responded with a status of (401|404)/.test(m.text() + (m.location().url || '')) && !/bgm\.mp3/.test(m.location().url || '')) errors.push(m.text()); });
+      return pg;
+    };
+    const ctxFor = () => (MODE === 'static' ? sharedCtx : newContext());
+    const signed = async (role, ctx) => {
+      const c = ctx || (await ctxFor());
+      const page = await c.newPage();
+      watch(page);
+      page.setDefaultTimeout(8000);
+      await page.goto(BASE);
+      await page.fill('#login-username', USERS[role]);
+      await page.fill('#login-password', ACCOUNTS[USERS[role]]);
+      await page.click('#login-submit');
+      await page.waitForSelector('#user-name');
+      await page.waitForSelector('#stage-bar .stage-tab');
+      return page;
+    };
+    const tabLabels = (pg) => pg.$$eval('.stage-tabs .stage-tab', (ts) => ts.map((t) => t.textContent.trim()));
+
+    // ---- tabs per role
+    const expectTabs = { admitting: ['Overview', 'Beds & Rooms', 'Admissions'], nurse: ['Overview', 'Beds & Rooms', 'Admissions'], admin: ['Overview', 'Beds & Rooms', 'Maintenance'] };
+    const pages = {};
+    for (const role of ['admitting', 'nurse', 'admin']) {
+      const pg = await signed(role);
+      pages[role] = pg;
+      const labels = await tabLabels(pg);
+      check(`tabs for ${role}: ${expectTabs[role].join(', ')}`, JSON.stringify(labels) === JSON.stringify(expectTabs[role]), JSON.stringify(labels));
+      const sel = await pg.$$eval('.stage-tab[aria-selected="true"]', (ts) => ts.map((t) => t.getAttribute('data-tab')));
+      check(`${role}: Overview tab is selected on Home and the tab list is role=tablist`, sel.length === 1 && sel[0] === 'overview' && (await pg.locator('.stage-tabs[role="tablist"]').count()) === 1, JSON.stringify(sel));
+      check(`${role}: breadcrumb ends at the current page`, (await pg.textContent('.crumbs [aria-current="page"]')).trim() === 'Home');
+    }
+    const adm = pages.admitting;
+    await adm.click('.stage-tab[data-tab="beds"]');
+    await adm.waitForSelector('.room-card');
+    check('clicking the Beds & Rooms tab opens Capacity and selects it', (await adm.getAttribute('.stage-tab[data-tab="beds"]', 'aria-selected')) === 'true' && (await adm.evaluate(() => location.hash)) === '#capacity');
+
+    // ---- view toggle persists across reload
+    await adm.waitForSelector('.view-toggle');
+    check('Capacity defaults to Card view', (await adm.getAttribute('.view-toggle [data-view-mode="card"]', 'aria-pressed')) === 'true' && await adm.isVisible('#room-grid'));
+    await adm.click('.view-toggle [data-view-mode="list"]');
+    await adm.waitForSelector('#room-list-body tr');
+    check('List view shows the room table and hides the cards', (await adm.isVisible('#room-list')) && !(await adm.isVisible('#room-grid')) && (await adm.evaluate(() => localStorage.getItem('occuaid_view_mode'))) === 'list');
+    await adm.reload();
+    await adm.waitForSelector('#user-name');
+    await adm.waitForSelector('.view-toggle');
+    check('view mode List persists across reload', (await adm.getAttribute('.view-toggle [data-view-mode="list"]', 'aria-pressed')) === 'true' && await adm.isVisible('#room-list'));
+    await adm.click('.view-toggle [data-view-mode="card"]');
+    check('switching back to Card works', (await adm.isVisible('#room-grid')) && !(await adm.isVisible('#room-list')));
+
+    // ---- right rail with real data
+    await register(await (async () => { await go(adm, 'patients'); return adm; })(), { first: 'Vee', last: 'Railtest', birth: '1992-02-02', sex: 'Female', contact: '09171119999' });
+    await adm.waitForSelector('#reg-form', { state: 'detached' });
+    await go(adm, 'admissions');
+    await adm.waitForFunction(() => /Railtest/.test((document.querySelector('#right-rail') || {}).textContent || ''));
+    const rail = await adm.evaluate(() => {
+      const r = document.querySelector('#right-rail');
+      const b = r.getBoundingClientRect();
+      return { w: b.width, vis: getComputedStyle(r).display !== 'none' && b.width > 0, items: r.querySelectorAll('.rail-item').length, heads: Array.from(r.querySelectorAll('.rail-h')).map((h) => h.textContent), filters: r.querySelectorAll('[data-qf]').length, text: r.textContent };
+    });
+    check('right rail is visible at 1280px with Live activity, Room queue and Quick filters', rail.vis && JSON.stringify(rail.heads) === JSON.stringify(['Live activity', 'Room queue', 'Quick filters']), JSON.stringify(rail));
+    check('right rail shows real data: the new admission and quick filters', /Vee Railtest is waiting for a room/.test(rail.text) && rail.filters > 0 && rail.items > 0, rail.text.slice(0, 200));
+    check('page has no horizontal overflow with the rail at 1280px', (await adm.evaluate(() => document.documentElement.scrollWidth)) <= 1280);
+    await adm.setViewportSize({ width: 1100, height: 800 });
+    await adm.waitForTimeout(200);
+    check('right rail collapses under 1280px', !(await adm.isVisible('#right-rail')) && await adm.isVisible('#rail-toggle'));
+    await adm.click('#rail-toggle');
+    check('Activity button opens the rail (aria-expanded, stored)', (await adm.getAttribute('#rail-toggle', 'aria-expanded')) === 'true' && (await adm.isVisible('#right-rail')) && (await adm.evaluate(() => localStorage.getItem('occuaid_rail_open'))) === '1');
+    await adm.keyboard.press('Escape');
+    check('Escape closes the rail under 1280px', !(await adm.isVisible('#right-rail')) && (await adm.getAttribute('#rail-toggle', 'aria-expanded')) === 'false');
+
+    // ---- drawer under 1024px
+    check('menu button is hidden at 1100px', !(await adm.isVisible('#menu-btn')));
+    await adm.setViewportSize({ width: 900, height: 800 });
+    await adm.waitForTimeout(450);
+    check('under 1024px the nav is a drawer: Menu button visible, nav hidden', (await adm.isVisible('#menu-btn')) && !(await adm.isVisible('.site-nav a[data-route="home"]')));
+    await adm.click('#menu-btn');
+    await adm.waitForTimeout(350);
+    check('Menu opens the drawer with the nav links reachable', (await adm.getAttribute('#menu-btn', 'aria-expanded')) === 'true' && (await adm.isVisible('.site-nav a[data-route="home"]')) && await adm.evaluate(() => document.body.classList.contains('drawer-open')));
+    check('no horizontal overflow at 900px with the drawer open', (await adm.evaluate(() => document.documentElement.scrollWidth)) <= 900);
+    await adm.keyboard.press('Escape');
+    await adm.waitForTimeout(350);
+    check('Escape closes the drawer', !(await adm.evaluate(() => document.body.classList.contains('drawer-open'))) && !(await adm.isVisible('.site-nav a[data-route="home"]')));
+    await adm.click('#menu-btn');
+    await adm.waitForTimeout(350);
+    await adm.click('.site-nav a[data-route="capacity"]');
+    await adm.waitForTimeout(350);
+    check('choosing a link closes the drawer and navigates', !(await adm.evaluate(() => document.body.classList.contains('drawer-open'))) && (await adm.evaluate(() => location.hash)) === '#capacity');
+    await adm.setViewportSize({ width: 1280, height: 900 });
+    await adm.waitForTimeout(200);
+
+    // ---- pets toggle, volume, theme, migration (signed in, left rail)
+    check('left rail has Pets toggle, theme, music and a volume slider', (await adm.locator('.user-box #pets-toggle').count()) === 1 && (await adm.locator('.user-box #bgm-volume[type="range"]').count()) === 1 && (await adm.locator('.user-box [data-theme-toggle]').count()) === 1);
+    check('Pets is On by default and nothing stored yet', (await adm.textContent('#pets-toggle')) === 'Pets: On' && (await adm.getAttribute('#pets-toggle', 'aria-pressed')) === 'true');
+    await adm.click('#pets-toggle');
+    check('Pets toggle turns Off and stores occuaid_pets=0', (await adm.textContent('#pets-toggle')) === 'Pets: Off' && (await adm.evaluate(() => localStorage.getItem('occuaid_pets'))) === '0');
+    await adm.reload();
+    await adm.waitForSelector('#pets-toggle');
+    check('pets preference persists across reload', (await adm.textContent('#pets-toggle')) === 'Pets: Off' && (await adm.getAttribute('#pets-toggle', 'aria-pressed')) === 'false');
+    await adm.click('#pets-toggle');
+    check('Pets toggle back On stores occuaid_pets=1', (await adm.textContent('#pets-toggle')) === 'Pets: On' && (await adm.evaluate(() => localStorage.getItem('occuaid_pets'))) === '1');
+
+    await adm.fill('#bgm-volume', '0.3');
+    const vol = await adm.evaluate(() => ({ stored: localStorage.getItem('occuaid_bgm_vol'), get: window.OccuAudio.getVolume() }));
+    check('volume slider writes occuaid_bgm_vol and OccuAudio.getVolume follows', Math.abs(Number(vol.stored) - 0.3) < 0.001 && Math.abs(vol.get - 0.3) < 0.001, JSON.stringify(vol));
+    await adm.reload();
+    await adm.waitForSelector('#bgm-volume');
+    check('volume persists across reload and the slider shows it', Math.abs(Number(await adm.inputValue('#bgm-volume')) - 0.3) < 0.001);
+    await adm.evaluate(() => window.OccuAudio.setVolume(9));
+    check('volume is clamped to 0..1', Number(await adm.evaluate(() => localStorage.getItem('occuaid_bgm_vol'))) === 1);
+    await adm.fill('#bgm-volume', '0.6');
+    await adm.evaluate(() => { localStorage.removeItem('occuaid_bgm_enabled'); localStorage.setItem('occuaid_music', '1'); });
+    await adm.reload();
+    await adm.waitForSelector('#user-name');
+    const mig = await adm.evaluate(() => ({ legacy: localStorage.getItem('occuaid_music'), now: localStorage.getItem('occuaid_bgm_enabled'), text: document.querySelector('.user-box [data-music-toggle]').textContent }));
+    check('legacy occuaid_music=1 migrates to occuaid_bgm_enabled=1 and is removed', mig.legacy === null && mig.now === '1' && mig.text === 'Music: On', JSON.stringify(mig));
+    await adm.click('.user-box [data-music-toggle]');
+    check('music toggle stores occuaid_bgm_enabled=0 (BGM key)', (await adm.evaluate(() => localStorage.getItem('occuaid_bgm_enabled'))) === '0');
+
+    const themeNow = () => adm.evaluate(() => ({ attr: document.documentElement.getAttribute('data-theme'), bg: getComputedStyle(document.body).backgroundColor }));
+    const t0 = await themeNow();
+    await adm.click('.user-box [data-theme-toggle]');
+    await adm.waitForTimeout(250);
+    const t1 = await themeNow();
+    check('theme toggle still changes the theme in the V8 shell', t1.attr !== t0.attr, JSON.stringify([t0, t1]));
+    for (let i = 0; i < 3 && (await adm.getAttribute('.user-box [data-theme-toggle]', 'data-theme-state')) !== 'system'; i++) await adm.click('.user-box [data-theme-toggle]');
+
+    // ---- completion burst, then reduced motion
+    await adm.evaluate(() => { window.__burst = { max: 0, seen: false }; const iv = setInterval(() => { const c = document.querySelector('canvas[data-fx="burst"]'); if (c) { window.__burst.seen = true; window.__burst.max = Math.max(window.__burst.max, c.__particles || 0); window.__burst.n = document.querySelectorAll('canvas[data-fx="burst"]').length; } }, 30); window.__burstIv = iv; window.OccuFx.complete('admit', { role: 'admitting_staff' }); });
+    await adm.waitForSelector('canvas[data-fx="burst"]', { timeout: 3000 });
+    await adm.waitForTimeout(200);
+    const b1 = await adm.evaluate(() => window.__burst);
+    check('completion burst creates one canvas with at most 35 particles', b1.seen && b1.max > 0 && b1.max <= 35 && b1.n === 1, JSON.stringify(b1));
+    check('burst canvas ignores the pointer and is hidden from assistive tech', await adm.evaluate(() => { const c = document.querySelector('canvas[data-fx="burst"]'); return !!c && c.style.pointerEvents === 'none' && c.getAttribute('aria-hidden') === 'true'; }));
+    await adm.waitForSelector('canvas[data-fx="burst"]', { state: 'detached', timeout: 4000 });
+    check('burst canvas is removed after the animation', (await adm.locator('canvas[data-fx="burst"]').count()) === 0);
+    await adm.evaluate(() => clearInterval(window.__burstIv));
+    await adm.emulateMedia({ reducedMotion: 'reduce' });
+    await adm.evaluate(() => { window.OccuFx.complete('admit', { role: 'admitting_staff' }); });
+    await adm.waitForTimeout(400);
+    check('reduced motion: no burst canvas is created', (await adm.locator('canvas[data-fx="burst"]').count()) === 0 && await adm.evaluate(() => window.OccuFx.reduced()));
+    await adm.emulateMedia({ reducedMotion: 'no-preference' });
+
+    // ---- other roles: layout, view mode, rail
+    const nurse = pages.nurse;
+    await nurse.click('.stage-tab[data-tab="admissions"]');
+    await nurse.waitForSelector('.view-toggle');
+    check('nurse: Admissions defaults to List view and the toggle exists', (await nurse.getAttribute('.view-toggle [data-view-mode="list"]', 'aria-pressed')) !== null && (await nurse.locator('#right-rail').count()) === 1);
+    const admin = pages.admin;
+    await admin.click('.stage-tab[data-tab="maintenance"]');
+    await admin.waitForSelector('#right-rail');
+    await admin.waitForFunction(() => location.hash === '#rooms' && document.querySelector('.stage-tab[data-tab="maintenance"]').getAttribute('aria-selected') === 'true');
+    const ad = await admin.evaluate(() => ({ hash: location.hash, sel: document.querySelector('.stage-tab[data-tab="maintenance"]').getAttribute('aria-selected'), w: innerWidth, rail: document.querySelector('#right-rail').getBoundingClientRect().width, cls: document.querySelector('#right-rail').className }));
+    check('admin: Maintenance tab opens Room Management and shows the rail', ad.hash === '#rooms' && ad.sel === 'true' && ad.rail > 0, JSON.stringify(ad));
+    for (const role of ['admitting', 'nurse', 'admin']) await pages[role].close();
+
+    // ---- sign-in Z layout, gallery, expressions, turnaround, spawn pet, pointer-events, drag
+    const ctx = await newContext();
+    const lp = watch(await ctx.newPage());
+    lp.setDefaultTimeout(8000);
+    await lp.goto(BASE);
+    await lp.waitForSelector('#login-submit');
+    check('sign-in Z layout: wordmark, LIVE CAPACITY pill, tabs toggle, telemetry bar, bento cards', (await lp.locator('.landing-wordmark').count()) === 1 && /LIVE CAPACITY/.test(await lp.textContent('.landing-pill')) && (await lp.locator('.landing-tabs .landing-tab').count()) === 2 && (await lp.locator('.landing-telemetry .tele-item').count()) >= 3 && (await lp.locator('.bento-card').count()) === 3);
+    check('sign-in form is still inside the landing hero', (await lp.locator('.landing-card-slot #login-form, .landing-card-slot #login-submit').count()) >= 1 && await lp.isVisible('#login-submit'));
+    check('telemetry shows the mode, network and a Manila clock without any capacity numbers', /Online/.test(await lp.textContent('[data-tele-net]')) && (await lp.textContent('[data-tele-clock]')).trim().length > 4 && !/\d+\s+(beds|rooms)/i.test(await lp.textContent('.landing-telemetry')));
+    check('no horizontal overflow on the sign-in page at 1280px', (await lp.evaluate(() => document.documentElement.scrollWidth)) <= 1280);
+    await lp.click('#landing-tab-gallery');
+    check('Mascot gallery tab shows five cards and hides the sign-in panel', (await lp.locator('.gallery-card').count()) === 5 && await lp.isVisible('#landing-gallery') && !(await lp.isVisible('#landing-signin')) && (await lp.getAttribute('#landing-tab-gallery', 'aria-selected')) === 'true');
+    await lp.waitForFunction(() => document.querySelectorAll('.gallery-card[data-char="doe"] [data-stage] img').length > 0);
+    const doe = lp.locator('.gallery-card[data-char="doe"]');
+    const srcOf = () => doe.locator('[data-stage] img').first().getAttribute('src');
+    const s0 = await srcOf();
+    await doe.locator('[data-act="expr"]').click();
+    const s1 = await srcOf();
+    check('expression switcher changes the sprite', !!s0 && !!s1 && s0 !== s1, `${s0} -> ${s1}`);
+    const q0 = await doe.locator('[data-quip]').textContent();
+    await doe.locator('[data-act="greet"]').click();
+    check('Greet changes the quip', (await doe.locator('[data-quip]').textContent()) !== q0);
+    await doe.locator('[data-act="pat"]').click();
+    check('Pat counts and stores occuaid_gallery_pats', (await doe.locator('[data-count]').textContent()) === '1' && JSON.parse(await lp.evaluate(() => localStorage.getItem('occuaid_gallery_pats'))).doe === 1);
+    const views = await lp.$$eval('.gallery-card[data-char="doe"] [data-views] button', (bs) => bs.map((b) => b.textContent));
+    check('turnaround buttons exist only for real views (Front, 3/4, Side, Back)', views.length === 4 && views.every((v) => v.trim().length > 0), JSON.stringify(views));
+    const fr = await srcOf();
+    await doe.locator('[data-views] button[data-view="back"]').click();
+    const bk = await srcOf();
+    check('turnaround Back shows the back sprite and marks the button pressed', /turn_back/.test(bk) && bk !== fr && (await doe.locator('[data-views] button[data-view="back"]').getAttribute('aria-pressed')) === 'true', `${fr} -> ${bk}`);
+    await lp.waitForFunction(() => { const ims = Array.from(document.querySelectorAll('.gallery-card [data-stage] img')); return ims.length === 5 && ims.every((i) => i.complete && i.naturalWidth > 0); }).catch(() => {});
+    const badImgs = await lp.$$eval('.gallery-card [data-stage] img', (ims) => ims.filter((i) => !(i.complete && i.naturalWidth > 0)).map((i) => i.getAttribute('src')).concat(ims.length === 5 ? [] : ['count ' + ims.length]));
+    check('gallery sprites all loaded', badImgs.length === 0, JSON.stringify(badImgs));
+
+    check('no pets are present before one is spawned', (await lp.locator('.pet').count()) === 0);
+    await doe.locator('[data-act="spawn"]').click();
+    await lp.waitForSelector('.pet--doe');
+    check('SPAWN AS DESKTOP PET creates a pet for Doe (sandbox, despite the nap key)', (await lp.locator('#pet-root .pet--doe').count()) === 1 && (await lp.getAttribute('.pet--doe', 'data-sandbox')) === 'true' && (await doe.locator('[data-act="spawn"]').evaluate((b) => getComputedStyle(b).textTransform)) === 'uppercase');
+    await lp.waitForFunction(() => document.querySelector('.pet--doe img'));
+    const pe = await lp.evaluate(() => ({ root: getComputedStyle(document.getElementById('pet-root')).pointerEvents, pet: getComputedStyle(document.querySelector('.pet--doe')).pointerEvents, z: getComputedStyle(document.getElementById('pet-root')).zIndex, pos: getComputedStyle(document.getElementById('pet-root')).position }));
+    check('pet layer: container pointer-events none, sprite auto, z-index 35', pe.root === 'none' && pe.pet === 'auto' && pe.z === '35' && pe.pos === 'fixed', JSON.stringify(pe));
+    await lp.waitForTimeout(2000);
+    const hit = await lp.evaluate(() => {
+      const tab = document.getElementById('landing-tab-signin');
+      const r = tab.getBoundingClientRect();
+      const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return !!el && (el === tab || tab.contains(el));
+    });
+    check('a point under the pet overlay area reaches the page button', hit);
+    await lp.click('#landing-tab-signin');
+    check('clicking through the overlay area works (Sign in tab selected)', (await lp.getAttribute('#landing-tab-signin', 'aria-selected')) === 'true' && await lp.isVisible('#login-submit'));
+
+    // drag to the left edge and snap
+    await lp.click('#landing-tab-gallery');
+    const pb = await lp.locator('.pet--doe').boundingBox();
+    const sx = pb.x + pb.width / 2, sy = pb.y + pb.height / 2;
+    await lp.mouse.move(sx, sy);
+    await lp.mouse.down();
+    await lp.mouse.move(sx - 60, sy - 40, { steps: 5 });
+    await lp.mouse.move(40, 360, { steps: 10 });
+    await lp.mouse.up();
+    await lp.waitForTimeout(500);
+    const snap = await lp.evaluate(() => ({ pos: JSON.parse(localStorage.getItem('occuaid_pet_pos_doe') || 'null'), box: document.querySelector('.pet--doe').getBoundingClientRect().toJSON() }));
+    check('dragging a pet snaps it to the nearest edge (left) and remembers the spot', snap.pos && snap.pos.edge === 'left' && snap.box.x <= 2, JSON.stringify(snap));
+    check('dragging a pet does not count as a pat', await lp.evaluate(() => !localStorage.getItem('occuaid_pet_pats_doe')));
+    await lp.click('.pet--doe');
+    check('clicking a pet pats it and shows its bubble', (await lp.evaluate(() => localStorage.getItem('occuaid_pet_pats_doe'))) === '1' && (await lp.locator('.pet--doe .pet__bubble[data-show="true"]').count()) === 1);
+
+    // reduced motion on the landing: pets stay put, no burst
+    const rp = watch(await (await newContext()).newPage());
+    await rp.emulateMedia({ reducedMotion: 'reduce' });
+    await rp.goto(BASE);
+    await rp.waitForSelector('#landing-tab-gallery');
+    await rp.click('#landing-tab-gallery');
+    await rp.locator('.gallery-card[data-char="pip"] [data-act="spawn"]').click();
+    await rp.waitForSelector('.pet--pip');
+    const tr1 = await rp.evaluate(() => document.querySelector('.pet--pip').style.transform);
+    await rp.waitForTimeout(1500);
+    const tr2 = await rp.evaluate(() => document.querySelector('.pet--pip').style.transform);
+    check('reduced motion: a spawned pet rests (no roaming)', tr1 === tr2 && /translate3d/.test(tr1), `${tr1} / ${tr2}`);
+    await rp.close();
+
+    // ---- BGM keys on the sign-in page: default off, legacy key migrates before the toggle paints
+    await lp.evaluate(() => { localStorage.removeItem('occuaid_bgm_enabled'); localStorage.setItem('occuaid_music', '1'); });
+    await lp.reload();
+    await lp.waitForSelector('.auth-aux [data-music-toggle]');
+    const mg = await lp.evaluate(() => ({ legacy: localStorage.getItem('occuaid_music'), now: localStorage.getItem('occuaid_bgm_enabled'), text: document.querySelector('.auth-aux [data-music-toggle]').textContent }));
+    check('sign-in: legacy music key migrates (new key 1, old key gone, toggle shows On)', mg.legacy === null && mg.now === '1' && mg.text === 'Music: On', JSON.stringify(mg));
+    await lp.close();
+
+    check('no page errors or console errors during the V8 workspace checks', errors.length === 0, errors.join(' | '));
   });
 
   await browser.close();

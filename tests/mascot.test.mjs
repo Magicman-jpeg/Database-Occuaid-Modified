@@ -274,4 +274,48 @@ check('frame interval is 8 FPS', mod.FRAME_MS === 125);
   check('PATCHED_MS is 3000', t.m.fault.PATCHED_MS === 3000);
 }
 
+// ---- aliases and turnaround (FEAT-001)
+{
+  const aliases = registryJson.aliases || {};
+  const real = registryJson.mascots;
+  const docs = new URL('../docs/', import.meta.url);
+  check('registry has an aliases object with entries', Object.keys(aliases).length >= 25, String(Object.keys(aliases).length));
+  check('every alias target is a real registry key', Object.values(aliases).every((t) => real[t]), Object.values(aliases).filter((t) => !real[t]).join(', '));
+  check('no alias targets another alias (no chains)', Object.values(aliases).every((t) => !(t in aliases)));
+  check('no alias shadows a real key or points at itself', Object.entries(aliases).every(([k, t]) => !real[k] && k !== t));
+  check('alias keys are <char>_<name> with underscores and match the target character', Object.entries(aliases).every(([k, t]) => /^[a-z]+(_[a-z0-9]+)+$/.test(k) && k.split('_')[0] === real[t].character));
+  const files = [];
+  for (const t of new Set(Object.values(aliases))) files.push(real[t].src, ...(real[t].frames || []));
+  check('every alias target has its art on disk', files.every((f) => existsSync(new URL(f, docs))), files.filter((f) => !existsSync(new URL(f, docs))).join(', '));
+  const t = make();
+  check('entry() does not resolve aliases before the registry loads', t.m.entry('doe_form_check') === null);
+  await t.m.load();
+  check('Mascots.entry(doe_form_check) is the doe_confused entry', t.m.entry('doe_form_check') === t.m.entry('doe_confused') && !!t.m.entry('doe_confused'));
+  check('entry() returns the target entry for every alias', Object.entries(aliases).every(([k, v]) => t.m.entry(k) === t.m.entry(v)));
+  check('entry() still returns real keys unchanged', t.m.entry('aida_available') === real.aida_available);
+  check('entry() of an unknown key is null', t.m.entry('doe_nope') === null);
+  check('Mascots.aliases() returns the table (a copy)', JSON.stringify(t.m.aliases()) === JSON.stringify(aliases) && t.m.aliases() !== t.m.aliases());
+  check('Mascots.keys() lists the registry keys', JSON.stringify(t.m.keys()) === JSON.stringify(Object.keys(real)));
+  check('Mascots.character() resolves keys and aliases', t.m.character('doe_form_check') === 'doe' && t.m.character('bog_alert') === 'bog' && t.m.character('zzz') === null);
+  const img = t.m.render('doe_form_check');
+  await t.m.load(); await Promise.resolve();
+  check('render() with an alias uses the target art', /doe_confused\.webp$/.test(img.src), String(img.src));
+  const order = ['front', 'three_quarter', 'side', 'back'];
+  for (const c of ['aida', 'bog', 'doe', 'mii', 'pip']) {
+    const views = t.m.turnaround(c);
+    const want = order.filter((v) => real[`${c}_turn_${v}`]);
+    check(`turnaround(${c}) lists only views that exist, in order`, JSON.stringify(views.map((x) => x.view)) === JSON.stringify(want) && views.every((x) => x.key === `${c}_turn_${x.view}`));
+    check(`${c} turnaround sprites exist on disk`, views.every((x) => existsSync(new URL(real[x.key].src, docs))));
+  }
+  check('turnaround of an unknown character is empty', t.m.turnaround('nobody').length === 0);
+  const partial = mod.create({ ...make().env });
+  partial.setRegistry({ mascots: { zed_turn_front: { src: 'a', character: 'zed' }, zed_turn_back: { src: 'b', character: 'zed' } } });
+  check('turnaround skips missing views (front and back only)', partial.turnaround('zed').map((x) => x.view).join() === 'front,back');
+  const chained = mod.create({ ...make().env });
+  chained.setRegistry({ mascots: { a_x: { src: 'x' } }, aliases: { a_y: 'a_z', a_z: 'a_x' } });
+  check('an alias of an alias is not followed', chained.entry('a_y') === null && chained.entry('a_z') !== null);
+  const tk = Object.keys(real).filter((k) => /_turn_/.test(k));
+  check('turnaround keys never reuse or rename existing sprite keys', tk.length === 20 && tk.every((k) => /^(aida|bog|doe|mii|pip)_turn_(front|three_quarter|side|back)$/.test(k)));
+}
+
 finish();

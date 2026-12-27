@@ -1,0 +1,146 @@
+// Pet layer unit test with a stub DOM. Run: node tests/pets.test.mjs
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { check, finish } from './helpers.mjs';
+const require = createRequire(import.meta.url);
+const mod = require('../docs/pets.js');
+const css = readFileSync(new URL('../docs/pets.css', import.meta.url), 'utf8');
+
+function stubStorage(init = {}) {
+  const m = { ...init };
+  return { getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; }, m };
+}
+function el(tag) {
+  const l = {};
+  const n = {
+    tag, id: '', className: '', attrs: {}, children: [], style: {}, removed: false, firstChild: null,
+    classList: { add(...c) { n.className += ' ' + c.join(' '); }, remove(...c) { n.className = n.className.split(' ').filter((x) => !c.includes(x)).join(' '); } },
+    setAttribute(k, v) { n.attrs[k] = String(v); }, getAttribute(k) { return k in n.attrs ? n.attrs[k] : null; }, removeAttribute(k) { delete n.attrs[k]; },
+    appendChild(c) { n.children.push(c); n.firstChild = n.children[0]; return c; },
+    removeChild(c) { n.children = n.children.filter((x) => x !== c); n.firstChild = n.children[0] || null; },
+    addEventListener(t, f) { (l[t] = l[t] || []).push(f); },
+    fire(t, e = {}) { (l[t] || []).slice().forEach((f) => f({ clientX: 0, clientY: 0, pointerId: 1, ...e })); },
+    getBoundingClientRect() { const m = /translate3d\((-?\d+)px,(-?\d+)px/.exec(n.style.transform || ''); return { left: m ? +m[1] : 0, top: m ? +m[2] : 0 }; },
+    setPointerCapture() {}, releasePointerCapture() {},
+    animate(k) { n.anims = (n.anims || []).concat([k]); },
+    remove() { n.removed = true; },
+  };
+  return n;
+}
+function rig({ storage = {}, session = {}, desktop = true, reduce = false } = {}) {
+  const body = el('body');
+  const doc = { body, createElement: el, getElementById: () => null };
+  const st = stubStorage(storage), ss = stubStorage(session);
+  const timers = [];
+  const events = [];
+  const handlers = {};
+  const win = { innerWidth: 1280, innerHeight: 800, addEventListener(t, f) { handlers[t] = f; }, dispatchEvent(e) { events.push(e); } };
+  class CE { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+  let n = 0;
+  const M = {
+    pat: () => ++n, openDrawer: () => { M.opened = true; }, opened: false,
+    roleMascot: (r) => ({ admitting_staff: 'doe_idle', supervisor_nurse: 'mii_idle', hospital_admin: 'pip_idle' }[r] || null),
+    render: (key) => { const i = el('img'); i.key = key; return i; },
+  };
+  const matchMedia = (q) => ({ matches: /reduced/.test(q) ? reduce : desktop });
+  const pets = mod.create({ document: doc, window: win, localStorage: st, sessionStorage: ss, matchMedia, CustomEvent: CE, Mascots: M,
+    rng: () => 0.5, setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout() {} });
+  return { pets, body, st, ss, M, events, handlers, timers };
+}
+
+// ---- pure logic
+check('nearestEdge: left', mod.nearestEdge(10, 300, 1000, 800, 72).edge === 'left' && mod.nearestEdge(10, 300, 1000, 800, 72).x === 0);
+check('nearestEdge: right snaps to w-size', (() => { const s = mod.nearestEdge(900, 300, 1000, 800, 72); return s.edge === 'right' && s.x === 928; })());
+check('nearestEdge: top', mod.nearestEdge(400, 5, 1000, 800, 72).edge === 'top' && mod.nearestEdge(400, 5, 1000, 800, 72).y === 0);
+check('nearestEdge: bottom', (() => { const s = mod.nearestEdge(400, 700, 1000, 800, 72); return s.edge === 'bottom' && s.y === 728; })());
+check('clampTilt clamps to +-12 and is 0 at rest', mod.clampTilt(99999) === 12 && mod.clampTilt(-99999) === -12 && mod.clampTilt(0) === 0 && mod.clampTilt('x') === 0);
+{
+  const t = mod.nextRoamTarget(() => 0.5, 600, 1280, 72);
+  check('nextRoamTarget stays inside the viewport and has a pause', t.x >= 8 && t.x <= 1280 - 72 - 8 && t.pause >= 1500 && t.ms > 0);
+  const edge = mod.nextRoamTarget(() => 0.0, 8, 1280, 72);
+  check('nextRoamTarget turns around at the left edge', edge.dir === 1 && edge.x > 8);
+}
+check('patLine label is CHAR // PAT n', mod.patLine('pip', 3).label === 'PIP // PAT 3' && mod.patLine('bog', 1).label === 'BOG // PAT 1' && mod.patLine('mii', 2).line.length > 0);
+check('storage key helpers', mod.patKey('doe') === 'occuaid_pet_pats_doe' && mod.ENABLED_KEY === 'occuaid_pets');
+check('isSuppressed reads the nap key', mod.isSuppressed(stubStorage({ occuaid_bog_nap: '1' })) === true && mod.isSuppressed(stubStorage()) === false && mod.isSuppressed(null) === false);
+
+// ---- layer
+{
+  const { pets, body } = rig();
+  check('enabled by default', pets.enabled() === true);
+  for (const c of ['aida', 'bog', 'doe', 'mii', 'pip']) pets.spawn(c);
+  check('all 5 characters spawn', pets.list().length === 5, pets.list().join(','));
+  const root = body.children.filter((c) => c.id === 'pet-root');
+  check('one #pet-root on body', root.length === 1 && root[0].children.length === 5);
+  check('spawning twice does not duplicate', pets.spawn('pip') && root[0].children.length === 5);
+  check('unknown character is refused', pets.spawn('nobody') === null);
+  pets.despawn('pip');
+  check('despawn removes one pet', pets.list().length === 4 && !pets.list().includes('pip'));
+}
+check('css: container pointer-events none, z-index 35, sprite auto',
+  /#pet-root\s*\{[^}]*pointer-events:\s*none/.test(css) && /#pet-root\s*\{[^}]*z-index:\s*35/.test(css) && /\.pet\s*\{[^}]*pointer-events:\s*auto/.test(css));
+{
+  const { pets, st, events } = rig();
+  pets.spawn('doe');
+  pets.setEnabled(false);
+  check('setEnabled(false) persists 0, despawns all, dispatches occuaid:pets', st.m.occuaid_pets === '0' && pets.list().length === 0 && events.some((e) => e.type === 'occuaid:pets' && e.detail.enabled === false));
+  check('disabled: spawn refused', pets.spawn('mii') === null && pets.enabled() === false);
+  pets.setEnabled(true);
+  check('setEnabled(true) persists 1', st.m.occuaid_pets === '1' && pets.spawn('mii') !== null);
+}
+{
+  const { pets } = rig({ session: { occuaid_bog_nap: '1' } });
+  check('nap key suppresses all pets', pets.suppressed() === true && pets.spawn('bog') === null && pets.spawn('pip') === null);
+  check('sandbox spawn bypasses nap', pets.spawn('aida', { sandbox: true }) !== null && pets.list().join() === 'aida');
+}
+{
+  const r = rig({ desktop: false });
+  check('no pets below 1024px unless sandbox', r.pets.spawn('doe') === null && r.pets.spawn('doe', { sandbox: true }) !== null);
+}
+{
+  const r = rig({ reduce: true });
+  const b = r.pets.spawn('mii', { sandbox: true });
+  check('reduced motion: placed statically, no roam timers', b.style.transition === 'none' && r.timers.length === 0);
+}
+{
+  const r = rig();
+  const b = r.pets.spawn('pip');
+  b.fire('pointerdown', { clientX: 10, clientY: 10 }); b.fire('pointerup', { clientX: 10, clientY: 10 }); b.fire('click');
+  check('click increments occuaid_pet_pats_pip and shows a bubble', r.st.m.occuaid_pet_pats_pip === '1' && b.children[2].attrs['data-show'] === 'true');
+  check('bubble label uses the counter', b.children[2].children[0].textContent === 'PIP // PAT 1');
+  b.fire('click');
+  check('second pat counts 2', r.st.m.occuaid_pet_pats_pip === '2');
+  const t = r.timers.find((x) => x.ms === 2500);
+  check('bubble auto-dismiss is 2.5s', !!t);
+}
+{
+  const r = rig();
+  const b = r.pets.spawn('bog');
+  for (let i = 0; i < 5; i++) b.fire('click');
+  check('Bog pats go through Mascots.pat and open the drawer', r.M.opened === true && !('occuaid_pet_pats_bog' in r.st.m));
+}
+{
+  const r = rig();
+  const b = r.pets.spawn('doe');
+  const g = b.getBoundingClientRect();
+  b.fire('pointerdown', { clientX: g.left + 10, clientY: g.top + 10 });
+  b.fire('pointermove', { clientX: g.left + 30, clientY: g.top - 90 });
+  check('dragging lifts the pet', /pet--lifted/.test(b.className));
+  b.fire('pointermove', { clientX: 20, clientY: 400 });
+  b.fire('pointerup', { clientX: 20, clientY: 400 });
+  check('release removes lift, snaps to the left edge and animates a bounce', !/pet--lifted/.test(b.className) && /translate3d\(0px/.test(b.style.transform) && b.anims && b.anims.length === 1);
+  check('resting position persists', JSON.parse(r.st.m.occuaid_pet_pos_doe).edge === 'left');
+  b.fire('click');
+  check('click right after a drag is not a pat', !('occuaid_pet_pats_doe' in r.st.m));
+}
+{
+  const r = rig();
+  r.handlers.routechange({ detail: { name: 'home', role: 'hospital_admin' } });
+  check('routechange spawns the role mascot (Pip for hospital_admin)', r.pets.list().join() === 'pip');
+  r.handlers.routechange({ detail: { name: 'home', role: 'supervisor_nurse' } });
+  check('role change swaps the pet', r.pets.list().join() === 'mii');
+  r.ss.setItem('occuaid_bog_nap', '1');
+  r.handlers.routechange({ detail: { name: 'home', role: 'supervisor_nurse' } });
+  check('nap despawns pets on the next route', r.pets.list().length === 0);
+}
+finish();

@@ -1,0 +1,69 @@
+/* landing.css: sign-in landing (Z layout) and Mascot Gallery. Scoped under .landing. */
+.auth-wrap.landing { display: flex; flex-direction: column; place-items: initial; padding: 0; min-height: 100vh; position: relative; overflow-x: hidden; }
+.landing::before { /* very low-opacity halftone */
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0; opacity: .05;
+  background-image: radial-gradient(var(--muted) 1px, transparent 1.2px); background-size: 14px 14px;
+}
+.landing > * { position: relative; z-index: 1; }
+.landing-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1rem; padding: .85rem clamp(1rem, 4vw, 2.5rem); border-bottom: 1px solid var(--line); background: var(--surface); }
+.landing-brand { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; min-width: 0; }
+.landing-emblem { display: inline-block; width: 2.4rem; height: 2.4rem; --mascot-size: 2.4rem; }
+.landing-emblem .mascot { width: 100%; height: 100%; object-fit: contain; display: block; }
+.landing-wordmark { font-size: 1.5rem; font-weight: 700; letter-spacing: -.03em; }
+.landing-pill { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem .5rem; padding: .25rem .65rem; border: 1px solid var(--blue-line); border-radius: 999px; background: var(--blue-soft); font-size: .8125rem; color: var(--muted); }
+.landing-pill__label { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .6875rem; font-weight: 600; letter-spacing: .06em; color: var(--blue-dark); }
+.landing-tabs { display: inline-flex; gap: .25rem; padding: .25rem; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface-sunk); }
+.landing-tab { min-height: 2.5rem; padding: .35rem 1rem; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; font-size: .8125rem; cursor: pointer; }
+.landing-tab[aria-selected="true"] { background: var(--blue); color: #fff; }
+.landing-tab:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.landing-body { flex: 1 1 auto; width: 100%; max-width: 72rem; margin: 0 auto; padding: clamp(1rem, 4vw, 2.5rem); }
+.landing-panel[hidden] { display: none; }
+.landing-hero { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 26rem); align-items: center; gap: 1.5rem; min-height: 60vh; }
+.landing-headline { margin: 0 0 .5rem; font-size: clamp(1.75rem, 4vw, 2.75rem); font-weight: 700; letter-spacing: -.04em; line-height: 1.1; }
+.landing-sub { margin: 0 0 1rem; color: var(--muted); max-width: 32rem; }
+.landing-aida { --mascot-size: 11rem; width: 11rem; height: 11rem; }
+.landing-aida .mascot { width: 100%; height: 100%; object-fit: contain; display: block; }
+.landing-card-slot .auth-card { max-width: none; }
+.landing-bento { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: 2rem; }
+.bento-card { padding: 1.25rem; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); }
+.bento-card h3 { margin: 0 0 .35rem; font-size: 1.05rem; }
+.bento-card p { margin: 0; color: var(--muted); }
+.landing-entries { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .75rem; margin-top: 1rem; }
+.entry-card { display: flex; flex-direction: column; align-items: center; gap: .35rem; padding: .75rem; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
+.entry-card:hover { border-color: var(--blue); }
+.entry-card:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.entry-card__art { display: block; width: 4.5rem; height: 4.5rem; --mascot-size: 4.5rem; }
+.entry-card__art .mascot { width: 100%; height: 100%; object-fit: contain; display: block; }
+.entry-card__name { font-weight: 600; }
+.gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem; margin-top: 1rem; }
+.gallery-card { position: relative; display: flex; flex-direction: column; gap: .5rem; padding: 1rem; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--surface); min-width: 0; }
+.gallery-card.is-patted { border-color: var(--blue); }
+.gallery-card .peek-slot { position: absolute; top: 0; right: 1rem; width: 0; height: 0; }
+.gallery-stage { display: grid; place-items: center; height: 10rem; border-radius: var(--r-md, .5rem); background: var(--surface-sunk); }
+.gallery-stage .mascot { max-width: 100%; max-height: 9.5rem; width: auto; height: auto; object-fit: contain; }
+.gallery-name { margin: 0; font-size: 1.15rem; }
+.gallery-role { margin: 0; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
+.gallery-quip { margin: 0; min-height: 2.6em; font-family: Nunito, system-ui, sans-serif; }
+.gallery-views { display: flex; flex-wrap: wrap; gap: .35rem; }
+.gallery-views[hidden] { display: none; }
+.gallery-view[aria-pressed="true"] { border-color: var(--blue); color: var(--blue-dark); }
+.gallery-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: auto; }
+.gallery-actions .button, .gallery-view { text-transform: uppercase; font-size: .75rem; letter-spacing: .03em; min-height: 2.5rem; }
+.gallery-count { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-left: .25rem; }
+.landing-telemetry { display: flex; flex-wrap: wrap; gap: .35rem 1.5rem; padding: .75rem clamp(1rem, 4vw, 2.5rem); border-top: 1px solid var(--line); background: var(--surface); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; color: var(--muted); }
+.tele-key { font-size: .6875rem; font-weight: 600; letter-spacing: .06em; color: var(--blue-dark); }
+.tele-note { margin-left: auto; }
+@media (max-width: 1100px) {
+  .landing-hero { grid-template-columns: minmax(0, 1fr) minmax(0, 26rem); min-height: 0; }
+  .landing-copy { grid-column: 1 / -1; }
+  .landing-aida { --mascot-size: 8rem; width: 8rem; height: 8rem; justify-self: center; }
+  .landing-entries { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .landing-hero, .landing-bento { grid-template-columns: minmax(0, 1fr); }
+  .landing-entries { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .landing-tabs { width: 100%; }
+  .landing-tab { flex: 1 1 0; padding-inline: .5rem; }
+  .tele-note { margin-left: 0; }
+}
+@media (prefers-reduced-motion: no-preference) { .gallery-card { transition: border-color .15s; } }

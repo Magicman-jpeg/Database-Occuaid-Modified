@@ -18,7 +18,7 @@ function stubCtx() {
 }
 function stubStorage(init = {}) {
   const m = { ...init };
-  return { getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, m };
+  return { getItem: (k) => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, removeItem: (k) => { delete m[k]; }, m };
 }
 function stubTarget() {
   const l = {};
@@ -94,7 +94,8 @@ const prims = ['click', 'pop', 'toggle', 'success', 'warning', 'error', 'denied'
 // ---------------------------------------------------------------- ambient music
 /** Fake AudioContext with AudioParams that remember their last target, node connect/disconnect counts,
     and a manual clock that drives currentTime, setInterval and setTimeout together. */
-function musicRig({ storage = {}, fetchImpl = null, Audio = null, hidden = false } = {}) {
+function musicRig({ storage = {}, fetchImpl = null, Audio = null, hidden = false, musicBuffer = null } = {}) {
+  const sources = [];
   const made = { osc: 0, gain: 0, filter: 0, connected: 0, disconnected: 0, started: 0, stopped: 0, media: 0 };
   let ctxRef = null;
   const param = (v = 0) => ({
@@ -112,6 +113,7 @@ function musicRig({ storage = {}, fetchImpl = null, Audio = null, hidden = false
     createGain() { made.gain++; const g = node({ gain: param(1) }); this.gains.push(g); return g; }
     createBiquadFilter() { made.filter++; return node({ type: '', frequency: param(350), Q: param(1) }); }
     createMediaElementSource() { made.media++; return node({}); }
+    createBufferSource() { const n = node({ buffer: null, loop: false, started: 0, start() { n.started++; }, stop() { n.stopped = true; } }); sources.push(n); return n; }
   }
   const timers = []; let id = 0; let now = 0;
   const clock = {
@@ -144,9 +146,9 @@ function musicRig({ storage = {}, fetchImpl = null, Audio = null, hidden = false
     setHidden(h) { this.hidden = h; this.visibilityState = h ? 'hidden' : 'visible'; this.fire('visibilitychange'); },
   };
   const st = stubStorage(storage);
-  const a = mod.create({ AudioContext: Ctx, localStorage: st, document: doc, fetch: fetchImpl, Audio, ...clock });
+  const a = mod.create({ AudioContext: Ctx, localStorage: st, document: doc, fetch: fetchImpl, Audio, musicBuffer, ...clock });
   const bus = () => ctxRef && ctxRef.gains[0]; // first gain created by the music engine is the fade bus
-  return { a, made, clock, doc, st, bus, ctx: () => ctxRef };
+  return { a, made, clock, doc, st, bus, sources, ctx: () => ctxRef };
 }
 const tickAsync = () => new Promise((r) => setTimeout(r, 0));
 
@@ -157,7 +159,7 @@ const tickAsync = () => new Promise((r) => setTimeout(r, 0));
   clock.advance(2000);
   check('music off: a gesture creates no music voices', made.osc === 0 && a.musicStats().live === 0);
   a.setMusic(true);
-  check('setMusic(true) stores occuaid_music=1', st.m[a.MUSIC_KEY] === '1' && a.MUSIC_KEY === 'occuaid_music');
+  check('setMusic(true) stores occuaid_bgm_enabled=1', st.m[a.MUSIC_KEY] === '1' && a.MUSIC_KEY === 'occuaid_bgm_enabled');
   check('music scheduler starts after a gesture', a.isMusicPlaying() && a.musicStats().mode === 'synth' && made.osc > 0, JSON.stringify(a.musicStats()));
   const b = bus();
   check('music fades in to about -24 dB under the UI level', b.gain.value === a.musicStats().level && Math.abs(20 * Math.log10(a.musicStats().level / 0.06) + 24) < 0.01, b.gain.value);
@@ -206,7 +208,7 @@ const tickAsync = () => new Promise((r) => setTimeout(r, 0));
   a.setMusic(false); clock.advance(3000);
 }
 {
-  const { a, made, clock, doc } = musicRig({ storage: { occuaid_music: '1' } });
+  const { a, made, clock, doc } = musicRig({ storage: { occuaid_bgm_enabled: '1' } });
   check('saved music preference is honored', a.isMusicOn() === true);
   clock.advance(1000);
   check('saved ON waits for a user gesture (no autoplay)', !a.isMusicPlaying() && made.osc === 0);
@@ -215,17 +217,17 @@ const tickAsync = () => new Promise((r) => setTimeout(r, 0));
   a.setMusic(false); clock.advance(3000);
 }
 {
-  const { a, made, doc } = musicRig({ storage: { occuaid_music: '1', 'occuaid.sound.muted': '1' } });
+  const { a, made, doc } = musicRig({ storage: { occuaid_bgm_enabled: '1', 'occuaid.sound.muted': '1' } });
   doc.fire('pointerdown');
   check('saved ON but sound muted: music stays silent', !a.isMusicPlaying() && made.osc === 0);
 }
 {
-  const { a, made, doc } = musicRig({ storage: { occuaid_music: '1' }, hidden: true });
+  const { a, made, doc } = musicRig({ storage: { occuaid_bgm_enabled: '1' }, hidden: true });
   doc.fire('pointerdown');
   check('page opened in a hidden tab: music waits until visible', !a.isMusicPlaying() && made.osc === 0);
 }
 {
-  const { a, clock } = musicRig({ storage: { occuaid_music: '1' } });
+  const { a, clock } = musicRig({ storage: { occuaid_bgm_enabled: '1' } });
   const seen = []; a.onMusicChange((v) => seen.push(v));
   a.setMusic(true); a.setMusic(false); a.setMusic(false);
   check('onMusicChange fires on change only', JSON.stringify(seen) === '[false]', JSON.stringify(seen));
@@ -295,5 +297,43 @@ const tickAsync = () => new Promise((r) => setTimeout(r, 0));
     d.unlock(); d.setMusic(true); d.click();
   } catch (e) { threw = e; }
   check('music never throws (fetch rejects or throws, no Web Audio, broken context)', !threw, threw && threw.message);
+}
+// ---------------------------------------------------------------- V8 keys, migration, volume, gapless buffer
+{
+  const r = musicRig({ storage: { occuaid_music: '1' } });
+  check('migration: old occuaid_music copied to occuaid_bgm_enabled and removed', r.st.m.occuaid_bgm_enabled === '1' && !('occuaid_music' in r.st.m) && r.a.isMusicOn() === true);
+  const r2 = musicRig({ storage: { occuaid_music: '1', occuaid_bgm_enabled: '0' } });
+  check('migration: existing new key wins, old key still removed', r2.a.isMusicOn() === false && r2.st.m.occuaid_bgm_enabled === '0' && !('occuaid_music' in r2.st.m));
+}
+{
+  const { a, st, doc, bus, clock } = musicRig();
+  check('volume defaults to 0.6', a.getVolume() === 0.6);
+  check('setVolume clamps to 0..1', a.setVolume(3) === 1 && a.setVolume(-2) === 0 && a.setVolume('x') === 0.6);
+  a.setVolume(0.3);
+  check('volume persists under occuaid_bgm_vol', st.m.occuaid_bgm_vol === '0.3' && a.VOL_KEY === 'occuaid_bgm_vol');
+  doc.fire('pointerdown'); a.setMusic(true);
+  const lvl = a.musicStats().level;
+  check('volume scales the music gain', Math.abs(bus().gain.value - lvl) < 1e-12 && lvl < 0.06 * Math.pow(10, -24 / 20));
+  a.setVolume(0.9);
+  check('setVolume while playing updates the bus', Math.abs(bus().gain.value - a.musicStats().level) < 1e-12);
+  a.setMusic(false); clock.advance(3000);
+  const b = musicRig({ storage: { occuaid_bgm_vol: '0.25' } });
+  check('saved volume is restored', b.a.getVolume() === 0.25);
+}
+{
+  const { a, made, sources, clock, doc } = musicRig({ musicBuffer: { fake: true } });
+  doc.fire('pointerdown'); a.setMusic(true);
+  check('file buffer: AudioBufferSourceNode loops gaplessly, no synth voices', a.musicStats().mode === 'buffer' && sources.length === 1 && sources[0].loop === true && sources[0].buffer.fake && sources[0].started === 1 && made.osc === 0, JSON.stringify(a.musicStats()));
+  a.setMusic(false); clock.advance(3000);
+  check('buffer source stopped after fade out', sources[0].stopped === true);
+  a.setMusic(true);
+  check('restart creates a fresh looping source from the same buffer', sources.length === 2 && sources[1].loop === true && made.osc === 0);
+  a.setMusic(false); clock.advance(3000);
+}
+{
+  const { a, made, doc, clock } = musicRig();
+  doc.fire('pointerdown'); a.setMusic(true); a.setMusic(false); a.setMusic(true); a.unlock(); a.unlock();
+  check('single engine: repeated calls keep one music bus', made.filter === 1 && a.musicStats().mode === 'synth', JSON.stringify(made));
+  a.setMusic(false); clock.advance(3000);
 }
 finish();

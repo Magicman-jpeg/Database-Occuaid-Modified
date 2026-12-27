@@ -67,6 +67,7 @@
     var now = env.now || function () { return Date.now(); };
 
     var registry = null;
+    var aliasMap = {};
     var loading = null;
     var listeners = [];
     var metrics = { latencyMs: null, refreshedAt: null, source: null };
@@ -105,6 +106,7 @@
     }
     function setRegistry(data) {
       registry = (data && data.mascots) || {};
+      aliasMap = (data && data.aliases) || {};
       return registry;
     }
     function load() {
@@ -118,7 +120,25 @@
         .then(setRegistry);
       return loading;
     }
-    function entry(key) { return registry && registry[key] ? registry[key] : null; }
+    // Alias keys ('doe_form_check' -> 'doe_confused') point at a real registry key. A real key always wins; an alias of an alias is not followed.
+    function canonical(key) {
+      if (registry && registry[key]) return key;
+      var a = aliasMap[key];
+      return a && registry && registry[a] ? a : key;
+    }
+    function entry(key) { var k = canonical(key); return registry && registry[k] ? registry[k] : null; }
+    function aliases() { var o = {}; Object.keys(aliasMap).forEach(function (k) { o[k] = aliasMap[k]; }); return o; }
+    function keys() { return registry ? Object.keys(registry) : []; }
+    function character(key) { var e = entry(key); return e ? e.character || String(canonical(key)).split('_')[0] : null; }
+    // Turnaround views that really exist for a character, in order FRONT / 3/4 / SIDE / BACK: [{view, key}].
+    function turnaround(ch) {
+      var out = [];
+      ['front', 'three_quarter', 'side', 'back'].forEach(function (v) {
+        var k = ch + '_turn_' + v;
+        if (registry && registry[k]) out.push({ view: v, key: k });
+      });
+      return out;
+    }
 
     // ---------------------------------------------------------------- renderer
     /** Returns an <img>. Shows the registry file (optionally its png fallback), then an inline SVG placeholder.
@@ -362,6 +382,10 @@
       load: load,
       setRegistry: setRegistry,
       entry: entry,
+      aliases: aliases,
+      keys: keys,
+      character: character,
+      turnaround: turnaround,
       render: render,
       hydrate: hydrate,
       favicon: favicon,

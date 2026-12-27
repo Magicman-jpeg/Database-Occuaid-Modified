@@ -84,6 +84,30 @@
    "src": "assets/mascots/art/aida_idle_3.webp",
    "fallback": "assets/mascots/aida_available.svg"
   },
+  "aida_turn_back": {
+   "tier": 1,
+   "character": "aida",
+   "src": "assets/mascots/art/aida_turn_back.webp",
+   "fallback": "assets/mascots/aida_available.svg"
+  },
+  "aida_turn_front": {
+   "tier": 1,
+   "character": "aida",
+   "src": "assets/mascots/art/aida_turn_front.webp",
+   "fallback": "assets/mascots/aida_available.svg"
+  },
+  "aida_turn_side": {
+   "tier": 1,
+   "character": "aida",
+   "src": "assets/mascots/art/aida_turn_side.webp",
+   "fallback": "assets/mascots/aida_available.svg"
+  },
+  "aida_turn_three_quarter": {
+   "tier": 1,
+   "character": "aida",
+   "src": "assets/mascots/art/aida_turn_three_quarter.webp",
+   "fallback": "assets/mascots/aida_available.svg"
+  },
   "aida_wordmark": {
    "src": "assets/mascots/art/aida_wordmark.webp",
    "tier": 1,
@@ -346,6 +370,30 @@
    "character": "bog",
    "fallback": "assets/mascots/bog_resolved_3.svg"
   },
+  "bog_turn_back": {
+   "tier": 2,
+   "character": "bog",
+   "src": "assets/mascots/art/bog_turn_back.webp",
+   "fallback": "assets/mascots/bog_idle_1.svg"
+  },
+  "bog_turn_front": {
+   "tier": 2,
+   "character": "bog",
+   "src": "assets/mascots/art/bog_turn_front.webp",
+   "fallback": "assets/mascots/bog_idle_1.svg"
+  },
+  "bog_turn_side": {
+   "tier": 2,
+   "character": "bog",
+   "src": "assets/mascots/art/bog_turn_side.webp",
+   "fallback": "assets/mascots/bog_idle_1.svg"
+  },
+  "bog_turn_three_quarter": {
+   "tier": 2,
+   "character": "bog",
+   "src": "assets/mascots/art/bog_turn_three_quarter.webp",
+   "fallback": "assets/mascots/bog_idle_1.svg"
+  },
   "bog_walk": {
    "src": "assets/mascots/art/bog_walk_1.webp",
    "tier": 2,
@@ -460,6 +508,30 @@
    "character": "doe",
    "fallback": "assets/mascots/doe_idle_3.svg"
   },
+  "doe_turn_back": {
+   "tier": 2,
+   "character": "doe",
+   "src": "assets/mascots/art/doe_turn_back.webp",
+   "fallback": "assets/mascots/doe_idle_1.svg"
+  },
+  "doe_turn_front": {
+   "tier": 2,
+   "character": "doe",
+   "src": "assets/mascots/art/doe_turn_front.webp",
+   "fallback": "assets/mascots/doe_idle_1.svg"
+  },
+  "doe_turn_side": {
+   "tier": 2,
+   "character": "doe",
+   "src": "assets/mascots/art/doe_turn_side.webp",
+   "fallback": "assets/mascots/doe_idle_1.svg"
+  },
+  "doe_turn_three_quarter": {
+   "tier": 2,
+   "character": "doe",
+   "src": "assets/mascots/art/doe_turn_three_quarter.webp",
+   "fallback": "assets/mascots/doe_idle_1.svg"
+  },
   "doe_wave": {
    "src": "assets/mascots/art/doe_wave_1.webp",
    "tier": 2,
@@ -539,6 +611,30 @@
    "tier": 2,
    "character": "mii",
    "fallback": "assets/mascots/mii_idle_3.svg"
+  },
+  "mii_turn_back": {
+   "tier": 2,
+   "character": "mii",
+   "src": "assets/mascots/art/mii_turn_back.webp",
+   "fallback": "assets/mascots/mii_idle_1.svg"
+  },
+  "mii_turn_front": {
+   "tier": 2,
+   "character": "mii",
+   "src": "assets/mascots/art/mii_turn_front.webp",
+   "fallback": "assets/mascots/mii_idle_1.svg"
+  },
+  "mii_turn_side": {
+   "tier": 2,
+   "character": "mii",
+   "src": "assets/mascots/art/mii_turn_side.webp",
+   "fallback": "assets/mascots/mii_idle_1.svg"
+  },
+  "mii_turn_three_quarter": {
+   "tier": 2,
+   "character": "mii",
+   "src": "assets/mascots/art/mii_turn_three_quarter.webp",
+   "fallback": "assets/mascots/mii_idle_1.svg"
   },
   "mii_wave": {
    "src": "assets/mascots/art/mii_wave_1.webp",
@@ -632,6 +728,30 @@
    "character": "pip",
    "fallback": "assets/mascots/pip_inspect.svg"
   },
+  "pip_turn_back": {
+   "tier": 2,
+   "character": "pip",
+   "src": "assets/mascots/art/pip_turn_back.webp",
+   "fallback": "assets/mascots/pip_idle_1.svg"
+  },
+  "pip_turn_front": {
+   "tier": 2,
+   "character": "pip",
+   "src": "assets/mascots/art/pip_turn_front.webp",
+   "fallback": "assets/mascots/pip_idle_1.svg"
+  },
+  "pip_turn_side": {
+   "tier": 2,
+   "character": "pip",
+   "src": "assets/mascots/art/pip_turn_side.webp",
+   "fallback": "assets/mascots/pip_idle_1.svg"
+  },
+  "pip_turn_three_quarter": {
+   "tier": 2,
+   "character": "pip",
+   "src": "assets/mascots/art/pip_turn_three_quarter.webp",
+   "fallback": "assets/mascots/pip_idle_1.svg"
+  },
   "pip_wave": {
    "src": "assets/mascots/art/pip_wave_1.webp",
    "tier": 2,
@@ -666,5 +786,34 @@
    "character": "pip",
    "fallback": "assets/mascots/pip_wave_3.svg"
   }
+ },
+ "aliases": {
+  "aida_celebrating": "aida_celebrate",
+  "aida_cross": "aida_emblem",
+  "aida_empty_bed": "aida_empty_1",
+  "aida_hero": "aida_idle",
+  "aida_overworked": "aida_confused",
+  "bog_alert": "bog_crash",
+  "bog_available": "bog_wave",
+  "bog_debugging": "bog_404",
+  "bog_triage": "bog_404",
+  "doe_admitted": "doe_celebrate",
+  "doe_bed_assigned": "doe_wave",
+  "doe_escort": "doe_wave",
+  "doe_form_check": "doe_confused",
+  "doe_intake": "doe_idle",
+  "doe_missing_field": "doe_confused",
+  "mii_floorplan": "mii_wave",
+  "mii_overview": "mii_idle",
+  "mii_rerouting": "mii_confused",
+  "mii_surge_resolved": "mii_celebrate",
+  "mii_ward_clear": "mii_wave",
+  "mii_ward_full": "mii_confused",
+  "pip_checklist": "pip_inspect",
+  "pip_maintenance": "pip_error",
+  "pip_ready": "pip_wave",
+  "pip_sanitized": "pip_wave",
+  "pip_sensor_check": "pip_confused",
+  "pip_turnover_done": "pip_celebrate"
  }
 }
