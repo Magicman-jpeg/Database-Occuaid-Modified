@@ -1771,6 +1771,168 @@ async function assertBlank(role, label) {
     check('no JS errors (pageerror) during the V6 checks', errors.length === 0, errors.join(' | '));
   });
 
+  // ---------------------------------------------------------------- Theme control and background music
+  await group('S11 theme toggle and background music', async () => {
+    const errors = [];
+    const bgm = [];
+    const watch = (pg) => {
+      pg.on('pageerror', (e) => errors.push('pageerror ' + e.message));
+      // 401 is the api-mode session check on the sign-in page; one bgm.mp3 404 is the allowed music probe.
+      pg.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource: the server responded with a status of 401/.test(m.text() + (m.location().url || '')) && !/bgm\.mp3/.test(m.location().url || '')) errors.push(m.text()); });
+      pg.on('response', (r) => { if (/assets\/audio\/bgm\.mp3/.test(r.url())) bgm.push(`${r.request().method()} ${r.status()}`); });
+      return pg;
+    };
+    const THEME_SHOTS = '/projects/sandbox/.kiro/artifacts/theme';
+    const themeShot = async (pg, name) => {
+      if (MODE !== 'static') return;
+      try { fs.mkdirSync(THEME_SHOTS, { recursive: true }); await pg.screenshot({ path: path.join(THEME_SHOTS, name + '.png'), fullPage: false }); } catch (e) { /* best effort */ }
+    };
+    const TOKENS = ['--bg', '--surface', '--ink', '--muted', '--blue', '--blue-dark', '--green-dark', '--red-dark', '--amber-dark', '--line', '--glass-bg'];
+    const tokens = (pg) => pg.evaluate((names) => { const c = getComputedStyle(document.documentElement); return names.map((n) => c.getPropertyValue(n).trim()).join(' '); }, TOKENS);
+    const state = (pg) => pg.evaluate(() => {
+      const b = document.querySelector('[data-theme-toggle]');
+      return { attr: document.documentElement.getAttribute('data-theme'), text: b && b.textContent, aria: b && b.getAttribute('aria-label'), key: localStorage.getItem('occuaid_theme'), bg: getComputedStyle(document.body).backgroundColor };
+    });
+    const settle = (pg) => pg.waitForTimeout(1200); // the 500ms theme crossfade; inherited text colours finish about 1s later
+
+    const ctx = await newContext();
+    const lp = watch(await ctx.newPage());
+    lp.setDefaultTimeout(8000);
+    await lp.emulateMedia({ colorScheme: 'light' });
+    await lp.goto(BASE);
+    await lp.waitForSelector('#login-submit');
+    // System tokens for each OS scheme, the reference for the forced themes
+    const sysLight = await tokens(lp);
+    await lp.emulateMedia({ colorScheme: 'dark' });
+    const sysDark = await tokens(lp);
+    await lp.emulateMedia({ colorScheme: 'light' });
+    check('OS light and OS dark tokens differ (System follows the OS)', sysLight !== sysDark);
+
+    const tb = lp.locator('.auth-aux [data-theme-toggle]');
+    check('sign-in card has one theme toggle next to Sound', (await tb.count()) === 1 && (await lp.locator('.auth-aux [data-sound-toggle] + [data-theme-toggle]').count()) === 1);
+    let st = await state(lp);
+    check('theme starts at System: no data-theme, "Theme: System", nothing stored', st.attr === null && st.text === 'Theme: System' && st.key === null && /^Theme: System\. Activate to switch to Light\.$/.test(st.aria), JSON.stringify(st));
+    const tbox = await tb.boundingBox();
+    check('theme toggle is at least 44px', tbox && tbox.height >= 44 && tbox.width >= 44, JSON.stringify(tbox));
+    check('theme toggle shows as THEME: SYSTEM (CSS caps, like SOUND: ON)', (await tb.evaluate((e) => getComputedStyle(e).textTransform)) === 'uppercase');
+    check('theme toggle uses the tactile button styles', await tb.evaluate((e) => e.classList.contains('button') && e.type === 'button'));
+
+    // OS dark, forced Light
+    await lp.emulateMedia({ colorScheme: 'dark' });
+    await tb.click();
+    await settle(lp);
+    st = await state(lp);
+    check('click 1: Light, data-theme="light", stored', st.attr === 'light' && st.text === 'Theme: Light' && st.key === 'light' && /switch to Dark/.test(st.aria), JSON.stringify(st));
+    check('forced Light under OS dark uses the light tokens and a white body', (await tokens(lp)) === sysLight && st.bg === 'rgb(255, 255, 255)', st.bg);
+    await themeShot(lp, 'login-light-on-os-dark');
+
+    // OS light, forced Dark
+    await lp.emulateMedia({ colorScheme: 'light' });
+    await tb.click();
+    await settle(lp);
+    st = await state(lp);
+    check('click 2: Dark, data-theme="dark", stored', st.attr === 'dark' && st.text === 'Theme: Dark' && st.key === 'dark' && /switch to System/.test(st.aria), JSON.stringify(st));
+    const darkBg = await lp.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim());
+    check('forced Dark under OS light: body background is the dark --bg token', darkBg === '#0c0c0f' && st.bg === 'rgb(12, 12, 15)', `${darkBg} ${st.bg}`);
+    check('forced Dark tokens match the OS dark tokens exactly', (await tokens(lp)) === sysDark);
+    check('forced Dark switches the brand emblem to the dark art', /emblem_dark\.svg/.test(await lp.$eval('.brand-mark', (e) => getComputedStyle(e).backgroundImage)));
+    check('forced Dark sets color-scheme dark and the dark theme-color', (await lp.evaluate(() => getComputedStyle(document.documentElement).colorScheme)) === 'dark'
+      && (await lp.$$eval('meta[name="theme-color"]', (ms) => ms.every((m) => m.content === '#0c0c0f'))));
+    await themeShot(lp, 'login-dark-on-os-light');
+
+    // Persists across reload, applied before app.js runs
+    await lp.reload();
+    await lp.waitForSelector('#login-submit');
+    st = await state(lp);
+    check('Dark persists across reload', st.attr === 'dark' && st.text === 'Theme: Dark' && st.bg === 'rgb(12, 12, 15)', JSON.stringify(st));
+    const np = await ctx.newPage();
+    await np.emulateMedia({ colorScheme: 'light' });
+    await np.route(/app\.js/, (r) => r.abort());
+    await np.goto(BASE);
+    check('inline head script applies the saved theme before app.js (no flash)', (await np.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark'
+      && (await np.evaluate(() => getComputedStyle(document.body).backgroundColor)) === 'rgb(12, 12, 15)');
+    await np.close();
+
+    // Back to System
+    await lp.locator('[data-theme-toggle]').click();
+    await settle(lp);
+    st = await state(lp);
+    check('click 3: back to System, data-theme removed, follows OS light again', st.attr === null && st.text === 'Theme: System' && st.key === 'system' && (await tokens(lp)) === sysLight, JSON.stringify(st));
+    await lp.emulateMedia({ colorScheme: 'dark' });
+    check('System follows the OS when it changes to dark', (await tokens(lp)) === sysDark);
+    await lp.emulateMedia({ colorScheme: 'light' });
+
+    // Music: off by default, toggles, persists, waits for a gesture after reload
+    const mb = lp.locator('.auth-aux [data-music-toggle]');
+    const music = (pg) => pg.evaluate(() => {
+      const b = document.querySelector('[data-music-toggle]');
+      return { text: b.textContent, pressed: b.getAttribute('aria-pressed'), key: localStorage.getItem('occuaid_music'), playing: window.OccuAudio.isMusicPlaying(), stats: window.OccuAudio.musicStats() };
+    });
+    let ms = await music(lp);
+    check('sign-in card has the music toggle after Theme', (await lp.locator('.auth-aux [data-theme-toggle] + [data-music-toggle]').count()) === 1);
+    check('music is off by default: "Music: Off", aria-pressed false, nothing stored, not playing', ms.text === 'Music: Off' && ms.pressed === 'false' && ms.key === null && !ms.playing, JSON.stringify(ms));
+    const mbox = await mb.boundingBox();
+    check('music toggle is at least 44px', mbox && mbox.height >= 44 && mbox.width >= 44, JSON.stringify(mbox));
+    check('no bgm.mp3 request while music is off', bgm.length === 0, JSON.stringify(bgm));
+    await mb.click();
+    await lp.waitForTimeout(400);
+    ms = await music(lp);
+    check('click: "Music: On", aria-pressed true, occuaid_music=1, playing', ms.text === 'Music: On' && ms.pressed === 'true' && ms.key === '1' && ms.playing, JSON.stringify(ms));
+    check('no bgm.mp3 in the repo: the generated loop plays with live voices', ms.stats.mode === 'synth' && ms.stats.live > 0, JSON.stringify(ms.stats));
+    check('at most one bgm.mp3 probe (HEAD)', bgm.length <= 1 && bgm.every((b) => /^HEAD /.test(b)), JSON.stringify(bgm));
+    await lp.click('.auth-aux [data-sound-toggle]');
+    check('Sound: Off also stops the music (preference kept)', !(await lp.evaluate(() => window.OccuAudio.isMusicPlaying())) && (await music(lp)).text === 'Music: On');
+    await lp.click('.auth-aux [data-sound-toggle]');
+    check('Sound: On resumes the music', await lp.evaluate(() => window.OccuAudio.isMusicPlaying()));
+    await lp.reload();
+    await lp.waitForSelector('#login-submit');
+    ms = await music(lp);
+    check('music ON persists across reload but waits for a gesture', ms.text === 'Music: On' && ms.pressed === 'true' && !ms.playing, JSON.stringify(ms));
+    await lp.click('.auth-card h1, .auth-card .page-intro');
+    await lp.waitForTimeout(300);
+    check('saved music starts on the first user gesture', await lp.evaluate(() => window.OccuAudio.isMusicPlaying()));
+    await lp.close();
+
+    // Signed in: controls sit next to Sound in the sidebar, music keeps playing, no fault panel
+    const page = watch(await session('admitting', ctx));
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForSelector('#metrics .metric-card');
+    check('sidebar has Sound, Theme and Music side by side', (await page.locator('.user-box [data-sound-toggle] + [data-theme-toggle] + [data-music-toggle]').count()) === 1);
+    check('sidebar music toggle shows the saved ON state', (await page.textContent('.user-box [data-music-toggle]')) === 'Music: On');
+    await page.click('.site-nav a[data-route="capacity"]');
+    await page.waitForTimeout(300);
+    check('music plays after a gesture on the home page and nothing faults', (await page.evaluate(() => window.OccuAudio.isMusicPlaying())) && (await page.locator('.fault-panel').count()) === 0);
+    await page.click('.user-box [data-music-toggle]');
+    ms = await music(page);
+    check('sidebar music toggle turns it off and stores 0', ms.text === 'Music: Off' && ms.pressed === 'false' && ms.key === '0' && !ms.playing, JSON.stringify(ms));
+    await page.click('.site-nav a[data-route="home"]');
+    await page.waitForSelector('#metrics .metric-card');
+    // Home, forced Light under OS dark, then forced Dark under OS light
+    const cycleTo = async (want) => { for (let i = 0; i < 3 && (await page.getAttribute('.user-box [data-theme-toggle]', 'data-theme-state')) !== want; i++) await page.click('.user-box [data-theme-toggle]'); };
+    await cycleTo('light');
+    await settle(page);
+    check('home: forced Light under OS dark', (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'light' && (await tokens(page)) === sysLight);
+    await page.mouse.move(640, 880);
+    await themeShot(page, 'home-light-on-os-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await cycleTo('dark');
+    await settle(page);
+    check('home: forced Dark under OS light', (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark' && (await tokens(page)) === sysDark);
+    await page.mouse.move(640, 880);
+    await themeShot(page, 'home-dark-on-os-light');
+    if (MODE === 'static') {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(200);
+      check('mobile: header controls do not overflow the page width', (await page.evaluate(() => document.documentElement.scrollWidth)) <= 390);
+      await themeShot(page, 'home-dark-mobile');
+      await page.setViewportSize({ width: 1280, height: 900 });
+    }
+    await cycleTo('system');
+    check('home: back to System', (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === null);
+    await page.close();
+    check('no page errors or console errors during the theme and music checks', errors.length === 0, errors.join(' | '));
+  });
+
   await browser.close();
   const failed = results.filter((r) => !r.ok);
   console.log(`\nE2E ${MODE} ${BASE}: ${results.length - failed.length} passed, ${failed.length} failed`);

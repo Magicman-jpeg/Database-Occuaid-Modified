@@ -70,6 +70,72 @@ document.addEventListener('click', (e) => {
 });
 // Another tab or the toggle itself changed the mute state.
 try { if (window.OccuAudio) window.OccuAudio.onChange(paintSoundToggles); } catch (e) { /* sound is optional */ }
+
+// Background music (docs/audio.js). Off by default; the button only stores the choice, audio.js starts it after a gesture.
+const musicOn = () => { try { return !!(window.OccuAudio && window.OccuAudio.isMusicOn && window.OccuAudio.isMusicOn()); } catch (e) { return false; } };
+function musicToggleHtml() {
+  const on = musicOn();
+  return `<button type="button" class="button button--secondary music-toggle" data-music-toggle aria-pressed="${on}">Music: ${on ? 'On' : 'Off'}</button>`;
+}
+function paintMusicToggles() {
+  const on = musicOn();
+  $$('[data-music-toggle]').forEach((b) => { b.setAttribute('aria-pressed', String(on)); b.textContent = `Music: ${on ? 'On' : 'Off'}`; });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-music-toggle]');
+  if (!b) return;
+  try { if (window.OccuAudio && window.OccuAudio.toggleMusic) window.OccuAudio.toggleMusic(); } catch (err) { /* music is optional */ }
+  paintMusicToggles();
+  snd('toggle', musicOn());
+});
+try { if (window.OccuAudio && window.OccuAudio.onMusicChange) window.OccuAudio.onMusicChange(paintMusicToggles); } catch (e) { /* music is optional */ }
+
+// Theme: System (follow the OS), Light or Dark. Stored in occuaid_theme; the inline script in index.html applies it
+// before first paint, this keeps it in sync afterwards. System removes data-theme so the CSS media query decides.
+const THEME_KEY = 'occuaid_theme';
+const THEMES = ['system', 'light', 'dark'];
+const THEME_LABEL = { system: 'System', light: 'Light', dark: 'Dark' };
+function currentTheme() {
+  try { const t = localStorage.getItem(THEME_KEY); return THEMES.includes(t) ? t : 'system'; } catch (e) { return 'system'; }
+}
+function applyTheme(t) {
+  const root = document.documentElement;
+  if (t === 'light' || t === 'dark') root.setAttribute('data-theme', t); else root.removeAttribute('data-theme');
+  // Browser chrome colour follows a forced theme; System restores the media-matched pair.
+  $$('meta[name="theme-color"]').forEach((m) => {
+    if (!m.dataset.content) m.dataset.content = m.getAttribute('content');
+    m.setAttribute('content', t === 'dark' ? '#0c0c0f' : t === 'light' ? '#ffffff' : m.dataset.content);
+  });
+}
+function themeToggleAttrs(t) {
+  const next = THEMES[(THEMES.indexOf(t) + 1) % THEMES.length];
+  return { label: `Theme: ${THEME_LABEL[t]}`, aria: `Theme: ${THEME_LABEL[t]}. Activate to switch to ${THEME_LABEL[next]}.` };
+}
+function themeToggleHtml() {
+  const t = currentTheme();
+  const a = themeToggleAttrs(t);
+  return `<button type="button" class="button button--secondary theme-toggle" data-theme-toggle data-theme-state="${t}" aria-label="${esc(a.aria)}">${esc(a.label)}</button>`;
+}
+function paintThemeToggles() {
+  const t = currentTheme();
+  const a = themeToggleAttrs(t);
+  $$('[data-theme-toggle]').forEach((b) => { b.dataset.themeState = t; b.setAttribute('aria-label', a.aria); b.textContent = a.label; });
+}
+function setTheme(t) {
+  try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* private mode: applies for this page only */ }
+  applyTheme(t);
+  paintThemeToggles();
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-theme-toggle]');
+  if (!b) return;
+  const t = THEMES[(THEMES.indexOf(b.dataset.themeState || currentTheme()) + 1) % THEMES.length];
+  setTheme(t);
+  snd('toggle', t);
+});
+// Another tab changed the theme.
+window.addEventListener('storage', (e) => { if (e.key === THEME_KEY) { applyTheme(currentTheme()); paintThemeToggles(); } });
+applyTheme(currentTheme());
 document.addEventListener('change', (e) => {
   if (e.target && e.target.matches && e.target.matches('select')) snd('pop');
 });
@@ -430,6 +496,8 @@ function renderLogin(notice) {
         <div class="auth-aux">
           <button type="button" class="button button--secondary" id="staff-reg-open">Register staff account</button>
           ${soundToggleHtml()}
+          ${themeToggleHtml()}
+          ${musicToggleHtml()}
         </div>
         ${IS_DEMO ? `<form id="badge-form" class="auth-badge" novalidate>
           <label class="field-label" for="badge-uid">Quick Tap badge (demo)</label>
@@ -550,6 +618,8 @@ function renderShell() {
           <span class="user-name" id="user-name">${esc(u.full_name)}</span>
           <span class="role-badge" id="role-badge">${esc(ROLES[u.role] || u.role)}</span>
           ${soundToggleHtml()}
+          ${themeToggleHtml()}
+          ${musicToggleHtml()}
           <button type="button" class="button button--secondary" id="logout-btn">Log out</button>
         </div>
       </div>

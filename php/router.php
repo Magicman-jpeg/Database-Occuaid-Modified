@@ -22,7 +22,7 @@ if ($path === '/config.js') {
 $public = realpath(__DIR__ . '/../docs');
 $file = realpath($public . $path);
 if ($file !== false && is_file($file) && strpos($file, $public . DIRECTORY_SEPARATOR) === 0) {
-    $types = ['css' => 'text/css', 'js' => 'application/javascript', 'html' => 'text/html', 'svg' => 'image/svg+xml', 'json' => 'application/json'];
+    $types = ['css' => 'text/css', 'js' => 'application/javascript', 'html' => 'text/html', 'svg' => 'image/svg+xml', 'json' => 'application/json', 'mp3' => 'audio/mpeg'];
     $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
     header('Content-Type: ' . ($types[$ext] ?? 'application/octet-stream'));
     readfile($file);

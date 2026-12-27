@@ -866,6 +866,10 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 .badge-row .field-control { flex: 1 1 auto; min-width: 0; }
 .sound-toggle { min-width: 7.5rem; }
 .sound-toggle[aria-pressed="true"] { border-color: var(--blue); color: var(--blue-dark); }
+.theme-toggle { min-width: 9.5rem; }
+.theme-toggle:not([data-theme-state="system"]) { border-color: var(--blue); color: var(--blue-dark); }
+.music-toggle { min-width: 7.5rem; }
+.music-toggle[aria-pressed="true"] { border-color: var(--blue); color: var(--blue-dark); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .form-grid[hidden] { display: none; }
 .form-grid .field-label small { font-weight: 400; }
@@ -906,9 +910,64 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 
 /* ======== V6.0 theme ======== */
 
-/* Dark scheme follows the OS. Only tokens change; rules above keep working. */
+/* Dark tokens. Two selectors carry the same values: the THEME control's data-theme="dark" on <html>, and the OS
+   setting when no data-theme is set (System). data-theme="light" opts out of the OS dark scheme. Keep both blocks
+   identical; tests/e2e.browser.cjs compares them. Only tokens change; rules above keep working. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --accent: #3b82f6;
+  --bg: #0c0c0f;
+  --gray-1: #18181b;
+  --gray-2: #1e1e22;
+  --gray-3: #2a2a30;
+  --gray-4: #3a3a42;
+  --gray-5: #8a8a92;
+  --gray-6: #a0a0a8;
+  --surface: #18181b;
+  --surface-sunk: #1e1e22;
+  --ink: #f4f4f5;
+  --control-line: #8a8a92;
+  --blue-dark: #93c5fd;
+  --blue-press: #bfdbfe;
+  --blue-soft: #14233f;
+  --blue-line: #2f4f8f;
+  --on-accent: #0c0c0f;
+
+  --green: #34d399;
+  --green-dark: #6ee7b7;
+  --green-soft: #0f2a22;
+  --green-line: #1f6b53;
+  --orange: #fb923c;
+  --orange-dark: #fdba74;
+  --orange-soft: #2e1a0c;
+  --orange-line: #8a4a16;
+  --red: #f87171;
+  --red-dark: #fca5a5;
+  --red-soft: #331416;
+  --red-line: #8a3a3a;
+  --amber: #fbbf24;
+  --amber-dark: #fcd34d;
+  --amber-soft: #2b2008;
+  --amber-line: #7a5a10;
+  --neutral-dark: #d4d4d8;
+  --disabled-fg: #a0a0a8;
+  --danger-hint: #fca5a5;
+  --focus-ring: rgba(59, 130, 246, .35);
+  --nav-hover: rgba(59, 130, 246, .14);
+  --invalid-bg: #2a1416;
+
+  --glass-bg: rgba(12, 12, 15, .72);
+  --glass-solid: #18181b;
+  --glass-border: rgba(244, 244, 245, .12);
+  --toast-bg: rgba(24, 24, 27, .82);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .5), 0 1px 1px rgba(0, 0, 0, .35);
+  --shadow-2: 0 6px 18px rgba(0, 0, 0, .55), 0 2px 4px rgba(0, 0, 0, .4);
+  --shadow-3: 0 24px 60px rgba(0, 0, 0, .7);
+}
+:root[data-theme="dark"] :is(.modal-backdrop, .mobile-overlay) { background: rgba(0, 0, 0, .7); }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     --accent: #3b82f6;
     --bg: #0c0c0f;
     --gray-1: #18181b;
@@ -958,7 +1017,7 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
     --shadow-2: 0 6px 18px rgba(0, 0, 0, .55), 0 2px 4px rgba(0, 0, 0, .4);
     --shadow-3: 0 24px 60px rgba(0, 0, 0, .7);
   }
-  .modal-backdrop, .mobile-overlay { background: rgba(0, 0, 0, .7); }
+  :root:not([data-theme]) :is(.modal-backdrop, .mobile-overlay) { background: rgba(0, 0, 0, .7); }
 }
 
 /* 500ms crossfade when the theme flips. Surfaces only, so hover states stay quick. */
@@ -1079,7 +1138,8 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 /* Emblem: rounded square with a plus of 4 squares around a blue centre. Text "+" stays in the markup for no-CSS readers. */
 .brand { font-family: var(--font-sans); font-weight: 700; letter-spacing: -.045em; text-transform: lowercase; }
 .brand-mark { background: url("assets/mascots/emblem.svg") center / contain no-repeat; color: transparent; font-size: 0; border-radius: 0; }
-@media (prefers-color-scheme: dark) { .brand-mark { background-image: url("assets/mascots/emblem_dark.svg"); } }
+:root[data-theme="dark"] .brand-mark { background-image: url("assets/mascots/emblem_dark.svg"); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .brand-mark { background-image: url("assets/mascots/emblem_dark.svg"); } }
 /* Sign-in card, as in the owner's "Aida with logo" lockup: the SVG emblem, the owner's Aida standing over its right
    edge, then the HTML wordmark, the LIVE CAPACITY pill and the mono subline. */
 .auth-card .brand--lockup .brand-mark { width: 3.6rem; height: 3.6rem; align-self: end; }

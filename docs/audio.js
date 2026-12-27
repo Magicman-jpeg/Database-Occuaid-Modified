@@ -1,6 +1,9 @@
-/* OccuAudio: tiny zero-dependency Web Audio feedback synth.
+/* OccuAudio: tiny zero-dependency Web Audio feedback synth, plus an optional ambient music loop.
  * Plain script: window.OccuAudio. Node/CommonJS: module.exports = OccuAudio,
- * with OccuAudio.create(env) for tests. Never throws; silent when unsupported. */
+ * with OccuAudio.create(env) for tests. Never throws; silent when unsupported.
+ * Music: off by default (localStorage occuaid_music = '1' turns it on), starts only after a user gesture,
+ * follows the sound mute, pauses while the tab is hidden. If assets/audio/bgm.mp3 exists it loops that file
+ * instead of the generated loop. */
 (function (root, factory) {
   var api = factory(root);
   if (typeof module === 'object' && module && module.exports) module.exports = api;
@@ -9,6 +12,25 @@
   'use strict';
   var KEY = 'occuaid.sound.muted';
   var MASTER = 0.06; // low volume
+  var MUSIC_KEY = 'occuaid_music';
+  var MUSIC_LEVEL = MASTER * Math.pow(10, -24 / 20); // music bus: about -24 dB under the UI sounds
+  var MUSIC_URL = 'assets/audio/bgm.mp3';
+  var FADE = 1.5; // seconds, music fade in and out
+  var BPM = 70;
+  var STEP = 60 / BPM / 2; // eighth notes
+  var STEPS_PER_BAR = 8;
+  var BAR = STEP * STEPS_PER_BAR;
+  var LOOKAHEAD = 0.6; // seconds of notes scheduled ahead of currentTime
+  var TICK_MS = 100;
+  // Imaj7 - vi7 - IVmaj7 - V in C, one chord per bar. MIDI note numbers.
+  var PROG = [
+    { pad: [60, 64, 67, 71], bass: 48 }, // Cmaj7
+    { pad: [57, 60, 64, 67], bass: 45 }, // Am7
+    { pad: [53, 57, 60, 64], bass: 41 }, // Fmaj7
+    { pad: [55, 59, 62, 67], bass: 43 }  // G
+  ];
+  var ARP = { 0: 0, 2: 1, 3: 2, 5: 3, 6: 1 }; // eighth-note step -> chord tone, played an octave up
+  function midiHz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
 
   function create(env) {
     env = env || {};
@@ -49,9 +71,203 @@
           o.connect(g); g.connect(c.destination);
           o.start(s); o.stop(e + 0.02);
         }
+        duck();
         return true;
       } catch (err) { return false; }
     }
+
+    // ---------------------------------------------------------------- ambient music
+    var musicOn = false, musicListeners = [], hidden = false, playing = false, mode = null;
+    var timer = null, killTimer = null, bus = null, duckGain = null, lowpass = null;
+    var live = [], nextTime = 0, step = 0, bar = 0, probe = null, probing = null, fileEl = null;
+    try { musicOn = !!store && store.getItem(MUSIC_KEY) === '1'; } catch (e) { musicOn = false; }
+    var setI = env.setInterval || null, clearI = env.clearInterval || null;
+    var setT = env.setTimeout || null, clearT = env.clearTimeout || null;
+    var doc = env.document || null;
+    try { hidden = !!doc && (doc.hidden === true || doc.visibilityState === 'hidden'); } catch (e) { hidden = false; }
+
+    function emitMusic() {
+      for (var i = 0; i < musicListeners.length; i++) { try { musicListeners[i](musicOn); } catch (e) { /* ignore */ } }
+    }
+    function ramp(param, to, secs) {
+      if (!param || !ctx) return;
+      var now = ctx.currentTime || 0;
+      if (param.cancelScheduledValues) param.cancelScheduledValues(now);
+      param.setValueAtTime(typeof param.value === 'number' ? param.value : 0, now);
+      param.linearRampToValueAtTime(to, now + secs);
+    }
+    // Brief dip in the music under a UI cue. Cheap: one gain node, two ramps.
+    function duck() {
+      if (!playing || !duckGain || !ctx) return;
+      try {
+        var g = duckGain.gain, now = ctx.currentTime || 0;
+        if (g.cancelScheduledValues) g.cancelScheduledValues(now);
+        g.setValueAtTime(typeof g.value === 'number' ? g.value : 1, now);
+        g.linearRampToValueAtTime(0.55, now + 0.03);
+        g.linearRampToValueAtTime(1, now + 0.6);
+      } catch (e) { /* ignore */ }
+    }
+    function ensureBus(c) {
+      if (bus) return;
+      // voices -> lowpass -> bus (fade) -> duck -> speakers
+      bus = c.createGain();
+      bus.gain.setValueAtTime(0, c.currentTime || 0);
+      duckGain = c.createGain();
+      duckGain.gain.setValueAtTime(1, c.currentTime || 0);
+      bus.connect(duckGain);
+      duckGain.connect(c.destination);
+      if (c.createBiquadFilter) {
+        lowpass = c.createBiquadFilter();
+        lowpass.type = 'lowpass';
+        lowpass.frequency.setValueAtTime(1500, c.currentTime || 0);
+        if (lowpass.Q) lowpass.Q.setValueAtTime(0.4, c.currentTime || 0);
+        lowpass.connect(bus);
+      }
+    }
+    function release(v) {
+      var i = live.indexOf(v);
+      if (i < 0) return;
+      live.splice(i, 1);
+      try { v.o.onended = null; v.o.disconnect && v.o.disconnect(); } catch (e) { /* ignore */ }
+      try { v.g.disconnect && v.g.disconnect(); } catch (e) { /* ignore */ }
+    }
+    function prune(now) {
+      for (var i = live.length - 1; i >= 0; i--) if (live[i].end <= now) release(live[i]);
+    }
+    // One soft voice: slow attack, exponential tail, so nothing clicks.
+    function voice(c, midi, t, dur, type, peak, attack) {
+      var o = c.createOscillator(), g = c.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(midiHz(midi), t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g);
+      g.connect(lowpass || bus);
+      var v = { o: o, g: g, end: t + dur + 0.05 };
+      o.onended = function () { release(v); };
+      o.start(t);
+      o.stop(v.end);
+      live.push(v);
+    }
+    function scheduleStep(c, t) {
+      var ch = PROG[bar % PROG.length];
+      if (step === 0) {
+        for (var i = 0; i < ch.pad.length; i++) voice(c, ch.pad[i], t, BAR + 1.2, i % 2 ? 'sine' : 'triangle', 0.14, 1.2);
+        voice(c, ch.bass, t, BAR, 'sine', 0.22, 0.4);
+      }
+      if (Object.prototype.hasOwnProperty.call(ARP, step)) voice(c, ch.pad[ARP[step]] + 12, t, 1.4, 'triangle', 0.09, 0.03);
+    }
+    function tick() {
+      try {
+        if (!playing || mode !== 'synth' || !ctx) return;
+        var now = ctx.currentTime || 0;
+        prune(now);
+        if (nextTime < now) nextTime = now + 0.05; // timers were throttled: skip ahead instead of bursting
+        while (nextTime < now + LOOKAHEAD) {
+          scheduleStep(ctx, nextTime);
+          nextTime += STEP;
+          step = (step + 1) % STEPS_PER_BAR;
+          if (step === 0) bar++;
+        }
+      } catch (e) { hardStop(); }
+    }
+    function startSynth() {
+      mode = 'synth';
+      nextTime = (ctx.currentTime || 0) + 0.1;
+      step = 0;
+      if (timer === null && setI) timer = setI(tick, TICK_MS);
+      tick();
+    }
+    function fileFailed() {
+      probe = false;
+      if (fileEl) { try { fileEl.pause(); } catch (e) { /* ignore */ } }
+      if (playing && mode === 'file') startSynth();
+    }
+    function startFile() {
+      mode = 'file';
+      try {
+        if (!fileEl) {
+          fileEl = new env.Audio(env.musicUrl || MUSIC_URL);
+          fileEl.loop = true;
+          fileEl.preload = 'auto';
+          if (fileEl.addEventListener) fileEl.addEventListener('error', fileFailed);
+          ctx.createMediaElementSource(fileEl).connect(bus);
+        }
+        var p = fileEl.play();
+        if (p && p.catch) p.catch(fileFailed);
+      } catch (e) { fileFailed(); }
+    }
+    function beginSource() {
+      if (!playing || mode) return;
+      if (probe === true && env.Audio && ctx.createMediaElementSource) startFile(); else startSynth();
+    }
+    // One HEAD request per page load, and only once music is wanted. A missing file is one 404, then the synth plays.
+    function runProbe() {
+      if (probing) return probing;
+      if (!env.fetch || !env.Audio) { probe = false; return null; }
+      try {
+        probing = Promise.resolve(env.fetch(env.musicUrl || MUSIC_URL, { method: 'HEAD', cache: 'no-store' }))
+          .then(function (r) {
+            var type = '';
+            try { type = (r.headers && r.headers.get && r.headers.get('content-type')) || ''; } catch (e) { type = ''; }
+            probe = !!(r && r.ok) && !/text\/html/i.test(type);
+          }, function () { probe = false; })
+          .then(function () { try { beginSource(); } catch (e) { hardStop(); } });
+      } catch (e) { probe = false; probing = null; }
+      return probing;
+    }
+    function startMusic() {
+      var c = getCtx();
+      if (!c) return;
+      try {
+        ensureBus(c);
+        if (killTimer !== null && clearT) { clearT(killTimer); killTimer = null; }
+        playing = true;
+        ramp(bus.gain, MUSIC_LEVEL, FADE);
+        if (mode === 'file' && fileEl) { var p = fileEl.play(); if (p && p.catch) p.catch(fileFailed); return; }
+        if (mode === 'synth') { nextTime = (c.currentTime || 0) + 0.1; if (timer === null && setI) timer = setI(tick, TICK_MS); tick(); return; }
+        if (probe === null) runProbe();
+        if (probe !== null) beginSource();
+      } catch (e) { hardStop(); }
+    }
+    function silenceAll() {
+      while (live.length) {
+        var v = live[0];
+        try { v.o.stop(); } catch (e) { /* already stopped */ }
+        release(v);
+      }
+      if (fileEl) { try { fileEl.pause(); } catch (e) { /* ignore */ } }
+    }
+    function stopMusic() {
+      playing = false;
+      if (timer !== null && clearI) { clearI(timer); timer = null; }
+      try { if (bus) ramp(bus.gain, 0, FADE); } catch (e) { /* ignore */ }
+      if (killTimer !== null && clearT) clearT(killTimer);
+      killTimer = setT ? setT(function () { killTimer = null; if (!playing) { silenceAll(); if (mode === 'synth') mode = null; } }, FADE * 1000 + 100) : null;
+      if (!setT) silenceAll();
+    }
+    function hardStop() {
+      playing = false;
+      if (timer !== null && clearI) { try { clearI(timer); } catch (e) { /* ignore */ } timer = null; }
+      try { silenceAll(); } catch (e) { /* ignore */ }
+      mode = null;
+    }
+    function syncMusic() {
+      try {
+        var want = musicOn && !muted && !hidden && unlocked && !!Ctor;
+        if (want && !playing) startMusic();
+        else if (!want && playing) stopMusic();
+      } catch (e) { hardStop(); }
+    }
+    try {
+      if (doc && doc.addEventListener) {
+        doc.addEventListener('visibilitychange', function () {
+          try { hidden = doc.hidden === true || doc.visibilityState === 'hidden'; } catch (e) { hidden = false; }
+          syncMusic();
+        });
+      }
+    } catch (e) { /* ignore */ }
 
     var api = {
       click: function () { return play([{ f: 620, to: 520, t: 0, d: 0.05, type: 'triangle', g: 0.8 }]); },
@@ -73,7 +289,9 @@
       error: function () { return play([{ f: 300, to: 200, t: 0, d: 0.2, type: 'triangle', g: 1.2 }]); },
       unlock: function () {
         unlocked = true;
-        return !!getCtx();
+        var ok = !!getCtx();
+        syncMusic();
+        return ok;
       },
       setMuted: function (v) {
         v = !!v;
@@ -81,8 +299,30 @@
         muted = v;
         try { if (store) store.setItem(KEY, v ? '1' : '0'); } catch (e) { /* ignore */ }
         if (changed) emit();
+        syncMusic();
         return muted;
       },
+      // Music preference. True means the user wants music; it still waits for a gesture, sound on and a visible tab.
+      setMusic: function (v) {
+        v = !!v;
+        var changed = v !== musicOn;
+        musicOn = v;
+        try { if (store) store.setItem(MUSIC_KEY, v ? '1' : '0'); } catch (e) { /* ignore */ }
+        syncMusic();
+        if (changed) emitMusic();
+        return musicOn;
+      },
+      isMusicOn: function () { return musicOn; },
+      toggleMusic: function () { return api.setMusic(!musicOn); },
+      isMusicPlaying: function () { return playing; },
+      onMusicChange: function (fn) {
+        if (typeof fn !== 'function') return function () {};
+        musicListeners.push(fn);
+        return function () { var i = musicListeners.indexOf(fn); if (i >= 0) musicListeners.splice(i, 1); };
+      },
+      // Diagnostics for tests: live = scheduled voices not yet released (each is one oscillator and one gain).
+      musicStats: function () { return { playing: playing, mode: mode, live: live.length, bars: bar, level: MUSIC_LEVEL, fileProbe: probe }; },
+      MUSIC_KEY: MUSIC_KEY,
       isMuted: function () { return muted; },
       toggleMuted: function () { return api.setMuted(!muted); },
       onChange: function (fn) {
@@ -114,6 +354,15 @@
   try { env.localStorage = root && root.localStorage; } catch (e) { /* ignore */ }
   try { env.document = root && root.document; } catch (e) { /* ignore */ }
   try { env.navigator = root && root.navigator; } catch (e) { /* ignore */ }
+  try {
+    if (root && root.document) {
+      // Browser only: timers, fetch and <audio> for the music loop. Node loads stay inert.
+      env.setInterval = root.setInterval.bind(root); env.clearInterval = root.clearInterval.bind(root);
+      env.setTimeout = root.setTimeout.bind(root); env.clearTimeout = root.clearTimeout.bind(root);
+      env.fetch = root.fetch ? root.fetch.bind(root) : null;
+      env.Audio = root.Audio || null;
+    }
+  } catch (e) { /* ignore */ }
   var inst = create(env);
   inst.create = create;
   return inst;
