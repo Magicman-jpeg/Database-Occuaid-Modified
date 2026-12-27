@@ -318,4 +318,14 @@ check('frame interval is 8 FPS', mod.FRAME_MS === 125);
   check('turnaround keys never reuse or rename existing sprite keys', tk.length === 20 && tk.every((k) => /^(aida|bog|doe|mii|pip)_turn_(front|three_quarter|side|back)$/.test(k)));
 }
 
+// Cache-bust version must match across the registry, the loader and the favicon links.
+{
+  const loaderVer = /MASCOT_ART_VERSION = (\d+);/.exec(readFileSync(new URL('../docs/mascots.js', import.meta.url), 'utf8'));
+  const html = readFileSync(new URL('../docs/index.html', import.meta.url), 'utf8');
+  const favVers = [...html.matchAll(/aida_favicon_\d+\.png\?v=(\d+)/g)].map((m) => Number(m[1]));
+  check('cache version: registry, mascots.js and favicon links agree', !!loaderVer && Number(loaderVer[1]) === registryJson.version && favVers.length === 2 && favVers.every((v) => v === registryJson.version));
+  const css = readFileSync(new URL('../docs/style.css', import.meta.url), 'utf8');
+  for (const k of ['doe_error', 'doe_ready', 'doe_rates', 'pip_happy', 'aida_empty']) check(`style.css has a fit rule for ${k}`, css.includes(`art/${k}_`) && css.includes(`art/${k}.webp`) || css.includes(`art/${k}`));
+}
+
 finish();
