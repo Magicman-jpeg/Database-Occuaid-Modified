@@ -1,7 +1,8 @@
 /* Occuaid mascots: registry loader, <img> renderer with inline SVG placeholders, the Bog desktop pet,
  * the occuaid:event bus and the fault boundary logic. Plain script: window.Mascots.
  * Node/CommonJS: module.exports = Mascots, with Mascots.create(env) for tests.
- * Never throws. Artwork is supplied by the owner; until it exists every mascot is an inline SVG placeholder. */
+ * Never throws. Artwork is in-house SVG (tools/build_mascots.mjs); a file that fails to load shows an inline SVG placeholder.
+ * Registry paths are relative (assets/mascots/...) so the site works at a domain root and under a sub-path. */
 (function (root, factory) {
   var api = factory(root);
   if (typeof module === 'object' && module && module.exports) module.exports = api;
@@ -98,8 +99,8 @@
 
     // ---------------------------------------------------------------- registry
     function resolve(src) {
-      // Relative to the document so a sub-path deploy such as /occuaid/ works.
-      return String(src || '').replace(/^\//, '');
+      // Relative to the document so a sub-path deploy such as /Database-Occuaid-Modified/ works. Old absolute paths are made relative.
+      return String(src || '').replace(/^\/+/, '');
     }
     function setRegistry(data) {
       registry = (data && data.mascots) || {};
@@ -119,7 +120,8 @@
     function entry(key) { return registry && registry[key] ? registry[key] : null; }
 
     // ---------------------------------------------------------------- renderer
-    /** Returns an <img>. Tries webp, then png, then an inline SVG placeholder. Animates frames as a ping-pong. */
+    /** Returns an <img>. Shows the registry file (optionally its png fallback), then an inline SVG placeholder.
+     * A missing file is never a fault: it only swaps in the placeholder. Animates frames as a ping-pong. */
     function render(key, opts) {
       opts = opts || {};
       var img = doc.createElement('img');
@@ -133,10 +135,10 @@
       img.setAttribute('decoding', 'async');
       img.src = placeholder;
 
-      var a = { frames: [], idx: 0, stage: 0, timer: null, dead: false };
+      var a = { frames: [], fallback: false, idx: 0, stage: 0, timer: null, dead: false };
       function url(i) {
         var s = a.frames[i] || a.frames[0];
-        return resolve(a.stage === 0 ? s : s.replace(/\.webp$/, '.png'));
+        return resolve(a.stage === 0 ? s : s.replace(/\.[a-z0-9]+$/i, '.png'));
       }
       function show(i) { a.idx = i; img.src = url(i); }
       function stop() { if (a.timer !== null) { clearI(a.timer); a.timer = null; } }
@@ -153,7 +155,7 @@
       };
       img.onerror = function () {
         if (a.dead) return;
-        if (a.stage === 0) { a.stage = 1; show(a.idx); return; }
+        if (a.stage === 0 && a.fallback) { a.stage = 1; show(a.idx); return; }
         a.dead = true; stop();
         img.src = placeholder;
         img.setAttribute('data-placeholder', 'true');
@@ -163,6 +165,7 @@
         var e = entry(key);
         if (!e) { a.dead = true; img.setAttribute('data-placeholder', 'true'); return; }
         a.frames = e.frames && e.frames.length ? e.frames.slice() : [e.src];
+        a.fallback = !!e.png;
         show(0);
         a.sync();
       });
@@ -320,7 +323,7 @@
       return true;
     }
 
-    /** Points the favicon link at the Aida artwork once it is known to load. The inline data: icon stays otherwise. */
+    /** Points the favicon link at the registry's Aida favicon once it is known to load. index.html already links it. */
     function favicon() {
       if (!doc || !doc.querySelector || !env.Image) return;
       var link = doc.querySelector('link[rel="icon"]');
@@ -330,7 +333,7 @@
         if (!e) return;
         var probe = new env.Image();
         probe.onload = function () { link.setAttribute('href', probe.src); };
-        probe.src = resolve(e.png);
+        probe.src = resolve(e.src);
       });
     }
 
@@ -386,5 +389,17 @@
     env.setInterval = root.setInterval.bind(root); env.clearInterval = root.clearInterval.bind(root);
   } catch (e) { /* ignore */ }
   var inst = create(env);
+  // Hydrate [data-mascot] placeholders as soon as the app inserts them, including screens that do not call hydrate().
+  try {
+    var MO = root && root.MutationObserver;
+    if (MO && env.document && env.document.documentElement) {
+      var queued = false;
+      new MO(function () {
+        if (queued) return;
+        queued = true;
+        Promise.resolve().then(function () { queued = false; try { inst.hydrate(env.document.body); } catch (e) { /* ignore */ } });
+      }).observe(env.document.documentElement, { childList: true, subtree: true });
+    }
+  } catch (e) { /* ignore */ }
   return inst;
 });

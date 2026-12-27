@@ -1,445 +1,483 @@
 {
- "version": 1,
+ "version": 2,
  "mascots": {
-  "aida_wordmark": {
-   "src": "/assets/mascots/aida_wordmark.webp",
-   "png": "/assets/mascots/aida_wordmark.png",
-   "tier": 1,
-   "character": "aida"
-  },
-  "aida_favicon": {
-   "src": "/assets/mascots/aida_favicon.webp",
-   "png": "/assets/mascots/aida_favicon.png",
-   "tier": 1,
-   "character": "aida"
-  },
   "aida_available": {
-   "src": "/assets/mascots/aida_available.webp",
-   "png": "/assets/mascots/aida_available.png",
+   "src": "assets/mascots/aida_available.svg",
+   "tier": 1,
+   "character": "aida"
+  },
+  "aida_celebrate": {
+   "src": "assets/mascots/aida_celebrate.svg",
+   "tier": 1,
+   "character": "aida"
+  },
+  "aida_confused": {
+   "src": "assets/mascots/aida_confused.svg",
+   "tier": 1,
+   "character": "aida"
+  },
+  "aida_emblem": {
+   "src": "assets/mascots/aida_emblem.svg",
    "tier": 1,
    "character": "aida"
   },
   "aida_empty_1": {
-   "src": "/assets/mascots/aida_empty_1.webp",
-   "png": "/assets/mascots/aida_empty_1.png",
+   "src": "assets/mascots/aida_empty_1.svg",
    "tier": 1,
    "character": "aida"
   },
   "aida_empty_2": {
-   "src": "/assets/mascots/aida_empty_2.webp",
-   "png": "/assets/mascots/aida_empty_2.png",
+   "src": "assets/mascots/aida_empty_2.svg",
    "tier": 1,
    "character": "aida"
   },
   "aida_empty_3": {
-   "src": "/assets/mascots/aida_empty_3.webp",
-   "png": "/assets/mascots/aida_empty_3.png",
+   "src": "assets/mascots/aida_empty_3.svg",
    "tier": 1,
    "character": "aida"
   },
-  "bog_idle": {
-   "src": "/assets/mascots/bog_idle.webp",
-   "png": "/assets/mascots/bog_idle.png",
-   "tier": 2,
-   "character": "bog",
-   "frames": [
-    "/assets/mascots/bog_idle_1.webp",
-    "/assets/mascots/bog_idle_2.webp",
-    "/assets/mascots/bog_idle_3.webp"
-   ]
+  "aida_error": {
+   "src": "assets/mascots/aida_error.svg",
+   "tier": 1,
+   "character": "aida"
   },
-  "bog_idle_1": {
-   "src": "/assets/mascots/bog_idle_1.webp",
-   "png": "/assets/mascots/bog_idle_1.png",
-   "tier": 2,
-   "character": "bog"
+  "aida_favicon": {
+   "src": "assets/mascots/aida_favicon.svg",
+   "tier": 1,
+   "character": "aida"
   },
-  "bog_idle_2": {
-   "src": "/assets/mascots/bog_idle_2.webp",
-   "png": "/assets/mascots/bog_idle_2.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_idle_3": {
-   "src": "/assets/mascots/bog_idle_3.webp",
-   "png": "/assets/mascots/bog_idle_3.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_wave": {
-   "src": "/assets/mascots/bog_wave.webp",
-   "png": "/assets/mascots/bog_wave.png",
-   "tier": 2,
-   "character": "bog",
-   "frames": [
-    "/assets/mascots/bog_wave_1.webp",
-    "/assets/mascots/bog_wave_2.webp",
-    "/assets/mascots/bog_wave_3.webp"
-   ]
-  },
-  "bog_wave_1": {
-   "src": "/assets/mascots/bog_wave_1.webp",
-   "png": "/assets/mascots/bog_wave_1.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_wave_2": {
-   "src": "/assets/mascots/bog_wave_2.webp",
-   "png": "/assets/mascots/bog_wave_2.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_wave_3": {
-   "src": "/assets/mascots/bog_wave_3.webp",
-   "png": "/assets/mascots/bog_wave_3.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_nap": {
-   "src": "/assets/mascots/bog_nap.webp",
-   "png": "/assets/mascots/bog_nap.png",
-   "tier": 2,
-   "character": "bog",
-   "frames": [
-    "/assets/mascots/bog_nap_1.webp",
-    "/assets/mascots/bog_nap_2.webp",
-    "/assets/mascots/bog_nap_3.webp"
-   ]
-  },
-  "bog_nap_1": {
-   "src": "/assets/mascots/bog_nap_1.webp",
-   "png": "/assets/mascots/bog_nap_1.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_nap_2": {
-   "src": "/assets/mascots/bog_nap_2.webp",
-   "png": "/assets/mascots/bog_nap_2.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_nap_3": {
-   "src": "/assets/mascots/bog_nap_3.webp",
-   "png": "/assets/mascots/bog_nap_3.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_crash": {
-   "src": "/assets/mascots/bog_crash.webp",
-   "png": "/assets/mascots/bog_crash.png",
-   "tier": 2,
-   "character": "bog",
-   "frames": [
-    "/assets/mascots/bog_crash_1.webp",
-    "/assets/mascots/bog_crash_2.webp",
-    "/assets/mascots/bog_crash_3.webp"
-   ]
-  },
-  "bog_crash_1": {
-   "src": "/assets/mascots/bog_crash_1.webp",
-   "png": "/assets/mascots/bog_crash_1.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_crash_2": {
-   "src": "/assets/mascots/bog_crash_2.webp",
-   "png": "/assets/mascots/bog_crash_2.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_crash_3": {
-   "src": "/assets/mascots/bog_crash_3.webp",
-   "png": "/assets/mascots/bog_crash_3.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_error": {
-   "src": "/assets/mascots/bog_error.webp",
-   "png": "/assets/mascots/bog_error.png",
-   "tier": 2,
-   "character": "bog",
-   "frames": [
-    "/assets/mascots/bog_error_1.webp",
-    "/assets/mascots/bog_error_2.webp",
-    "/assets/mascots/bog_error_3.webp"
-   ]
-  },
-  "bog_error_1": {
-   "src": "/assets/mascots/bog_error_1.webp",
-   "png": "/assets/mascots/bog_error_1.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_error_2": {
-   "src": "/assets/mascots/bog_error_2.webp",
-   "png": "/assets/mascots/bog_error_2.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_error_3": {
-   "src": "/assets/mascots/bog_error_3.webp",
-   "png": "/assets/mascots/bog_error_3.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_patched": {
-   "src": "/assets/mascots/bog_patched.webp",
-   "png": "/assets/mascots/bog_patched.png",
-   "tier": 2,
-   "character": "bog",
-   "frames": [
-    "/assets/mascots/bog_patched_1.webp",
-    "/assets/mascots/bog_patched_2.webp",
-    "/assets/mascots/bog_patched_3.webp"
-   ]
-  },
-  "bog_patched_1": {
-   "src": "/assets/mascots/bog_patched_1.webp",
-   "png": "/assets/mascots/bog_patched_1.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_patched_2": {
-   "src": "/assets/mascots/bog_patched_2.webp",
-   "png": "/assets/mascots/bog_patched_2.png",
-   "tier": 2,
-   "character": "bog"
-  },
-  "bog_patched_3": {
-   "src": "/assets/mascots/bog_patched_3.webp",
-   "png": "/assets/mascots/bog_patched_3.png",
-   "tier": 2,
-   "character": "bog"
+  "aida_wordmark": {
+   "src": "assets/mascots/aida_wordmark.svg",
+   "tier": 1,
+   "character": "aida"
   },
   "bog_404": {
-   "src": "/assets/mascots/bog_404.webp",
-   "png": "/assets/mascots/bog_404.png",
+   "src": "assets/mascots/bog_404_1.svg",
    "tier": 2,
    "character": "bog",
    "frames": [
-    "/assets/mascots/bog_404_1.webp",
-    "/assets/mascots/bog_404_2.webp",
-    "/assets/mascots/bog_404_3.webp"
+    "assets/mascots/bog_404_1.svg",
+    "assets/mascots/bog_404_2.svg",
+    "assets/mascots/bog_404_3.svg"
    ]
   },
   "bog_404_1": {
-   "src": "/assets/mascots/bog_404_1.webp",
-   "png": "/assets/mascots/bog_404_1.png",
+   "src": "assets/mascots/bog_404_1.svg",
    "tier": 2,
    "character": "bog"
   },
   "bog_404_2": {
-   "src": "/assets/mascots/bog_404_2.webp",
-   "png": "/assets/mascots/bog_404_2.png",
+   "src": "assets/mascots/bog_404_2.svg",
    "tier": 2,
    "character": "bog"
   },
   "bog_404_3": {
-   "src": "/assets/mascots/bog_404_3.webp",
-   "png": "/assets/mascots/bog_404_3.png",
+   "src": "assets/mascots/bog_404_3.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_chill": {
+   "src": "assets/mascots/bog_chill.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_crash": {
+   "src": "assets/mascots/bog_crash_1.svg",
+   "tier": 2,
+   "character": "bog",
+   "frames": [
+    "assets/mascots/bog_crash_1.svg",
+    "assets/mascots/bog_crash_2.svg",
+    "assets/mascots/bog_crash_3.svg"
+   ]
+  },
+  "bog_crash_1": {
+   "src": "assets/mascots/bog_crash_1.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_crash_2": {
+   "src": "assets/mascots/bog_crash_2.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_crash_3": {
+   "src": "assets/mascots/bog_crash_3.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_dangle": {
+   "src": "assets/mascots/bog_dangle.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_error": {
+   "src": "assets/mascots/bog_error_1.svg",
+   "tier": 2,
+   "character": "bog",
+   "frames": [
+    "assets/mascots/bog_error_1.svg",
+    "assets/mascots/bog_error_2.svg",
+    "assets/mascots/bog_error_3.svg"
+   ]
+  },
+  "bog_error_1": {
+   "src": "assets/mascots/bog_error_1.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_error_2": {
+   "src": "assets/mascots/bog_error_2.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_error_3": {
+   "src": "assets/mascots/bog_error_3.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_idle": {
+   "src": "assets/mascots/bog_idle_1.svg",
+   "tier": 2,
+   "character": "bog",
+   "frames": [
+    "assets/mascots/bog_idle_1.svg",
+    "assets/mascots/bog_idle_2.svg",
+    "assets/mascots/bog_idle_3.svg"
+   ]
+  },
+  "bog_idle_1": {
+   "src": "assets/mascots/bog_idle_1.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_idle_2": {
+   "src": "assets/mascots/bog_idle_2.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_idle_3": {
+   "src": "assets/mascots/bog_idle_3.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_nap": {
+   "src": "assets/mascots/bog_nap_1.svg",
+   "tier": 2,
+   "character": "bog",
+   "frames": [
+    "assets/mascots/bog_nap_1.svg",
+    "assets/mascots/bog_nap_2.svg",
+    "assets/mascots/bog_nap_3.svg"
+   ]
+  },
+  "bog_nap_1": {
+   "src": "assets/mascots/bog_nap_1.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_nap_2": {
+   "src": "assets/mascots/bog_nap_2.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_nap_3": {
+   "src": "assets/mascots/bog_nap_3.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_patched": {
+   "src": "assets/mascots/bog_patched_1.svg",
+   "tier": 2,
+   "character": "bog",
+   "frames": [
+    "assets/mascots/bog_patched_1.svg",
+    "assets/mascots/bog_patched_2.svg",
+    "assets/mascots/bog_patched_3.svg"
+   ]
+  },
+  "bog_patched_1": {
+   "src": "assets/mascots/bog_patched_1.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_patched_2": {
+   "src": "assets/mascots/bog_patched_2.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_patched_3": {
+   "src": "assets/mascots/bog_patched_3.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_peek": {
+   "src": "assets/mascots/bog_peek.svg",
    "tier": 2,
    "character": "bog"
   },
   "bog_resolved": {
-   "src": "/assets/mascots/bog_resolved.webp",
-   "png": "/assets/mascots/bog_resolved.png",
+   "src": "assets/mascots/bog_resolved_1.svg",
    "tier": 2,
    "character": "bog",
    "frames": [
-    "/assets/mascots/bog_resolved_1.webp",
-    "/assets/mascots/bog_resolved_2.webp",
-    "/assets/mascots/bog_resolved_3.webp"
+    "assets/mascots/bog_resolved_1.svg",
+    "assets/mascots/bog_resolved_2.svg",
+    "assets/mascots/bog_resolved_3.svg"
    ]
   },
   "bog_resolved_1": {
-   "src": "/assets/mascots/bog_resolved_1.webp",
-   "png": "/assets/mascots/bog_resolved_1.png",
+   "src": "assets/mascots/bog_resolved_1.svg",
    "tier": 2,
    "character": "bog"
   },
   "bog_resolved_2": {
-   "src": "/assets/mascots/bog_resolved_2.webp",
-   "png": "/assets/mascots/bog_resolved_2.png",
+   "src": "assets/mascots/bog_resolved_2.svg",
    "tier": 2,
    "character": "bog"
   },
   "bog_resolved_3": {
-   "src": "/assets/mascots/bog_resolved_3.webp",
-   "png": "/assets/mascots/bog_resolved_3.png",
+   "src": "assets/mascots/bog_resolved_3.svg",
    "tier": 2,
    "character": "bog"
   },
+  "bog_walk": {
+   "src": "assets/mascots/bog_walk_1.svg",
+   "tier": 2,
+   "character": "bog",
+   "frames": [
+    "assets/mascots/bog_walk_1.svg",
+    "assets/mascots/bog_walk_2.svg",
+    "assets/mascots/bog_walk_3.svg"
+   ]
+  },
+  "bog_walk_1": {
+   "src": "assets/mascots/bog_walk_1.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_walk_2": {
+   "src": "assets/mascots/bog_walk_2.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_walk_3": {
+   "src": "assets/mascots/bog_walk_3.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_wave": {
+   "src": "assets/mascots/bog_wave_1.svg",
+   "tier": 2,
+   "character": "bog",
+   "frames": [
+    "assets/mascots/bog_wave_1.svg",
+    "assets/mascots/bog_wave_2.svg",
+    "assets/mascots/bog_wave_3.svg"
+   ]
+  },
+  "bog_wave_1": {
+   "src": "assets/mascots/bog_wave_1.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_wave_2": {
+   "src": "assets/mascots/bog_wave_2.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "bog_wave_3": {
+   "src": "assets/mascots/bog_wave_3.svg",
+   "tier": 2,
+   "character": "bog"
+  },
+  "doe_celebrate": {
+   "src": "assets/mascots/doe_celebrate.svg",
+   "tier": 2,
+   "character": "doe"
+  },
+  "doe_confused": {
+   "src": "assets/mascots/doe_confused.svg",
+   "tier": 2,
+   "character": "doe"
+  },
   "doe_idle": {
-   "src": "/assets/mascots/doe_idle.webp",
-   "png": "/assets/mascots/doe_idle.png",
+   "src": "assets/mascots/doe_idle_1.svg",
    "tier": 2,
    "character": "doe",
    "frames": [
-    "/assets/mascots/doe_idle_1.webp",
-    "/assets/mascots/doe_idle_2.webp",
-    "/assets/mascots/doe_idle_3.webp"
+    "assets/mascots/doe_idle_1.svg",
+    "assets/mascots/doe_idle_2.svg",
+    "assets/mascots/doe_idle_3.svg"
    ]
   },
   "doe_idle_1": {
-   "src": "/assets/mascots/doe_idle_1.webp",
-   "png": "/assets/mascots/doe_idle_1.png",
+   "src": "assets/mascots/doe_idle_1.svg",
    "tier": 2,
    "character": "doe"
   },
   "doe_idle_2": {
-   "src": "/assets/mascots/doe_idle_2.webp",
-   "png": "/assets/mascots/doe_idle_2.png",
+   "src": "assets/mascots/doe_idle_2.svg",
    "tier": 2,
    "character": "doe"
   },
   "doe_idle_3": {
-   "src": "/assets/mascots/doe_idle_3.webp",
-   "png": "/assets/mascots/doe_idle_3.png",
+   "src": "assets/mascots/doe_idle_3.svg",
    "tier": 2,
    "character": "doe"
   },
   "doe_wave": {
-   "src": "/assets/mascots/doe_wave.webp",
-   "png": "/assets/mascots/doe_wave.png",
+   "src": "assets/mascots/doe_wave_1.svg",
    "tier": 2,
    "character": "doe",
    "frames": [
-    "/assets/mascots/doe_wave_1.webp",
-    "/assets/mascots/doe_wave_2.webp",
-    "/assets/mascots/doe_wave_3.webp"
+    "assets/mascots/doe_wave_1.svg",
+    "assets/mascots/doe_wave_2.svg",
+    "assets/mascots/doe_wave_3.svg"
    ]
   },
   "doe_wave_1": {
-   "src": "/assets/mascots/doe_wave_1.webp",
-   "png": "/assets/mascots/doe_wave_1.png",
+   "src": "assets/mascots/doe_wave_1.svg",
    "tier": 2,
    "character": "doe"
   },
   "doe_wave_2": {
-   "src": "/assets/mascots/doe_wave_2.webp",
-   "png": "/assets/mascots/doe_wave_2.png",
+   "src": "assets/mascots/doe_wave_2.svg",
    "tier": 2,
    "character": "doe"
   },
   "doe_wave_3": {
-   "src": "/assets/mascots/doe_wave_3.webp",
-   "png": "/assets/mascots/doe_wave_3.png",
+   "src": "assets/mascots/doe_wave_3.svg",
    "tier": 2,
    "character": "doe"
   },
+  "mii_celebrate": {
+   "src": "assets/mascots/mii_celebrate.svg",
+   "tier": 2,
+   "character": "mii"
+  },
+  "mii_confused": {
+   "src": "assets/mascots/mii_confused.svg",
+   "tier": 2,
+   "character": "mii"
+  },
   "mii_idle": {
-   "src": "/assets/mascots/mii_idle.webp",
-   "png": "/assets/mascots/mii_idle.png",
+   "src": "assets/mascots/mii_idle_1.svg",
    "tier": 2,
    "character": "mii",
    "frames": [
-    "/assets/mascots/mii_idle_1.webp",
-    "/assets/mascots/mii_idle_2.webp",
-    "/assets/mascots/mii_idle_3.webp"
+    "assets/mascots/mii_idle_1.svg",
+    "assets/mascots/mii_idle_2.svg",
+    "assets/mascots/mii_idle_3.svg"
    ]
   },
   "mii_idle_1": {
-   "src": "/assets/mascots/mii_idle_1.webp",
-   "png": "/assets/mascots/mii_idle_1.png",
+   "src": "assets/mascots/mii_idle_1.svg",
    "tier": 2,
    "character": "mii"
   },
   "mii_idle_2": {
-   "src": "/assets/mascots/mii_idle_2.webp",
-   "png": "/assets/mascots/mii_idle_2.png",
+   "src": "assets/mascots/mii_idle_2.svg",
    "tier": 2,
    "character": "mii"
   },
   "mii_idle_3": {
-   "src": "/assets/mascots/mii_idle_3.webp",
-   "png": "/assets/mascots/mii_idle_3.png",
+   "src": "assets/mascots/mii_idle_3.svg",
    "tier": 2,
    "character": "mii"
   },
   "mii_wave": {
-   "src": "/assets/mascots/mii_wave.webp",
-   "png": "/assets/mascots/mii_wave.png",
+   "src": "assets/mascots/mii_wave_1.svg",
    "tier": 2,
    "character": "mii",
    "frames": [
-    "/assets/mascots/mii_wave_1.webp",
-    "/assets/mascots/mii_wave_2.webp",
-    "/assets/mascots/mii_wave_3.webp"
+    "assets/mascots/mii_wave_1.svg",
+    "assets/mascots/mii_wave_2.svg",
+    "assets/mascots/mii_wave_3.svg"
    ]
   },
   "mii_wave_1": {
-   "src": "/assets/mascots/mii_wave_1.webp",
-   "png": "/assets/mascots/mii_wave_1.png",
+   "src": "assets/mascots/mii_wave_1.svg",
    "tier": 2,
    "character": "mii"
   },
   "mii_wave_2": {
-   "src": "/assets/mascots/mii_wave_2.webp",
-   "png": "/assets/mascots/mii_wave_2.png",
+   "src": "assets/mascots/mii_wave_2.svg",
    "tier": 2,
    "character": "mii"
   },
   "mii_wave_3": {
-   "src": "/assets/mascots/mii_wave_3.webp",
-   "png": "/assets/mascots/mii_wave_3.png",
+   "src": "assets/mascots/mii_wave_3.svg",
    "tier": 2,
    "character": "mii"
   },
+  "pip_celebrate": {
+   "src": "assets/mascots/pip_celebrate.svg",
+   "tier": 2,
+   "character": "pip"
+  },
+  "pip_confused": {
+   "src": "assets/mascots/pip_confused.svg",
+   "tier": 2,
+   "character": "pip"
+  },
+  "pip_error": {
+   "src": "assets/mascots/pip_error.svg",
+   "tier": 2,
+   "character": "pip"
+  },
   "pip_idle": {
-   "src": "/assets/mascots/pip_idle.webp",
-   "png": "/assets/mascots/pip_idle.png",
+   "src": "assets/mascots/pip_idle_1.svg",
    "tier": 2,
    "character": "pip",
    "frames": [
-    "/assets/mascots/pip_idle_1.webp",
-    "/assets/mascots/pip_idle_2.webp",
-    "/assets/mascots/pip_idle_3.webp"
+    "assets/mascots/pip_idle_1.svg",
+    "assets/mascots/pip_idle_2.svg",
+    "assets/mascots/pip_idle_3.svg"
    ]
   },
   "pip_idle_1": {
-   "src": "/assets/mascots/pip_idle_1.webp",
-   "png": "/assets/mascots/pip_idle_1.png",
+   "src": "assets/mascots/pip_idle_1.svg",
    "tier": 2,
    "character": "pip"
   },
   "pip_idle_2": {
-   "src": "/assets/mascots/pip_idle_2.webp",
-   "png": "/assets/mascots/pip_idle_2.png",
+   "src": "assets/mascots/pip_idle_2.svg",
    "tier": 2,
    "character": "pip"
   },
   "pip_idle_3": {
-   "src": "/assets/mascots/pip_idle_3.webp",
-   "png": "/assets/mascots/pip_idle_3.png",
+   "src": "assets/mascots/pip_idle_3.svg",
+   "tier": 2,
+   "character": "pip"
+  },
+  "pip_inspect": {
+   "src": "assets/mascots/pip_inspect.svg",
    "tier": 2,
    "character": "pip"
   },
   "pip_wave": {
-   "src": "/assets/mascots/pip_wave.webp",
-   "png": "/assets/mascots/pip_wave.png",
+   "src": "assets/mascots/pip_wave_1.svg",
    "tier": 2,
    "character": "pip",
    "frames": [
-    "/assets/mascots/pip_wave_1.webp",
-    "/assets/mascots/pip_wave_2.webp",
-    "/assets/mascots/pip_wave_3.webp"
+    "assets/mascots/pip_wave_1.svg",
+    "assets/mascots/pip_wave_2.svg",
+    "assets/mascots/pip_wave_3.svg"
    ]
   },
   "pip_wave_1": {
-   "src": "/assets/mascots/pip_wave_1.webp",
-   "png": "/assets/mascots/pip_wave_1.png",
+   "src": "assets/mascots/pip_wave_1.svg",
    "tier": 2,
    "character": "pip"
   },
   "pip_wave_2": {
-   "src": "/assets/mascots/pip_wave_2.webp",
-   "png": "/assets/mascots/pip_wave_2.png",
+   "src": "assets/mascots/pip_wave_2.svg",
    "tier": 2,
    "character": "pip"
   },
   "pip_wave_3": {
-   "src": "/assets/mascots/pip_wave_3.webp",
-   "png": "/assets/mascots/pip_wave_3.png",
+   "src": "assets/mascots/pip_wave_3.svg",
    "tier": 2,
    "character": "pip"
   }

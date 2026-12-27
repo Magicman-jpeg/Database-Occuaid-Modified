@@ -1,6 +1,6 @@
 // Mascot system unit test with a stub DOM, storage and fake timers. Run: node tests/mascot.test.mjs
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
 import { check, finish } from './helpers.mjs';
 const require = createRequire(import.meta.url);
 const mod = require('../docs/mascots.js');
@@ -74,12 +74,18 @@ function make(over = {}) {
 // ---- registry
 const entries = Object.entries(registryJson.mascots);
 check('registry has at least 50 entries', entries.length >= 50, String(entries.length));
-check('every src starts with /assets/mascots/ and ends .webp', entries.every(([, e]) => e.src.startsWith('/assets/mascots/') && e.src.endsWith('.webp')));
-check('every png fallback is a /assets/mascots/ .png', entries.every(([, e]) => e.png.startsWith('/assets/mascots/') && e.png.endsWith('.png')));
-check('every frame is a /assets/mascots/ .webp', entries.every(([, e]) => !e.frames || (e.frames.length === 3 && e.frames.every((f) => f.startsWith('/assets/mascots/') && f.endsWith('.webp')))));
+check('every src is a relative assets/mascots/ .svg', entries.every(([, e]) => e.src.startsWith('assets/mascots/') && e.src.endsWith('.svg')));
+check('every frame is a relative assets/mascots/ .svg', entries.every(([, e]) => !e.frames || (e.frames.length === 3 && e.frames.every((f) => f.startsWith('assets/mascots/') && f.endsWith('.svg')))));
+const files = [...new Set(entries.flatMap(([, e]) => [e.src, ...(e.frames || [])]))];
+const missing = files.filter((f) => !existsSync(new URL('../docs/' + f, import.meta.url)));
+check('every registry file exists in docs/', missing.length === 0, missing.join(', '));
+check('every mascot SVG is under 15 KB', files.every((f) => !existsSync(new URL('../docs/' + f, import.meta.url)) || statSync(new URL('../docs/' + f, import.meta.url)).size < 15000));
+const frameSets = entries.filter(([, e]) => e.frames).map(([, e]) => e.frames.map((f) => readFileSync(new URL('../docs/' + f, import.meta.url), 'utf8')));
+check('the 3 frames of every animation are different drawings', frameSets.every((fr) => new Set(fr).size === 3));
 check('every entry names a character and tier', entries.every(([, e]) => e.character && (e.tier === 1 || e.tier === 2)));
 const chars = new Set(entries.map(([, e]) => e.character));
 check('all five characters are present', ['aida', 'bog', 'doe', 'mii', 'pip'].every((c) => chars.has(c)));
+for (const k of ['aida_wordmark', 'aida_favicon', 'aida_available', 'aida_empty_1', 'aida_empty_2', 'aida_empty_3', 'doe_idle', 'doe_wave', 'mii_idle', 'mii_wave', 'pip_idle', 'pip_wave']) check(`registry keeps key ${k}`, !!registryJson.mascots[k]);
 check('Bog has all eight states with 3 frames', ['idle', 'wave', 'nap', 'crash', 'error', 'patched', '404', 'resolved'].every((s) => (registryJson.mascots['bog_' + s] || {}).frames?.length === 3));
 
 // ---- ping-pong and reduced motion
@@ -91,7 +97,7 @@ check('frame interval is 8 FPS', mod.FRAME_MS === 125);
   await m.load(); await Promise.resolve();
   const seen = [img.src];
   for (let i = 0; i < 4; i++) { timers.tickIntervals(1); seen.push(img.src); }
-  check('animates the ping-pong frames in order', JSON.stringify(seen.map((s) => s.match(/_(\d)\.webp/)?.[1])) === '["1","2","3","2","1"]', JSON.stringify(seen));
+  check('animates the ping-pong frames in order', JSON.stringify(seen.map((s) => s.match(/_(\d)\.svg/)?.[1])) === '["1","2","3","2","1"]', JSON.stringify(seen));
   check('resolves paths relative to the document (no leading slash)', !img.src.startsWith('/') && img.src.startsWith('assets/mascots/'));
   check('informative mascot has alt and is not aria-hidden', img.getAttribute('alt') === 'Bog' && img.getAttribute('aria-hidden') === null);
   check('mascot has bob and tilt classes', /mascot--bob/.test(img.className) && /mascot--tilt/.test(img.className));
@@ -103,20 +109,30 @@ check('frame interval is 8 FPS', mod.FRAME_MS === 125);
   const { m, timers } = make({ mq });
   const img = m.render('bog_idle', { alt: 'Bog' });
   await m.load(); await Promise.resolve();
-  check('reduced motion shows frame 0 and starts no timer', /bog_idle_1\.webp$/.test(img.src) && timers.intervals.length === 0);
+  check('reduced motion shows frame 0 and starts no timer', /bog_idle_1\.svg$/.test(img.src) && timers.intervals.length === 0);
   mq.set(false);
   check('leaving reduced motion starts the animation', timers.intervals.length === 1);
   mq.set(true);
-  check('entering reduced motion stops the animation and returns to frame 0', timers.intervals.length === 0 && /bog_idle_1\.webp$/.test(img.src));
+  check('entering reduced motion stops the animation and returns to frame 0', timers.intervals.length === 0 && /bog_idle_1\.svg$/.test(img.src));
 }
 {
   const { m } = make();
+  const events = [];
+  m.on((e) => events.push(e.name));
   const img = m.render('doe_idle', { alt: 'Doe' });
   await m.load(); await Promise.resolve();
+  check('renders the registry SVG', /^assets\/mascots\/doe_idle_1\.svg$/.test(img.src), img.src);
   img.onerror();
-  check('missing webp falls back to png', /doe_idle_1\.png$/.test(img.src), img.src);
-  img.onerror();
-  check('missing png falls back to the inline SVG placeholder', img.src.startsWith('data:image/svg+xml') && img.getAttribute('data-placeholder') === 'true');
+  check('a missing SVG falls back to the inline SVG placeholder', img.src.startsWith('data:image/svg+xml') && img.getAttribute('data-placeholder') === 'true');
+  check('a missing asset never reports a fault', events.length === 0 && m.fault.current() === null);
+  const legacy = make({ fetch: async () => ({ ok: true, json: async () => ({ mascots: { pip_idle: { src: '/assets/mascots/pip_idle.webp', png: '/assets/mascots/pip_idle.png', character: 'pip', tier: 2 } } }) }) });
+  const li = legacy.m.render('pip_idle');
+  await legacy.m.load(); await Promise.resolve();
+  check('legacy absolute paths are made relative', li.src === 'assets/mascots/pip_idle.webp', li.src);
+  li.onerror();
+  check('an entry with a png key tries the png before the placeholder', li.src === 'assets/mascots/pip_idle.png', li.src);
+  li.onerror();
+  check('then the placeholder', li.src.startsWith('data:image/svg+xml'));
   const none = make({ fetch: async () => { throw new Error('offline'); } });
   const ph = none.m.render('aida_empty_1');
   await none.m.load(); await Promise.resolve();
