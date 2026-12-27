@@ -34,13 +34,20 @@ space at the bottom and about 12 px on each side, so the visible figure sits on 
 
 ### Cutting rules
 
-1. Crop the panel from the source. Cut the bottom caption (default `bottomTrimPct` about 14% of the panel) and inset each
-   cell by about 2.5% (`inset`) before measuring, so frames, captions and neighbors do not enter the bounding box.
-2. Flood-fill from the crop border to remove near-white and light-gray background (tolerance about 28). Fill that is
-   enclosed by the outline stays.
-3. Keep the largest 8-connected island (with `dilate` where a row sets it; none do), then scale and place it per the spec.
-4. Any panel that needs a different caption trim or inset overrides `bottomTrimPct` or `inset` in its row of the `ART`
-   table in the build script.
+Two kinds of source exist.
+
+**New cropped PNGs** (most poses): one pose per file, an opaque white panel. Their ART rows use `rect [0,0,2000,2000]`,
+`inset: 0` and `bottomTrimPct: 0`, so the whole file is used. Cards, borders, captions, badges, window bars and floor
+shadows are removed before the island step: the row option `card: N` finds the card bounding box, whitens N px inside it,
+and whitens the caption strip below its top rule; `erase` rects (2000 px coordinates) remove stray lines (`bog_walk` ground
+line). Then the near-white background is flood-filled from the border (tolerance about 28; fill enclosed by the outline stays).
+The user's own crop may cut a figure flat at the torso (the Doe cards); that is accepted.
+
+**Old sheet and GIF sources** (kept keys, see the table): crop the panel, cut the bottom caption (`bottomTrimPct` about
+14%), inset each cell by about 2.5% (`inset`), then flood-fill as above.
+
+In both cases the largest 8-connected island is kept (with `dilate` where a row sets it; none do), then scaled and placed
+per the spec. A row overrides `bottomTrimPct`, `inset`, `card` or `erase` in the `ART` table of the build script.
 
 ### Parts dropped by the largest-island rule
 
@@ -63,9 +70,12 @@ box of the earlier tight crops, so they are not generated from the art alone. If
 that pose's rule. `tests/sprites.test.mjs` recomputes from the decoded sprite where the figure falls in its box and fails
 when a rule no longer fits (not centered, feet off the box bottom, head off the box top, or a missing rule).
 
-Cache: the WebP URLs keep their names. Vercel serves static files with `max-age=0, must-revalidate`, so browsers
-revalidate the art on each load and do not pair the new CSS with an old cached crop. The registry paths are checked by
-`tools/check_mascots.mjs` and `tests/mascot.test.mjs`, so no cache-bust query was added.
+Cache: the WebP files keep their names on disk. The loader appends `?v=<version>` to every URL under
+`assets/mascots/art/` (the registry's `version`, now 3) and fetches the registry as `mascotRegistry.json?v=3`, so a
+browser or CDN copy of old art or an old registry is not reused. SVG fallbacks and registries without a `version` get no
+query. To ship new art, bump the version in three places together: `reg.version` in `tools/build_mascot_art.mjs` (the
+script rewrites the registry and keeps the number), `MASCOT_ART_VERSION` in `docs/mascots.js`, and the `?v=` on the two
+favicon links in `docs/index.html`. Bump the `?v=` on the css and js links in `docs/index.html` too. Then rebuild.
 
 ## Rebuilding
 
@@ -98,10 +108,10 @@ and keeps the emblem.
 
 `mascotRegistry.json` has a top-level `aliases` object that maps spec names to real registry keys. `Mascots.entry(key)`
 resolves one hop (an alias of an alias is not followed), and `render` and `hydrate` go through `entry()`, so
-`data-mascot="doe_form_check"` shows `doe_confused`. A real key always wins over an alias of the same name. Spec names
+`data-mascot="doe_form_check"` shows `doe_error`. A real key always wins over an alias of the same name. Spec names
 that are already real keys (`aida_available`, `bog_error`, `bog_patched`, `bog_resolved`, `bog_peek`, `bog_chill`,
-`bog_walk`, `bog_nap`, `bog_dangle`, `bog_crash`) are not listed. There is no plain `aida_empty` key, so `aida_empty_bed`
-points at `aida_empty_1`. Helpers: `Mascots.aliases()` (a copy), `Mascots.keys()`, `Mascots.character(key)`.
+`bog_walk`, `bog_nap`, `bog_dangle`, `bog_crash`) are not listed. `aida_empty_bed` points at `aida_empty_1`. V8.2 retargeted `doe_form_check`, `doe_missing_field`, `doe_intake` and `pip_sanitized` to the new
+`doe_error`, `doe_ready` and `pip_happy` keys, and added `doe_room_rates` and `doe_reviewing` (both to `doe_rates`). Helpers: `Mascots.aliases()` (a copy), `Mascots.keys()`, `Mascots.character(key)`.
 `tests/mascot.test.mjs` checks that every target exists in the registry and on disk and that no alias chains.
 
 | Alias | Target |
@@ -118,9 +128,11 @@ points at `aida_empty_1`. Helpers: `Mascots.aliases()` (a copy), `Mascots.keys()
 | `doe_admitted` | `doe_celebrate` |
 | `doe_bed_assigned` | `doe_wave` |
 | `doe_escort` | `doe_wave` |
-| `doe_form_check` | `doe_confused` |
-| `doe_intake` | `doe_idle` |
-| `doe_missing_field` | `doe_confused` |
+| `doe_reviewing` | `doe_rates` |
+| `doe_room_rates` | `doe_rates` |
+| `doe_form_check` | `doe_error` |
+| `doe_intake` | `doe_ready` |
+| `doe_missing_field` | `doe_error` |
 | `mii_floorplan` | `mii_wave` |
 | `mii_overview` | `mii_idle` |
 | `mii_rerouting` | `mii_confused` |
@@ -130,7 +142,7 @@ points at `aida_empty_1`. Helpers: `Mascots.aliases()` (a copy), `Mascots.keys()
 | `pip_checklist` | `pip_inspect` |
 | `pip_maintenance` | `pip_error` |
 | `pip_ready` | `pip_wave` |
-| `pip_sanitized` | `pip_wave` |
+| `pip_sanitized` | `pip_happy` |
 | `pip_sensor_check` | `pip_confused` |
 | `pip_turnover_done` | `pip_celebrate` |
 
@@ -140,13 +152,13 @@ Key pattern: `<char>_turn_front`, `<char>_turn_three_quarter`, `<char>_turn_side
 registered only if the character's sheet really has that panel. All five sheets (Aida, Bog, Doe, Mii, Pip) have all four
 panels, so there are 20 turnaround sprites and no character is missing a view.
 
-| Character | Sheet | Views |
+| Character | Source | Views |
 |---|---|---|
-| Aida | Aida character sheet.jpeg | front, three_quarter, side, back |
-| Bog | Bog character sheet.jpeg | front, three_quarter, side, back |
-| Doe | Doe Character sheet.jpeg | front, three_quarter, side, back |
+| Aida | Aida Front View, 3-4 Profile, Back view PNGs; side from Aida character sheet.jpeg | front, three_quarter, side, back |
+| Bog | Bog Front view, 3-4 View, Side Profile, Back View PNGs | front, three_quarter, side, back |
+| Doe | Doe Front View, 3-4 View, Side Profile, Back View PNGs | front, three_quarter, side, back |
 | Mii | Mii character sheet.jpeg | front, three_quarter, side, back |
-| Pip | Pip character sheet.jpeg | front, three_quarter, side, back |
+| Pip | Pip Front View, 3-4 View, Side Profile, Back View PNGs | front, three_quarter, side, back |
 
 They follow the V7.1 sprite spec (256x256, ground anchor Y=236, one island) and each has an SVG fallback (`aida_available.svg`
 for Aida, the `<char>_idle_1.svg` for the others). They are gallery art: no `.mascot` rule in `style.css` exists for them, so
@@ -181,42 +193,49 @@ Bog's stroll, `<char>_idle` for everyone else) and keeps one `#pet-root` on `doc
 
 | Registry keys | Source file and panel |
 |---|---|
-| `aida_idle`, `aida_idle_1`..`_3` | Aida idle.gif, frames 0/10/20 (the "01 - AIDA" caption below is cut off) |
-| `aida_available` | Aida character sheet, panel 01 HAPPY / AVAILABLE (AVAILABLE pill removed) |
-| `aida_confused` | Aida character sheet, panel 02 CONFUSED / OVERWORKED |
-| `aida_error` | Aida character sheet, panel 03 ERROR STATE / SYSTEM DOWN |
-| `aida_celebrate` | Aida character sheet, panel 04 CELEBRATING / SHIFT DONE |
-| `aida_emblem` | Aida character sheet, panel 05 HOLDING HOSPITAL CROSS |
-| `aida_empty_1`, `aida_empty_2`, `aida_empty_3` | Ada on a clinic bed idle.jpeg, Aida and the bed (card border and backdrop removed) |
-| `aida_wordmark` | Aida.png, full figure (sits beside the HTML emblem and "occuaid" text, as in Aida with logo.jpg) |
-| `aida_favicon` | Aida.png, head |
-| `<char>_turn_front`, `_turn_three_quarter`, `_turn_side`, `_turn_back` | Each character sheet's turnaround panels (see Turnaround sprites) |
-| `bog_idle`, `bog_idle_1`..`_3` | Bog.gif, frames 0/5/15 (eyes open) |
-| `bog_wave`, `bog_wave_1`..`_3` | Bog expression sample sheet, 01 HAPPY / AVAILABLE (waving; AVAILABLE pill removed) |
-| `bog_resolved`, `bog_resolved_1`..`_3` | Bog expression sample sheet, 04 CELEBRATING / RESOLVED |
-| `bog_error`, `bog_error_1`..`_3` | Bog character sheet, panel 01 ERROR / SYSTEM DOWN |
-| `bog_404`, `bog_404_1`..`_3` | Bog character sheet, panel 02 DEBUGGING / INSPECTING |
-| `bog_crash`, `bog_crash_1`..`_3` | Bog character sheet, panel 03 STARTLED / SUDDEN CRASH |
-| `bog_peek` | Bog character sheet, panel 04 EASTER EGG / PEEKING (inside the window mock) |
-| `bog_chill` | Bog character sheet, panel 05 EASTER EGG / CHILLING |
-| `bog_patched`, `bog_patched_1`..`_3` | Bog character sheet, panel 06 FIXED / PATCHED (PATCHED badge kept) |
-| `bog_walk`, `bog_walk_1`..`_3` | Bog character sheet, panel 07 DESKTOP PET / WALKING (ground line removed) |
-| `bog_nap`, `bog_nap_1`..`_3` | Bog character sheet, panel 08 DESKTOP PET / NAPPING (on the window title bar) |
-| `bog_dangle` | Bog character sheet, panel 09 DESKTOP PET / DANGLING (inside the window mock) |
-| `doe_idle`, `doe_idle_1`..`_3` | Doe.gif, frames 0/10/20 |
-| `doe_wave`, `doe_wave_1`..`_3` | Doe character sheet, panel 02 HAPPY / CONFIRMED (thumbs up) |
-| `doe_confused` | Doe character sheet, panel 03 CONFUSED / TRIAGE CHECK |
-| `doe_celebrate` | Doe character sheet, panel 05 CELEBRATING / ADMITTED |
-| `mii_idle`, `mii_idle_1`..`_3` | Mii idle.gif, frames 0/10/20 |
-| `mii_wave`, `mii_wave_1`..`_3` | Mii character sheet, 01 READY / FLOOR PLAN (raised flipper) |
-| `mii_confused` | Mii character sheet, 06 CHECKING / WARD TABLET (puzzled) |
-| `mii_celebrate` | Mii character sheet, 05 CELEBRATING / ALL CLEAR |
-| `pip_idle`, `pip_idle_1`..`_3` | Pip Idle.gif, frames 0/10/20 (eyes open) |
-| `pip_wave`, `pip_wave_1`..`_3` | Pip character sheet, READY / ROOM PREP (wrench raised) |
-| `pip_confused` | Pip character sheet, CONFUSED / SENSOR CHECK |
-| `pip_error` | Pip character sheet, ERROR STATE / MAINTENANCE |
-| `pip_celebrate` | Pip character sheet, CELEBRATING / TURNOVER DONE (floor shadow left out) |
-| `pip_inspect` | Pip character sheet, INSPECTING / CHECKLIST |
+| `aida_idle`, `aida_idle_1`..`_3` | Aida idle.gif, frames 0/10/20 (kept old, GIF) |
+| `aida_available` | Aida Happy Available.png |
+| `aida_confused` | Aida Confused Overworked.png |
+| `aida_error` | Aida Error State.png |
+| `aida_celebrate` | Aida Celebrating Shift Done.png |
+| `aida_emblem` | Aida Holding Hospital Cross.png |
+| `aida_empty`, `aida_empty_1`..`_3` | Aida Empty State.png |
+| `aida_wordmark` | Aida Front View.png |
+| `aida_favicon` | Aida.png, head (unchanged) |
+| `aida_turn_front`, `_three_quarter`, `_back` | Aida Front View.png, Aida 3-4 Profile.png, Aida Back view.png |
+| `aida_turn_side` | Kept old: Aida character sheet.jpeg crop (no side PNG exists) |
+| `bog_idle`, `bog_idle_1`..`_3` | Bog.gif, frames 0/5/15 (kept old, GIF) |
+| `bog_wave`, `bog_wave_1`..`_3` | Kept old: Bog expression sample sheet, 01 HAPPY / AVAILABLE. Bog Front view.png holds a book and does not wave |
+| `bog_resolved`, `bog_resolved_1`..`_3` | Kept old: Bog expression sample sheet, 04 CELEBRATING / RESOLVED |
+| `bog_error`, `bog_error_1`..`_3` | Bog Error System Down.png |
+| `bog_404`, `bog_404_1`..`_3` | Bog Debugging Inspecting.png |
+| `bog_crash`, `bog_crash_1`..`_3` | Bog Startled Sudden Crash.png |
+| `bog_patched`, `bog_patched_1`..`_3` | Bog Fixed Patched.png |
+| `bog_walk`, `bog_walk_1`..`_3` | Bog Desktop pet Walking.png (ground line erased) |
+| `bog_peek` | Kept old: Bog character sheet, panel 04 EASTER EGG / PEEKING. The new PNG keeps an opaque white window panel that shows as a white box on gray and dark backgrounds |
+| `bog_nap`, `bog_nap_1`..`_3` | Kept old: Bog character sheet, panel 08 DESKTOP PET / NAPPING (same white panel reason) |
+| `bog_dangle` | Kept old: Bog character sheet, panel 09 DESKTOP PET / DANGLING (same white panel reason) |
+| `bog_chill` | Kept old: Bog character sheet, panel 05 EASTER EGG / CHILLING (no new PNG) |
+| `bog_turn_front`, `_three_quarter`, `_side`, `_back` | Bog Front view.png, Bog 3-4 View.png, Bog Side Profile.png, Bog Back View.png |
+| `doe_idle`, `doe_idle_1`..`_3` | Doe.gif, frames 0/10/20 (kept old, GIF) |
+| `doe_wave`, `doe_wave_1`..`_3` | Doe Happy Confirmed.png |
+| `doe_confused` | Doe Confused Triage Check.png |
+| `doe_celebrate` | Doe Celebrating Admitted.png |
+| `doe_error` (new) | Doe Error State Missing Info.png |
+| `doe_ready` (new) | Doe Ready Intake Form.png |
+| `doe_rates` (new) | Doe Reviewing Room Rates.png |
+| `doe_turn_front`, `_three_quarter`, `_side`, `_back` | Doe Front View.png, Doe 3-4 View.png, Doe Side Profile.png, Doe Back View.png |
+| `mii_*` (idle, wave, confused, celebrate, turnaround) | Unchanged: Mii idle.gif and Mii character sheet panels (01 READY / FLOOR PLAN, 06 CHECKING / WARD TABLET, 05 CELEBRATING / ALL CLEAR, turnaround panels) |
+| `pip_idle`, `pip_idle_1`..`_3` | Pip Idle.gif, frames 0/10/20 (kept old, GIF) |
+| `pip_wave`, `pip_wave_1`..`_3` | Pipr Ready Room Prep.png |
+| `pip_happy` (new) | Pip Happy Sanitized and Ready.png |
+| `pip_confused` | Pip Confused Sensor Check.png |
+| `pip_error` | Pip Error State Maintenance.png |
+| `pip_celebrate` | Pip Celebrating Turnover Done.png |
+| `pip_inspect` | Pip Inspecting Checklist.png |
+| `pip_turn_front`, `_three_quarter`, `_side`, `_back` | Pip Front View.png, Pip 3-4 View.png, Pip Side Profile.png, Pip Back View.png |
+
+The new PNGs are the owner's cropped panels (2000 px, opaque white panel backgrounds). Source file names are as in this folder, including odd casing.
 
 `aida_favicon` also writes `art/aida_favicon_32.png` (`<link rel="icon">`) and `art/aida_favicon_180.png`
 (apple-touch-icon, on white). The sign-in lockup keeps the SVG emblem (`emblem.svg` / `emblem_dark.svg`, used by

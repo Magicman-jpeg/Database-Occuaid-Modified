@@ -18,7 +18,9 @@
   var PAT_KEY = 'occuaid_bog_pats';
   var NAP_KEY = 'occuaid_bog_nap';
   var TOOLTIP = 'BOG-01 // SYSTEMS NOMINAL';
-  var REGISTRY_URL = 'assets/mascots/mascotRegistry.json';
+  // Cache bust for the art and the registry. Keep equal to "version" in mascotRegistry.json (the art builder writes it).
+  var MASCOT_ART_VERSION = 3;
+  var REGISTRY_URL = 'assets/mascots/mascotRegistry.json?v=' + MASCOT_ART_VERSION;
   var INITIALS = { aida: 'AI', bog: 'BG', doe: 'DO', mii: 'MI', pip: 'PP' };
   var ROLE_MASCOT = { admitting_staff: 'doe_idle', supervisor_nurse: 'mii_idle', hospital_admin: 'pip_idle' };
   var ROLE_NAME = { doe_idle: 'Doe', mii_idle: 'Mii', pip_idle: 'Pip' };
@@ -68,6 +70,7 @@
 
     var registry = null;
     var aliasMap = {};
+    var registryVersion = null;
     var loading = null;
     var listeners = [];
     var metrics = { latencyMs: null, refreshedAt: null, source: null };
@@ -102,11 +105,15 @@
     // ---------------------------------------------------------------- registry
     function resolve(src) {
       // Relative to the document so a sub-path deploy such as /Database-Occuaid-Modified/ works. Old absolute paths are made relative.
-      return String(src || '').replace(/^\/+/, '');
+      var p = String(src || '').replace(/^\/+/, '');
+      // Files in art/ keep unversioned names on disk; the registry version in the query busts stale browser copies.
+      if (registryVersion && /^assets\/mascots\/art\//.test(p) && p.indexOf('?') < 0) p += '?v=' + registryVersion;
+      return p;
     }
     function setRegistry(data) {
       registry = (data && data.mascots) || {};
       aliasMap = (data && data.aliases) || {};
+      registryVersion = data && /^[0-9a-z]+$/i.test(String(data.version || '')) ? String(data.version) : null;
       return registry;
     }
     function load() {
@@ -362,7 +369,7 @@
         var e = entry('aida_favicon');
         if (!e) return;
         var probe = new env.Image();
-        probe.onload = function () { link.setAttribute('href', probe.src); if (/\.webp$/i.test(probe.src)) link.setAttribute('type', 'image/webp'); };
+        probe.onload = function () { link.setAttribute('href', probe.src); if (/\.webp(\?.*)?$/i.test(probe.src)) link.setAttribute('type', 'image/webp'); };
         probe.onerror = function () { probe.onerror = null; if (e.fallback) probe.src = resolve(e.fallback); };
         probe.src = resolve(e.src);
       });

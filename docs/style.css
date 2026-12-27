@@ -1111,7 +1111,7 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 .mascot[src*="art/aida_celebrate_"], .mascot[src*="art/aida_celebrate.webp"] { --mf: 1.413; --mt: -0.082; --mb: -0.093; --mx: -0.207; }
 .mascot[src*="art/aida_confused_"], .mascot[src*="art/aida_confused.webp"] { --mf: 1.562; --mt: -0.09; --mb: -0.103; --mx: -0.281; }
 .mascot[src*="art/aida_emblem_"], .mascot[src*="art/aida_emblem.webp"] { --mf: 2.044; --mt: -0.118; --mb: -0.134; --mx: -0.522; }
-.mascot[src*="art/aida_empty_"], .mascot[src*="art/aida_empty.webp"] { --mf: 1.089; --mt: -0.294; --mb: -0.075; --mx: -0.045; }
+.mascot[src*="art/aida_empty_"], .mascot[src*="art/aida_empty.webp"] { --mf: 1.103; --mt: -0.106; --mb: -0.062; --mx: -0.051; }
 .mascot[src*="art/aida_error_"], .mascot[src*="art/aida_error.webp"] { --mf: 1.418; --mt: -0.082; --mb: -0.093; --mx: -0.209; }
 .mascot[src*="art/aida_idle_"], .mascot[src*="art/aida_idle.webp"] { --mf: 1.709; --mt: -0.109; --mb: -0.104; --mx: -0.355; }
 .mascot[src*="art/aida_wordmark_"], .mascot[src*="art/aida_wordmark.webp"] { --mf: 1.883; --mt: -0.116; --mb: -0.131; --mx: -0.441; }
@@ -1129,7 +1129,10 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 .mascot[src*="art/bog_wave_"], .mascot[src*="art/bog_wave.webp"] { --mf: 1.596; --mt: -0.092; --mb: -0.113; --mx: -0.298; }
 .mascot[src*="art/doe_celebrate_"], .mascot[src*="art/doe_celebrate.webp"] { --mf: 1.15; --mt: -0.065; --mb: -0.074; --mx: -0.075; }
 .mascot[src*="art/doe_confused_"], .mascot[src*="art/doe_confused.webp"] { --mf: 1.367; --mt: -0.078; --mb: -0.088; --mx: -0.184; }
+.mascot[src*="art/doe_error_"], .mascot[src*="art/doe_error.webp"] { --mf: 1.164; --mt: -0.037; --mb: -0.066; --mx: -0.082; }
 .mascot[src*="art/doe_idle_"], .mascot[src*="art/doe_idle.webp"] { --mf: 2.062; --mt: -0.131; --mb: -0.153; --mx: -0.531; }
+.mascot[src*="art/doe_rates_"], .mascot[src*="art/doe_rates.webp"] { --mf: 1.164; --mt: -0.037; --mb: -0.066; --mx: -0.082; }
+.mascot[src*="art/doe_ready_"], .mascot[src*="art/doe_ready.webp"] { --mf: 1.164; --mt: -0.037; --mb: -0.066; --mx: -0.082; }
 .mascot[src*="art/doe_wave_"], .mascot[src*="art/doe_wave.webp"] { --mf: 1.396; --mt: -0.065; --mb: -0.09; --mx: -0.198; }
 .mascot[src*="art/mii_celebrate_"], .mascot[src*="art/mii_celebrate.webp"] { --mf: 1.275; --mt: -0.076; --mb: -0.083; --mx: -0.138; }
 .mascot[src*="art/mii_confused_"], .mascot[src*="art/mii_confused.webp"] { --mf: 1.292; --mt: -0.073; --mb: -0.083; --mx: -0.146; }
@@ -1138,6 +1141,7 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 .mascot[src*="art/pip_celebrate_"], .mascot[src*="art/pip_celebrate.webp"] { --mf: 1.22; --mt: -0.069; --mb: -0.085; --mx: -0.11; }
 .mascot[src*="art/pip_confused_"], .mascot[src*="art/pip_confused.webp"] { --mf: 1.536; --mt: -0.087; --mb: -0.099; --mx: -0.268; }
 .mascot[src*="art/pip_error_"], .mascot[src*="art/pip_error.webp"] { --mf: 1.19; --mt: -0.068; --mb: -0.077; --mx: -0.095; }
+.mascot[src*="art/pip_happy_"], .mascot[src*="art/pip_happy.webp"] { --mf: 1.164; --mt: -0.037; --mb: -0.066; --mx: -0.082; }
 .mascot[src*="art/pip_idle_"], .mascot[src*="art/pip_idle.webp"] { --mf: 1.409; --mt: -0.078; --mb: -0.086; --mx: -0.204; }
 .mascot[src*="art/pip_inspect_"], .mascot[src*="art/pip_inspect.webp"] { --mf: 1.4; --mt: -0.079; --mb: -0.09; --mx: -0.2; }
 .mascot[src*="art/pip_wave_"], .mascot[src*="art/pip_wave.webp"] { --mf: 1.385; --mt: -0.068; --mb: -0.09; --mx: -0.192; }

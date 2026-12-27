@@ -1641,7 +1641,7 @@ async function assertBlank(role, label) {
     const errors = [];
     const watch = (pg) => { pg.on('pageerror', (e) => errors.push(e.message)); return pg; };
     const imgState = (pg, sel) => pg.$$eval(sel, (ims) => ims.map((i) => ({ src: i.getAttribute('src') || '', ok: i.complete && i.naturalWidth > 0, ph: i.getAttribute('data-placeholder') === 'true' })));
-    const imagesReady = (pg, sel) => pg.waitForFunction((q) => { const ims = Array.from(document.querySelectorAll(q)); return ims.length > 0 && ims.every((i) => i.complete && /\.webp$/.test(i.getAttribute('src') || '')); }, sel);
+    const imagesReady = (pg, sel) => pg.waitForFunction((q) => { const ims = Array.from(document.querySelectorAll(q)); return ims.length > 0 && ims.every((i) => i.complete && /\.webp(\?v=[0-9a-z]+)?$/.test(i.getAttribute('src') || '')); }, sel);
     const brokenImages = (pg) => pg.evaluate(() => Array.from(document.images).filter((i) => i.offsetParent !== null && !(i.complete && i.naturalWidth > 0)).map((i) => i.getAttribute('src')));
 
     // Sign-in card: Aida beside the emblem is the owner's art (WebP), not the SVG fallback or the placeholder
@@ -1652,7 +1652,7 @@ async function assertBlank(role, label) {
     await lp.waitForSelector('#login-submit');
     await imagesReady(lp, '.auth-mascot img').catch(() => {});
     const auth = await imgState(lp, '.auth-mascot img');
-    check('sign-in card shows the owner\'s Aida art (naturalWidth > 0, no placeholder)', auth.length === 1 && auth[0].ok && !auth[0].ph && /assets\/mascots\/art\/aida_wordmark\.webp$/.test(auth[0].src), JSON.stringify(auth));
+    check('sign-in card shows the owner\'s Aida art (naturalWidth > 0, no placeholder)', auth.length === 1 && auth[0].ok && !auth[0].ph && /assets\/mascots\/art\/aida_wordmark\.webp(\?v=[0-9a-z]+)?$/.test(auth[0].src), JSON.stringify(auth));
     check('sign-in page has no broken images', (await brokenImages(lp)).length === 0, JSON.stringify(await brokenImages(lp)));
     check('suite default: Bog nap key is set, so the random spawn is off', (await lp.evaluate(() => sessionStorage.getItem('occuaid_bog_nap'))) === '1');
     await lp.close();
@@ -1662,7 +1662,7 @@ async function assertBlank(role, label) {
     await page.waitForSelector('#metrics .metric-card');
     await imagesReady(page, '.role-mascot img').catch(() => {});
     const role = await imgState(page, '.role-mascot img');
-    check('home header shows the role mascot (Mii) as loaded art', role.length === 1 && role[0].ok && !role[0].ph && /assets\/mascots\/art\/mii_idle_[123]\.webp$/.test(role[0].src), JSON.stringify(role));
+    check('home header shows the role mascot (Mii) as loaded art', role.length === 1 && role[0].ok && !role[0].ph && /assets\/mascots\/art\/mii_idle_[123]\.webp(\?v=[0-9a-z]+)?$/.test(role[0].src), JSON.stringify(role));
     check('home page has no broken images', (await brokenImages(page)).length === 0, JSON.stringify(await brokenImages(page)));
     for (let i = 0; i < 3; i++) { await go(page, 'capacity'); await go(page, 'home'); }
     check('with the nap key no Bog pet spawns over six route changes', (await page.locator('.bog-pet').count()) === 0);
@@ -1679,11 +1679,11 @@ async function assertBlank(role, label) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.waitForTimeout(150);
     const still = await sample();
-    check('prefers-reduced-motion: mascot stays on frame 1 and CSS animation is none', still.srcs.length === 1 && /_1\.webp$/.test(still.srcs[0]) && still.anim === 'none', JSON.stringify(still));
+    check('prefers-reduced-motion: mascot stays on frame 1 and CSS animation is none', still.srcs.length === 1 && /_1\.webp(\?v=[0-9a-z]+)?$/.test(still.srcs[0]) && still.anim === 'none', JSON.stringify(still));
     await go(page, 'capacity'); await go(page, 'home');
     await imagesReady(page, '.role-mascot img').catch(() => {});
     const still2 = await sample();
-    check('prefers-reduced-motion: a newly rendered mascot also starts frozen', still2.srcs.length === 1 && /_1\.webp$/.test(still2.srcs[0]) && still2.anim === 'none', JSON.stringify(still2));
+    check('prefers-reduced-motion: a newly rendered mascot also starts frozen', still2.srcs.length === 1 && /_1\.webp(\?v=[0-9a-z]+)?$/.test(still2.srcs[0]) && still2.anim === 'none', JSON.stringify(still2));
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     // Unknown hash route: Bog 404 panel, Try again goes Home
@@ -1693,7 +1693,7 @@ async function assertBlank(role, label) {
     check('#bogus shows the 404 panel with role=alert', nf.title === 'We could not find that page' && nf.role === 'alert' && nf.btn === 'Try again', JSON.stringify(nf));
     await imagesReady(page, '.fault-panel img').catch(() => {});
     const nfImg = await imgState(page, '.fault-panel img');
-    check('404 panel shows Bog (bog_404 art loaded)', nfImg.length === 1 && nfImg[0].ok && /art\/bog_404_[123]\.webp$/.test(nfImg[0].src), JSON.stringify(nfImg));
+    check('404 panel shows Bog (bog_404 art loaded)', nfImg.length === 1 && nfImg[0].ok && /art\/bog_404_[123]\.webp(\?v=[0-9a-z]+)?$/.test(nfImg[0].src), JSON.stringify(nfImg));
     check('404 page title and no nav item marked current', (await page.title()) === 'Page not found - Occuaid' && (await page.locator('.site-nav a[aria-current="page"]').count()) === 0);
     await page.click('#fault-retry');
     await page.waitForSelector('#metrics .metric-card');

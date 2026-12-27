@@ -50,6 +50,48 @@ const SRC = {
   miiGif: 'Mii idle.gif',
   pipSheet: 'Pip character sheet.jpeg',
   pipGif: 'Pip Idle.gif',
+  // Cropped single-pose PNGs (2000x2000, opaque white sheet panels, no alpha)
+  aidaHappy: 'Aida Happy Available.png',
+  aidaConfused: 'Aida Confused Overworked.png',
+  aidaError: 'Aida Error State.png',
+  aidaCelebrate: 'Aida Celebrating Shift Done.png',
+  aidaCross: 'Aida Holding Hospital Cross.png',
+  aidaEmpty: 'Aida Empty State.png',
+  aidaFront: 'Aida Front View.png',
+  aidaThreeQ: 'Aida 3-4 Profile.png',
+  aidaBack: 'Aida Back view.png',
+  bogError: 'Bog Error System Down.png',
+  bogDebug: 'Bog Debugging Inspecting.png',
+  bogCrash: 'Bog Startled Sudden Crash.png',
+  bogPatched: 'Bog Fixed Patched.png',
+  bogPeek: 'Bog Easter Egg Peeking.png',
+  bogWalk: 'Bog Desktop pet Walking.png',
+  bogNap: 'Bog Desktop Pet Napping.png',
+  bogDangle: 'Bog Desktop Pet Dangling.png',
+  bogFront: 'Bog Front view.png',
+  bogThreeQ: 'Bog 3-4 View.png',
+  bogSide: 'Bog Side Profile.png',
+  bogBack: 'Bog Back View.png',
+  doeHappy: 'Doe Happy Confirmed.png',
+  doeConfused: 'Doe Confused Triage Check.png',
+  doeCelebrate: 'Doe Celebrating Admitted.png',
+  doeError: 'Doe Error State Missing Info.png',
+  doeReady: 'Doe Ready Intake Form.png',
+  doeRates: 'Doe Reviewing Room Rates.png',
+  doeFront: 'Doe Front View.png',
+  doeThreeQ: 'Doe 3-4 View.png',
+  doeSide: 'Doe Side Profile.png',
+  doeBack: 'Doe Back View.png',
+  pipWave: 'Pipr Ready Room Prep.png',
+  pipHappy: 'Pip Happy Sanitized and Ready.png',
+  pipConfused: 'Pip Confused Sensor Check.png',
+  pipError: 'Pip Error State Maintenance.png',
+  pipCelebrate: 'Pip Celebrating Turnover Done.png',
+  pipInspect: 'Pip Inspecting Checklist.png',
+  pipFront: 'Pip Front View.png',
+  pipThreeQ: 'Pip 3-4 View.png',
+  pipSide: 'Pip Side Profile.png',
+  pipBack: 'Pip Back View.png',
 };
 
 // ------------------------------------------------------------------ crop table
@@ -60,6 +102,7 @@ const SRC = {
 //        applied to the original alpha). Everything not in the largest island is dropped.
 // gif:   3 GIF frame indices (spread across the 30-frame loop) -> <key>_1..3, one shared scale and anchor.
 // breathe: a single pose that needs 3 frames -> <key>_1..3 with a small squash/stretch (the CSS bob/tilt adds the rest).
+// card: N (px at source scale) for sheet-panel PNGs: detect the card's outer bbox and whiten N px inside its edge so the border ring and rounded corners do not survive; the caption strip below its top rule is whitened too.
 // erase: [x0, y0, x1, y1] source areas painted white before keying (UI pills that are not part of the pose).
 // square: favicon head crop, centered (not ground anchored).
 // keys:  registry keys that use this file (default: the key itself).
@@ -72,32 +115,35 @@ const SRC = {
 const ART = [
   // Aida
   { bottomTrimPct: 0, key: 'aida_idle', svg: 'assets/mascots/aida_available.svg', src: 'aidaGif', gif: [0, 10, 20], rect: [0, 0, 360, 528], from: 'Aida idle.gif, frames 0/10/20 (the "01 - AIDA" caption below is cut off)' }, // dropped: none. kept: whole figure.
-  { bottomTrimPct: 0, key: 'aida_available', src: 'aidaSheet', rect: [1398, 384, 1771, 830], erase: [[1689, 632, 1800, 668]], from: 'Aida character sheet, panel 01 HAPPY / AVAILABLE (AVAILABLE pill removed)' }, // dropped: one speck (70 px). kept: whole figure.
-  { bottomTrimPct: 0, maxDropPx: 800, key: 'aida_confused', src: 'aidaSheet', rect: [1811, 384, 2185, 830], from: 'Aida character sheet, panel 02 CONFUSED / OVERWORKED' }, // dropped: the "?" mark and small marks (4 islands). kept: figure.
-  { bottomTrimPct: 0, maxDropPx: 1500, key: 'aida_error', src: 'aidaSheet', rect: [2225, 384, 2598, 830], from: 'Aida character sheet, panel 03 ERROR STATE / SYSTEM DOWN' }, // dropped: the "!" badge. kept: cable ends (attached).
-  { bottomTrimPct: 0, maxDropPx: 1000, key: 'aida_celebrate', src: 'aidaSheet', rect: [1398, 925, 1771, 1370], from: 'Aida character sheet, panel 04 CELEBRATING / SHIFT DONE' }, // dropped: confetti (13 islands). kept: party popper (attached).
-  { bottomTrimPct: 0, key: 'aida_emblem', src: 'aidaSheet', rect: [1811, 925, 2185, 1370], from: 'Aida character sheet, panel 05 HOLDING HOSPITAL CROSS' }, // dropped: none. kept: figure and the cross she holds.
-  { bottomTrimPct: 0, maxDropPx: 1200, key: 'aida_empty', keys: ['aida_empty_1', 'aida_empty_2', 'aida_empty_3'], src: 'aidaBed', rect: [330, 130, 1020, 625], from: 'Ada on a clinic bed idle.jpeg, Aida and the bed (card border and backdrop removed)' }, // dropped: backdrop specks (890 islands, 957 px). kept: the clinic bed and Aida.
-  { bottomTrimPct: 0, key: 'aida_wordmark', src: 'aidaPng', rect: [150, 50, 600, 690], from: 'Aida.png, full figure (sits beside the HTML emblem and "occuaid" text, as in Aida with logo.jpg)' }, // dropped: none.
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 79000, key: 'aida_available', src: 'aidaHappy', rect: [0, 0, 2000, 2000], from: 'Aida Happy Available.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 61000, key: 'aida_confused', src: 'aidaConfused', rect: [0, 0, 2000, 2000], from: 'Aida Confused Overworked.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 70000, key: 'aida_error', src: 'aidaError', rect: [0, 0, 2000, 2000], from: 'Aida Error State.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 51000, key: 'aida_celebrate', src: 'aidaCelebrate', rect: [0, 0, 2000, 2000], from: 'Aida Celebrating Shift Done.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 51000, key: 'aida_emblem', src: 'aidaCross', rect: [0, 0, 2000, 2000], from: 'Aida Holding Hospital Cross.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 46000, key: 'aida_empty', keys: ['aida_empty_1', 'aida_empty_2', 'aida_empty_3'], src: 'aidaEmpty', rect: [0, 0, 2000, 2000], from: 'Aida Empty State.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 10000, key: 'aida_wordmark', src: 'aidaFront', rect: [0, 0, 2000, 2000], from: 'Aida Front View.png (cropped PNG)' }, // NEW
   { bottomTrimPct: 0, key: 'aida_favicon', src: 'aidaPng', rect: [150, 50, 600, 500], square: true, png: [32, 180], from: 'Aida.png, head' }, // dropped: none.
   // Bog
   { bottomTrimPct: 0, key: 'bog_idle', src: 'bogGif', gif: [0, 5, 15], rect: [0, 0, 640, 360], from: 'Bog.gif, frames 0/5/15 (eyes open)' }, // dropped: none in all 3 frames.
   { bottomTrimPct: 0, key: 'bog_wave', src: 'bogExpr', breathe: true, rect: [74, 299, 1015, 1044], erase: [[738, 300, 990, 370]], from: 'Bog expression sample sheet, 01 HAPPY / AVAILABLE (waving; AVAILABLE pill removed)' }, // dropped: none in all 3 frames.
   { bottomTrimPct: 0, maxDropPx: 2100, key: 'bog_resolved', src: 'bogExpr', breathe: true, rect: [1032, 1140, 1974, 1935], from: 'Bog expression sample sheet, 04 CELEBRATING / RESOLVED' }, // dropped: confetti (12 islands). kept: party popper (attached).
-  { bottomTrimPct: 0, maxDropPx: 1600, key: 'bog_error', src: 'bogSheet', breathe: true, rect: [1406, 336, 1774, 618], from: 'Bog character sheet, panel 01 ERROR / SYSTEM DOWN' }, // dropped: the "!" badge. kept: cable ends (attached).
-  { bottomTrimPct: 0, key: 'bog_404', src: 'bogSheet', breathe: true, rect: [1823, 336, 2189, 618], from: 'Bog character sheet, panel 02 DEBUGGING / INSPECTING' }, // dropped: none. kept: magnifying glass (attached).
-  { bottomTrimPct: 0, maxDropPx: 2000, key: 'bog_crash', src: 'bogSheet', breathe: true, rect: [2239, 336, 2608, 618], from: 'Bog character sheet, panel 03 STARTLED / SUDDEN CRASH' }, // dropped: "!" badge and a spark (2 islands). kept: cable ends (attached).
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 40000, card: 24, key: 'bog_error', src: 'bogError', breathe: true, rect: [0, 0, 2000, 2000], from: 'Bog Error System Down.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 1000, card: 24, key: 'bog_404', src: 'bogDebug', breathe: true, rect: [0, 0, 2000, 2000], from: 'Bog Debugging Inspecting.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 43000, card: 24, key: 'bog_crash', src: 'bogCrash', breathe: true, rect: [0, 0, 2000, 2000], from: 'Bog Startled Sudden Crash.png (cropped PNG)' }, // NEW
   { bottomTrimPct: 0, key: 'bog_peek', src: 'bogSheet', rect: [1432, 774, 1747, 944], erase: [[1432, 934, 1494, 944], [1686, 934, 1747, 944]], from: 'Bog character sheet, panel 04 EASTER EGG / PEEKING (inside the window mock)' }, // dropped: none (window-frame line erased by hand, see erase).
   { bottomTrimPct: 0, maxDropPx: 4500, key: 'bog_chill', src: 'bogSheet', rect: [1823, 719, 2189, 1001], from: 'Bog character sheet, panel 05 EASTER EGG / CHILLING' }, // dropped: steam/coffee cups and floor shadow bits (7 islands). leftover: pale ground shadow touching the feet stays.
-  { bottomTrimPct: 0, maxDropPx: 3700, key: 'bog_patched', src: 'bogSheet', breathe: true, rect: [2239, 719, 2608, 1001], from: 'Bog character sheet, panel 06 FIXED / PATCHED (PATCHED badge kept)' }, // dropped: the PATCHED badge (3066 px, it is detached from Bog).
-  { bottomTrimPct: 0, key: 'bog_walk', src: 'bogSheet', breathe: true, rect: [1406, 1102, 1774, 1384], erase: [[1406, 1330, 1550, 1356], [1628, 1330, 1774, 1356]], from: 'Bog character sheet, panel 07 DESKTOP PET / WALKING (ground line removed)' }, // dropped: ground-line remnants (5 islands, 90 px). leftover: pale ground shadow under the feet stays.
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 91000, card: 24, key: 'bog_patched', src: 'bogPatched', breathe: true, rect: [0, 0, 2000, 2000], from: 'Bog Fixed Patched.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 12000, card: 24, erase: [[400, 1372, 850, 1404], [1150, 1372, 1650, 1404]], key: 'bog_walk', src: 'bogWalk', breathe: true, rect: [0, 0, 2000, 2000], from: 'Bog Desktop pet Walking.png (cropped PNG)' }, // NEW
   { bottomTrimPct: 0, maxDropPx: 700, key: 'bog_nap', src: 'bogSheet', breathe: true, rect: [1823, 1102, 2189, 1340], from: 'Bog character sheet, panel 08 DESKTOP PET / NAPPING (on the window title bar)' }, // dropped: floating "z z" (2 islands). kept: window title bar under Bog.
   { bottomTrimPct: 0, key: 'bog_dangle', src: 'bogSheet', rect: [2266, 1128, 2582, 1386], erase: [[2266, 1140, 2351, 1156], [2386, 1140, 2458, 1156], [2494, 1140, 2582, 1156]], from: 'Bog character sheet, panel 09 DESKTOP PET / DANGLING (inside the window mock)' }, // dropped: window-bar dots (4 islands, 196 px). kept: both paws.
   // Doe
   { bottomTrimPct: 0, key: 'doe_idle', src: 'doeGif', gif: [0, 10, 20], rect: [0, 0, 360, 640], from: 'Doe.gif, frames 0/10/20' }, // dropped: none in all 3 frames.
-  { bottomTrimPct: 0, maxDropPx: 1500, key: 'doe_wave', src: 'doeSheet', breathe: true, rect: [1819, 438, 2184, 820], from: 'Doe character sheet, panel 02 HAPPY / CONFIRMED (thumbs up)' }, // dropped: small sparkles (4 islands).
-  { bottomTrimPct: 0, maxDropPx: 1500, key: 'doe_confused', src: 'doeSheet', rect: [2231, 438, 2597, 820], from: 'Doe character sheet, panel 03 CONFUSED / TRIAGE CHECK' }, // dropped: "?" marks (2 islands).
-  { bottomTrimPct: 0, maxDropPx: 2800, key: 'doe_celebrate', src: 'doeSheet', rect: [1819, 953, 2184, 1336], from: 'Doe character sheet, panel 05 CELEBRATING / ADMITTED' }, // dropped: confetti (13 islands). leftover: torso is cut flat at the ground as in the source panel.
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 149000, key: 'doe_wave', src: 'doeHappy', breathe: true, rect: [0, 0, 2000, 2000], from: 'Doe Happy Confirmed.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 105000, card: 24, key: 'doe_confused', src: 'doeConfused', rect: [0, 0, 2000, 2000], from: 'Doe Confused Triage Check.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 125000, card: 24, key: 'doe_celebrate', src: 'doeCelebrate', rect: [0, 0, 2000, 2000], from: 'Doe Celebrating Admitted.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 122000, card: 24, key: 'doe_error', svg: 'assets/mascots/doe_idle_1.svg', src: 'doeError', rect: [0, 0, 2000, 2000], from: 'Doe Error State Missing Info.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 67000, card: 24, key: 'doe_ready', svg: 'assets/mascots/doe_idle_1.svg', src: 'doeReady', rect: [0, 0, 2000, 2000], from: 'Doe Ready Intake Form.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 86000, card: 24, key: 'doe_rates', svg: 'assets/mascots/doe_idle_1.svg', src: 'doeRates', rect: [0, 0, 2000, 2000], from: 'Doe Reviewing Room Rates.png (cropped PNG)' }, // NEW
   // Mii
   { bottomTrimPct: 0, key: 'mii_idle', src: 'miiGif', gif: [0, 10, 20], rect: [0, 0, 360, 640], from: 'Mii idle.gif, frames 0/10/20' }, // dropped: none in all 3 frames.
   { bottomTrimPct: 0, maxDropPx: 6800, key: 'mii_wave', src: 'miiSheet', breathe: true, rect: [1466, 457, 1774, 822], from: 'Mii character sheet, 01 READY / FLOOR PLAN (raised flipper)' }, // dropped: floating grid/UI tile near the raised flipper (5597 px, detached). kept: the flipper (attached).
@@ -105,11 +151,12 @@ const ART = [
   { bottomTrimPct: 0, maxDropPx: 4100, key: 'mii_celebrate', src: 'miiSheet', rect: [1831, 960, 2181, 1336], from: 'Mii character sheet, 05 CELEBRATING / ALL CLEAR' }, // dropped: confetti (17 islands). kept: party hat (attached).
   // Pip
   { bottomTrimPct: 0, key: 'pip_idle', src: 'pipGif', gif: [0, 10, 20], rect: [0, 0, 640, 360], from: 'Pip Idle.gif, frames 0/10/20 (eyes open)' }, // dropped: one 1 px speck.
-  { bottomTrimPct: 0, key: 'pip_wave', src: 'pipSheet', breathe: true, rect: [1421, 447, 1734, 822], from: 'Pip character sheet, READY / ROOM PREP (wrench raised)' }, // dropped: none. kept: raised wrench.
-  { bottomTrimPct: 0, key: 'pip_confused', src: 'pipSheet', rect: [2287, 447, 2565, 822], from: 'Pip character sheet, CONFUSED / SENSOR CHECK' }, // dropped: none.
-  { bottomTrimPct: 0, maxDropPx: 3200, key: 'pip_error', src: 'pipSheet', rect: [1421, 962, 1774, 1336], from: 'Pip character sheet, ERROR STATE / MAINTENANCE' }, // dropped: one detached badge (2599 px).
-  { bottomTrimPct: 0, maxDropPx: 600, key: 'pip_celebrate', src: 'pipSheet', rect: [1845, 944, 2179, 1302], from: 'Pip character sheet, CELEBRATING / TURNOVER DONE (floor shadow left out)' }, // dropped: motion dashes (6 islands). floor shadow left out via rect.
-  { bottomTrimPct: 0, key: 'pip_inspect', src: 'pipSheet', rect: [2262, 976, 2551, 1336], from: 'Pip character sheet, INSPECTING / CHECKLIST' }, // dropped: none. kept: checklist.
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 62000, key: 'pip_wave', src: 'pipWave', breathe: true, rect: [0, 0, 2000, 2000], from: 'Pipr Ready Room Prep.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 61000, key: 'pip_confused', src: 'pipConfused', rect: [0, 0, 2000, 2000], from: 'Pip Confused Sensor Check.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 93000, key: 'pip_error', src: 'pipError', rect: [0, 0, 2000, 2000], from: 'Pip Error State Maintenance.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 109000, key: 'pip_celebrate', src: 'pipCelebrate', rect: [0, 0, 2000, 2000], from: 'Pip Celebrating Turnover Done.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 67000, key: 'pip_inspect', src: 'pipInspect', rect: [0, 0, 2000, 2000], from: 'Pip Inspecting Checklist.png (cropped PNG)' }, // NEW
+  { bottomTrimPct: 0, inset: 0, maxDropPx: 167000, key: 'pip_happy', svg: 'assets/mascots/pip_idle_1.svg', src: 'pipHappy', rect: [0, 0, 2000, 2000], from: 'Pip Happy Sanitized and Ready.png (cropped PNG)' }, // NEW
 ];
 
 // Turnaround panels (FRONT / 3/4 / SIDE / BACK) of the five character sheets. All five sheets really have all four views.
@@ -124,7 +171,16 @@ const TURN_RECTS = {
   mii: { src: 'miiSheet', name: 'Mii', r: { front: [215, 422, 610, 816], three_quarter: [700, 422, 1122, 816], side: [215, 918, 625, 1308], back: [700, 918, 1100, 1308] } },
   pip: { src: 'pipSheet', name: 'Pip', r: { front: [215, 422, 610, 816], three_quarter: [700, 422, 1122, 816], side: [215, 918, 625, 1308], back: [700, 918, 1100, 1308] } },
 };
+// New cropped PNG per char/view (2000x2000 full rect). aida side and every mii view have no PNG and keep the sheet crop.
+const TURN_PNG = {
+  aida: { front: 'aidaFront', three_quarter: 'aidaThreeQ', back: 'aidaBack' },
+  bog: { front: 'bogFront', three_quarter: 'bogThreeQ', side: 'bogSide', back: 'bogBack' },
+  doe: { front: 'doeFront', three_quarter: 'doeThreeQ', side: 'doeSide', back: 'doeBack' },
+  pip: { front: 'pipFront', three_quarter: 'pipThreeQ', side: 'pipSide', back: 'pipBack' },
+};
 for (const [ch, t] of Object.entries(TURN_RECTS)) for (const [view, r] of Object.entries(t.r)) {
+  const png = TURN_PNG[ch]?.[view];
+  if (png) { ART.push({ bottomTrimPct: 0, inset: 0, maxDropPx: 30000, tol: 40, key: `${ch}_turn_${view}`, svg: TURN_SVG[ch], src: png, rect: [0, 0, 2000, 2000], from: `${t.name} ${TURN[view]} cropped PNG` }); continue; } // NEW
   ART.push({ bottomTrimPct: 0, maxDropPx: 6000, tol: 40, key: `${ch}_turn_${view}`, svg: TURN_SVG[ch], src: t.src, rect: sc(r), from: `${t.name} character sheet, turnaround ${TURN[view]}` }); // dropped: neighbor whisker tips, floor shadow/grid bits.
 }
 
@@ -142,7 +198,7 @@ const QUALITY = [1.0, 0.95, 0.9, 0.85, 0.8]; // canvas WebP quality, first one t
 const DEFAULT_MAX_DROP_PX = 300;
 const BUDGET = 58 * 1024; // tests/mascot.test.mjs caps every WebP at 60 KB
 // Representative poses for --before-after.
-const BEFORE_AFTER = ['aida_available', 'aida_celebrate', 'aida_empty', 'bog_idle_1', 'bog_404_1', 'bog_nap_1', 'bog_peek', 'bog_resolved_1', 'doe_celebrate', 'mii_wave_1', 'pip_celebrate', 'pip_idle_1'];
+const BEFORE_AFTER = ['aida_celebrate', 'aida_empty', 'aida_turn_back', 'bog_404_1', 'bog_nap_1', 'bog_peek', 'bog_dangle', 'bog_turn_side', 'doe_celebrate', 'doe_wave_1', 'doe_error', 'pip_celebrate', 'pip_wave_1', 'bog_walk_1'];
 
 // ------------------------------------------------------------------ in-page worker
 async function pageBuild({ job, KEY, SPEC, QUALITY, BUDGET }) {
@@ -250,7 +306,20 @@ async function pageBuild({ job, KEY, SPEC, QUALITY, BUDGET }) {
     x.drawImage(src, rx0 + ix0, ry0 + iy0, cw, ch, 0, 0, cw, ch);
     x.fillStyle = '#ffffff';
     for (const [ex0, ey0, ex1, ey1] of job.erase || []) x.fillRect(ex0 - rx0 - ix0, ey0 - ry0 - iy0, ex1 - ex0, ey1 - ey0);
-    const img = x.getImageData(0, 0, cw, ch);
+    let img = x.getImageData(0, 0, cw, ch);
+    if (job.card) { // sheet panel card: find its outer bbox, then whiten everything within `card` px of its edge (border, caption strip stays as a separate island)
+      const raw = new Uint8ClampedArray(img.data), t = new Uint8ClampedArray(img.data);
+      key(t, cw, ch);
+      const [cx0, cy0, cx1, cy1] = bbox(t, cw, ch), m = job.card;
+      // caption strip: its top rule is a row where more than 60% of the card width is inked (a figure never is). Cut from 3 px above it.
+      let cut = cy1 - m;
+      for (let yy = cy0 + Math.round((cy1 - cy0) * 0.5); yy < cy1 - m; yy++) {
+        let n = 0; for (let xx = cx0 + m; xx < cx1 - m; xx++) { const q = (yy * cw + xx) * 4; if (Math.min(raw[q], raw[q + 1], raw[q + 2]) < 225) n++; } // ink, not alpha: the card interior is enclosed by its border, so key() never clears it
+        if (n > 0.6 * (cx1 - cx0)) { cut = yy - 3; break; }
+      }
+      for (let yy = 0; yy < ch; yy++) for (let xx = 0; xx < cw; xx++) if (xx < cx0 + m || xx >= cx1 - m || yy < cy0 + m || yy >= cut) { const q = (yy * cw + xx) * 4; raw[q] = raw[q + 1] = raw[q + 2] = 255; raw[q + 3] = 255; }
+      img = new ImageData(raw, cw, ch);
+    }
     key(img.data, cw, ch);
     const r = largestIsland(img.data, cw, ch, job.dilate || 0);
     notes.push(r.dropped); areas.push(r.droppedPx); kept.push(r.kept);
@@ -506,6 +575,8 @@ try {
 const regPath = path.join(DIR, 'mascotRegistry.json');
 const reg = JSON.parse(readFileSync(regPath, 'utf8'));
 const M = reg.mascots;
+// Cache-bust version: docs/mascots.js appends ?v=<version> to art URLs. Keep equal to MASCOT_ART_VERSION in docs/mascots.js.
+reg.version = 3;
 const CHAR = { aida: 1, bog: 2, doe: 2, mii: 2, pip: 2 };
 for (const [k, { rel, svg }] of Object.entries(files)) {
   const entries = rel.length === 3 ? [[k, rel], [`${k}_1`, [rel[0]]], [`${k}_2`, [rel[1]]], [`${k}_3`, [rel[2]]]] : [[k, rel]];
