@@ -27,7 +27,7 @@ const ROUTES = {
 };
 const REFRESH_MS = 15000;
 
-const state = { user: null, view: null, token: 0, timer: null, types: null };
+const state = { user: null, view: null, token: 0, timer: null, types: null, apiFault: null };
 const appEl = document.getElementById('app');
 const dialogRoot = document.getElementById('dialog-root');
 const toastRegion = document.getElementById('toast-region');
@@ -156,9 +156,22 @@ async function detectShared() {
 // Reset Demo Data and Load Simulated Data are offered only where the site declares a demo environment. The server checks again.
 const IS_DEMO = !!(window.OCCUAID_CONFIG && window.OCCUAID_CONFIG.env === 'demo');
 
+// Mascots and the fault boundary are optional: the app works the same if mascots.js is blocked.
+const M = window.Mascots || null;
+function noteApi(out, method, ms) {
+  if (!M) return;
+  M.noteRoundTrip(ms);
+  const dbSetup = out.status === 503 && out.data && out.data.error === 'database_not_configured';
+  if (out.status === 200 && method === 'GET') M.noteRefresh();
+  if (dbSetup || out.status === 401) return; // handled by the setup and sign-in screens
+  const info = M.fault.report({ status: out.status });
+  if (info) state.apiFault = info;
+}
+
 async function api(method, path, body) {
   let res;
   let data;
+  const t0 = performance.now();
   if (USE_API) {
     const headers = {};
     if (method !== 'GET') headers['X-Requested-With'] = 'occuaid';
@@ -179,6 +192,7 @@ async function api(method, path, body) {
     data = res.data;
   }
   const out = { status: res.status, data, handled: false };
+  noteApi(out, method, performance.now() - t0);
   if (res.status === 503 && data.error === 'database_not_configured') {
     out.handled = true;
     renderSetup();
@@ -397,6 +411,7 @@ function renderLogin(notice) {
   appEl.innerHTML = `
     <main id="main-content" class="auth-wrap" tabindex="-1">
       <section class="auth-card" aria-labelledby="login-title">
+        <span class="auth-mascot" data-mascot="aida_wordmark"></span>
         <span class="brand"><span class="brand-mark" aria-hidden="true">+</span><span>Occu<span class="brand-word-accent">aid</span></span></span>
         <h1 id="login-title">Sign in</h1>
         <p class="page-intro">Hospital room and bed management for authorized staff.</p>
@@ -627,10 +642,54 @@ async function boot() {
 
 // ------------------------------------------------------------------ routing
 
+function faultPanel(main, info, retry) {
+  const c = M.COPY[info.kind] || M.COPY.script;
+  main.innerHTML = `
+    <section class="fault-panel halftone" role="alert" aria-labelledby="fault-title">
+      <span class="fault-panel__mascot" data-mascot="${c.mascot}"></span>
+      <h1 class="page-title" id="fault-title">${esc(c.title)}</h1>
+      <p class="page-intro">${esc(c.body)}</p>
+      <button type="button" class="button button--primary" id="fault-retry">${esc(M.COPY.retry)}</button>
+    </section>`;
+  M.hydrate(main);
+  $('#fault-retry', main).addEventListener('click', retry);
+  state.view = null;
+}
+
+function showFault(input) {
+  if (!M || !state.user) return;
+  const info = M.fault.report(input);
+  const main = $('#main-content');
+  if (!info || !main) return;
+  state.token++;
+  faultPanel(main, info, navigate);
+  main.focus({ preventScroll: true });
+}
+
+function patchedNote(main) {
+  const el = document.createElement('p');
+  el.className = 'bog-patched';
+  el.setAttribute('role', 'status');
+  el.innerHTML = '<span data-mascot="bog_patched"></span><span>All patched up. Bog fixed it.</span>';
+  M.hydrate(el);
+  main.prepend(el);
+  M.fault.onPatchedEnd(() => el.remove());
+}
+
 function navigate() {
   if (!state.user) return;
-  let name = (location.hash || '#home').slice(1);
-  if (!ROUTES[name]) name = 'home';
+  const raw = (location.hash || '#home').slice(1);
+  let name = raw;
+  const unknown = !ROUTES[name];
+  if (unknown && M && raw && raw !== 'home') {
+    // An unknown route is a 404: say so instead of silently showing Home.
+    $$('.site-nav a').forEach((a) => a.removeAttribute('aria-current'));
+    document.title = 'Page not found - Occuaid';
+    state.apiFault = null;
+    showFault({ status: 404 });
+    return;
+  }
+  if (unknown) name = 'home';
   if (!ROUTES[name].roles.includes(state.user.role)) {
     toast(`${ROUTES[name].label} is not part of your role. Pick a page from the menu.`, 'err');
     name = 'home';
@@ -641,13 +700,34 @@ function navigate() {
   });
   const main = $('#main-content');
   state.token++;
-  const view = VIEWS[name](main, state.token);
-  state.view = view;
+  const token = state.token;
+  state.apiFault = null;
   document.title = `${ROUTES[name].label} - Occuaid`;
-  view.refresh(false);
+  try {
+    const view = VIEWS[name](main, state.token);
+    state.view = view;
+    const done = Promise.resolve(view.refresh(false)).then(() => {
+      if (!M || stale(token)) return;
+      if (state.apiFault) { const f = state.apiFault; state.apiFault = null; showFault({ status: f.kind === 'offline' ? 0 : f.kind === 'notfound' ? 404 : 500 }); return; }
+      if (M.fault.recover()) patchedNote(main);
+    });
+    done.catch((e) => { if (!stale(token)) showFault({ script: true, error: e }); else console.error(e); });
+  } catch (e) {
+    if (!M) throw e;
+    showFault({ script: true, error: e });
+    return;
+  }
   main.focus({ preventScroll: true });
+  if (M) window.dispatchEvent(new CustomEvent('routechange', { detail: { name } }));
 }
 window.addEventListener('hashchange', navigate);
+if (M) {
+  window.addEventListener('offline', () => showFault({ online: false }));
+  window.addEventListener('online', () => { if (M.fault.current() && state.user) navigate(); });
+  window.addEventListener('error', (e) => { if (state.user) showFault({ script: true, error: e.error }); });
+  window.addEventListener('unhandledrejection', (e) => { if (state.user) showFault({ script: true, error: e.reason }); });
+  M.favicon();
+}
 
 const stale = (token) => token !== state.token || !state.user;
 
@@ -967,7 +1047,7 @@ function placementDialog(row, mode, onDone) {
     if (r.status !== 200) { box.innerHTML = ''; setAlert(form, 'err', esc(errMsg(r))); return; }
     rooms = r.data;
     $('#room-policy', dlg.panel).innerHTML = `<p class="modal-help">${esc(policyNote({ ...row, ...(moving ? cond.get() : {}) }))}</p>`;
-    if (!rooms.length) { box.innerHTML = '<p class="empty-note">No room has a vacant bed right now.</p>'; syncBeds(); return; }
+    if (!rooms.length) { box.innerHTML = '<p class="empty-note"><span class="empty-mascot" data-mascot="aida_available"></span>No room has a vacant bed right now.</p>'; if (M) M.hydrate(box); syncBeds(); return; }
     const prev = keepChoice;
     box.innerHTML = rooms.map((room) => `
       <label class="option">
@@ -1131,6 +1211,12 @@ async function detailsDialog(row) {
 
 const VIEWS = {};
 
+function roleMascotHtml(role) {
+  const key = M && M.roleMascot(role);
+  if (!key) return '';
+  return `<span class="role-mascot" data-mascot="${key}" data-alt="${esc(M.roleName(key))}, mascot for ${esc(ROLES[role] || 'staff')}"></span>`;
+}
+
 VIEWS.home = (main, token) => {
   main.innerHTML = `
     <header class="page-header halftone">
@@ -1138,6 +1224,7 @@ VIEWS.home = (main, token) => {
         <p class="eyebrow">Hospital operations</p>
         <h1 class="page-title">Welcome, ${esc(WELCOME[state.user.role] || ROLES[state.user.role] || 'Staff')}!</h1>
         <p class="page-intro">Live room and bed capacity, patient placement and admission records. Figures update every 15 seconds and whenever you change page.</p>
+        ${roleMascotHtml(state.user.role)}
       </div>
       <div class="page-actions">
         ${IS_DEMO ? '<button type="button" class="button button--secondary" id="load-sample">Load Simulated Data</button>' : ''}
@@ -1153,6 +1240,7 @@ VIEWS.home = (main, token) => {
         <li><span class="flow__num" aria-hidden="true">3</span><h3>Admission Records</h3><p>Every admission keeps its placement history with Manila time stamps.</p></li>
       </ol>
     </section>`;
+  if (M) M.hydrate(main);
   const tiles = [
     ['Total Rooms', 'total_rooms', 'blue'], ['Total Beds', 'total_beds', 'blue'], ['Occupied', 'occupied_beds', 'red'],
     ['Under Maintenance', 'maintenance_rooms', ''], ['Available', 'available_beds', 'green'], ['Awaiting Placement', 'awaiting_placement', 'amber'],
@@ -1196,7 +1284,8 @@ VIEWS.capacity = (main, token) => {
     const status = $('#f-status', main).value;
     const shown = rooms.filter((r) => (!type || r.type_name === type) && (!status || r.status === status));
     $('#cap-count', main).textContent = `Showing ${shown.length} of ${rooms.length} rooms`;
-    $('#room-grid', main).innerHTML = shown.length ? shown.map(roomCard).join('') : '<p class="empty-note halftone">No rooms match these filters.</p>';
+    $('#room-grid', main).innerHTML = shown.length ? shown.map(roomCard).join('') : '<p class="empty-note halftone"><span class="empty-mascot" data-mascot="aida_empty_1"></span>No rooms match these filters.</p>';
+    if (M) M.hydrate($('#room-grid', main));
   };
   roomTypes().then((types) => {
     if (stale(token)) return;

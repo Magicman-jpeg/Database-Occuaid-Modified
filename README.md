@@ -108,6 +108,8 @@ All data is simulated. Do not enter real license or government ID numbers.
 
 `docs/audio.js` makes short click, pop, toggle, success, warning and error sounds with the Web Audio API. It has no files and no dependencies. The browser only starts audio after the first tap or key press. A speaker button in the header (and on the login page) mutes it. The choice is saved in `localStorage` as `occuaid.sound.muted`. Sound is on by default.
 
+`docs/mascots.js` loads the mascot registry (`docs/assets/mascots/mascotRegistry.json`), draws mascots as a 3-frame ping-pong at 8 FPS (frozen under reduced motion), runs the Bog desktop pet, the `occuaid:event` bus and the fault boundary (offline, 5xx and 404 panels with a TRY AGAIN button). The artwork is not in the repo; until the owner adds it to `docs/assets/mascots/` (see the README there), each mascot is an inline SVG placeholder. Test it with `node tests/mascot.test.mjs` (56 checks).
+
 ## Role guide
 
 | Capability | Admitting Staff | Supervisor Nurse | Administrative Officer |
@@ -400,7 +402,7 @@ In-browser data layer (Node only, no PHP):
 node tests/store.test.mjs
 ```
 
-The PHP run includes `tests/demo-seed.test.mjs` (67 checks): a fresh server is blank, `OCCUAID_SEED_DEMO=1` is ignored, Load Simulated Data works for every role in a demo environment and is refused (403) elsewhere and (409) when patients exist, the sample composition, policy validity of every placement and timestamps, and Reset Demo Data clearing back to blank. Latest run: rbac 133, validation 73, workflow 263, rooms-admin 64, reset 23, demo-seed 67, audit 49 on SQLite; policy, demo-reset and schema scripts 120; store 755; shared 286; audio 24. Browser E2E (`tests/e2e.browser.cjs`): 250 checks per mode (266 in shared mode), passing on the static site, the PHP backend on SQLite and the shared (Vercel-style) handler. The MySQL path is not executed here.
+The PHP run includes `tests/demo-seed.test.mjs` (67 checks): a fresh server is blank, `OCCUAID_SEED_DEMO=1` is ignored, Load Simulated Data works for every role in a demo environment and is refused (403) elsewhere and (409) when patients exist, the sample composition, policy validity of every placement and timestamps, and Reset Demo Data clearing back to blank. Latest run: rbac 133, validation 73, workflow 263, rooms-admin 64, reset 23, demo-seed 67, audit 49 on SQLite; policy, demo-reset and schema scripts 120; store 755; shared 286; audio 24; mascot 56. Browser E2E (`tests/e2e.browser.cjs`): 250 checks per mode (266 in shared mode), passing on the static site, the PHP backend on SQLite and the shared (Vercel-style) handler. The MySQL path is not executed here.
 
 `tests/schema.test.php` checks the indexes and the placement rule directly in SQL on a fresh database and on a database built from the earlier schema (`tests/fixtures/schema.sqlite.before-dba-review.sql`). `tests/audit.test.mjs` checks the audit rows written by each room action.
 

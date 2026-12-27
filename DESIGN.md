@@ -66,6 +66,8 @@ Full rules are in `.kiro/steering/occuaid-brand.md`.
 - **Operate mode**: mascots are excluded from dense data views (tables, room grids, forms in progress). They appear in empty, error, 404 and landing states only.
 - **Bog**: 20% spawn chance on route change, tooltip `BOG-01 // SYSTEMS NOMINAL`, click opens a diagnostics drawer (sync latency, cache timestamp, `LET BOG NAP`). Pats count in `localStorage` key `occuaid_bog_pats`; every 5 pats fires `bog.resolved`. The fault boundary shows Bog on offline, 5xx or 404 (`bog.crash` or `bog.error`, then `bog.patched` for 3 seconds).
 
+**Event bus and fault boundary.** `window.Mascots.emit(name)` dispatches `new CustomEvent('occuaid:event', { detail: { name } })` for `bog.crash`, `bog.error`, `bog.patched` and `bog.resolved`. `navigate()` also dispatches `routechange`, which is the Bog spawn trigger. Offline and 5xx emit `bog.crash`, 404 (including an unknown route) emits `bog.error`, and a successful retry emits `bog.patched` and shows the patched Bog for 3000 ms. The setup screen (503 `database_not_configured`) and sign-in (401) are not faults.
+
 ## 3. Components
 
 - **Site header**: sticky, 4px blue top rule, glass background. Nav links are 44px tall with a 2px underline for `aria-current`. Below 640px a 44px menu button opens a mobile nav (same glass, 44px rows).
