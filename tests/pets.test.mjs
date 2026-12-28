@@ -257,7 +257,9 @@ check('css: container pointer-events none, z-index 35, sprite auto',
   const fin = /translate3d\((-?\d+)px,(-?\d+)px/.exec(b.style.transform || '');
   check('sandbox spawn rests clear of a page button at the default corner', !!fin && mod.isClear(+fin[1], +fin[2], 72, [btnRect]));
 }
-check('css: moving pets use a lighter outline than the page-wide five-shadow one', /#pet-root \.mascot\s*\{\s*filter:\s*drop-shadow\([^;]*\) drop-shadow\([^;]*\);\s*\}/.test(css));
+const styleCss = readFileSync(new URL('../docs/style.css', import.meta.url), 'utf8');
+check('css: pets have no always-on dark #pet-root .mascot drop-shadow filter (sticker art carries the outline)', !/#pet-root \.mascot\s*\{[^}]*filter\s*:[^}]*drop-shadow/.test(css));
+check('css: style.css keeps the .mascot--nosticker fallback outline', /\.mascot--nosticker\s*\{[^}]*filter\s*:[^}]*drop-shadow/.test(styleCss));
 check('css: touch-action none on the sprite only, tray targets are 44px, tray hidden under 1024',
   /\.pet\s*\{[^}]*touch-action:\s*none/.test(css) && !/#pet-root\s*\{[^}]*touch-action/.test(css) && /min-height:\s*44px/.test(css) && /#pet-tray\s*\{\s*display:\s*none/.test(css));
 check('css: tray has no glass or blur behind it', !/backdrop-filter/.test(css));
