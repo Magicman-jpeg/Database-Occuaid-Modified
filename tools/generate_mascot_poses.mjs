@@ -2,21 +2,26 @@
 // Generates the missing desktop-pet pose frames (walk_1, walk_2, nap, dangle, pat, peek) for Aida, Doe, Mii and Pip
 // (Bog already has his set) with the Gemini image API, from the owner's reference art, then runs them through the existing sprite pipeline.
 //
-//   export GEMINI_API_KEY=...          # this shell only; the script reads the key from the environment and nowhere else
+//   export GEMINI_API_KEY=...          # bash; this shell only. The script reads the key from the environment and nowhere else
+//   $env:GEMINI_API_KEY = "..."        # PowerShell, same rule
 //   node tools/generate_mascot_poses.mjs --list-models
 //   node tools/generate_mascot_poses.mjs --dry-run
-//   node tools/generate_mascot_poses.mjs --contact /tmp/poses.png --verify
+//   node tools/generate_mascot_poses.mjs --limit 1 --contact poses.png      # one pose end to end: generate, sprite, contact sheet
+//   node tools/generate_mascot_poses.mjs --contact C:\Users\me\poses.png    # all 24 (Windows path; any path works, parent folders are created)
 //
 // Flags
 //   --list-models      GET /v1beta/models and print the models that look image-capable
-//   --model <name>     image model (default: env GEMINI_IMAGE_MODEL, else the first available gemini image model)
+//   --model <name>     image model (default: env GEMINI_IMAGE_MODEL, else gemini-3.1-flash-image)
+//   --limit <n>        generate at most n poses this run (try 1 or 2 before the full 24); skipped poses do not count
 //   --only <regex>     keep poses whose key (aida_walk_1) matches
 //   --dry-run          print the planned requests and prompts, call nothing, needs no key
 //   --out <dir>        raw output folder (default docs/assets/mascots/generated/)
 //   --force            overwrite raw files that already exist (default: skip them)
 //   --no-process       stop after the raw images (skip the sprite step)
 //   --process-only     skip the API, only re-run the sprite step on the raw files already in --out (after editing rejects.txt)
-//   --contact <png>    contact sheet of the built sprites on white, gray and #0C0C0F (forwarded to build_mascot_art.mjs)
+//   --contact <png>    after generating, build the sprites and write a contact sheet (white, gray and #0C0C0F, each cell labelled
+//                      with its pose key) to exactly this path. Includes the raw files already in --out, so it also works when
+//                      every pose was generated earlier. Needs headless Chromium and playwright-core (see CHROME, PLAYWRIGHT_CORE)
 //   --verify           check the built sprites against the V7.1 spec (forwarded to build_mascot_art.mjs)
 //   --help
 //
@@ -29,14 +34,14 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MASCOT_DIR = path.join(ROOT, 'docs', 'assets', 'mascots');
 export const DEFAULT_OUT = path.join(MASCOT_DIR, 'generated');
 export const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-export const DEFAULT_MODEL = 'gemini-2.5-flash-image';
-const MODEL_PREFERENCE = ['gemini-2.5-flash-image', 'gemini-2.5-flash-image-preview', 'gemini-3-pro-image-preview', 'gemini-2.0-flash-preview-image-generation', 'gemini-2.0-flash-exp-image-generation'];
+export const DEFAULT_MODEL = 'gemini-3.1-flash-image';
 const MAX_RETRIES = 3;
 const MAX_INLINE_BYTES = 14 * 1024 * 1024; // the API limits one request to about 20 MB
 const MAX_REFS = 2;
@@ -88,7 +93,7 @@ export { POSES, CHARACTERS };
 
 // ------------------------------------------------------------------ args
 export function parseArgs(argv) {
-  const o = { listModels: false, model: null, only: null, dryRun: false, out: null, force: false, noProcess: false, processOnly: false, contact: null, verify: false, help: false };
+  const o = { listModels: false, model: null, only: null, dryRun: false, out: null, force: false, noProcess: false, processOnly: false, contact: null, limit: null, verify: false, help: false };
   const need = (i, flag) => { if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) throw new Error(`${flag} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -102,7 +107,11 @@ export function parseArgs(argv) {
     else if (a === '--model') o.model = need(i++, a);
     else if (a === '--out') o.out = need(i++, a);
     else if (a === '--contact') o.contact = need(i++, a);
-    else if (a === '--only') {
+    else if (a === '--limit') {
+      const v = need(i++, a);
+      if (!/^[1-9]\d*$/.test(v)) throw new Error('--limit needs a whole number of 1 or more');
+      o.limit = Number(v);
+    } else if (a === '--only') {
       const v = need(i++, a);
       try { o.only = new RegExp(v); } catch (e) { throw new Error(`--only is not a valid regex: ${e.message}`); }
     } else throw new Error(`unknown argument ${a}`);
@@ -123,10 +132,6 @@ export function imageModels(models) {
   return models
     .filter((m) => /image/i.test(m.name || '') && (m.supportedGenerationMethods || []).includes('generateContent'))
     .map((m) => String(m.name).replace(/^models\//, ''));
-}
-export function pickModel(names) {
-  for (const p of MODEL_PREFERENCE) if (names.includes(p)) return p;
-  return names.find((n) => /^gemini/.test(n)) || null;
 }
 export async function listModels({ fetchImpl, apiKey }) {
   const out = [];
@@ -282,8 +287,59 @@ export function followUp(outDir) {
   ].join('\n');
 }
 
+// ------------------------------------------------------------------ environment (Windows, macOS, Linux)
+/** Absolute form of a user-typed path. `pathMod` is injectable so tests can check Windows paths (path.win32) on any OS. */
+export function resolveUserPath(p, pathMod = path) { return pathMod.resolve(p); }
+
+export function modelNotFoundHint(model) {
+  return `model "${model}" was not found (HTTP 404). Run: node tools/generate_mascot_poses.mjs --list-models, then rerun with --model <name> `
+    + `(or set GEMINI_IMAGE_MODEL; PowerShell: $env:GEMINI_IMAGE_MODEL = "<name>").`;
+}
+
+/**
+ * Finds headless Chromium (CHROME) and playwright-core (PLAYWRIGHT_CORE) for the sprite step, so a missing one is reported before
+ * any paid API call. An explicit env value must exist; otherwise common install locations are tried. Returns { chrome, pw, errors }.
+ */
+export function resolveBrowser(env = process.env, { exists = existsSync, platform = process.platform, resolveModule } = {}) {
+  const errors = [];
+  const w = path.win32;
+  const winRoots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean);
+  const chromeCandidates = platform === 'win32'
+    ? winRoots.flatMap((r) => [w.join(r, 'Google', 'Chrome', 'Application', 'chrome.exe'), w.join(r, 'Microsoft', 'Edge', 'Application', 'msedge.exe')])
+    : platform === 'darwin'
+      ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium']
+      : ['/inner_container/opt/playwright/chromium-1232/chrome-linux64/chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'];
+  let chrome = env.CHROME || null;
+  if (chrome) { if (!exists(chrome)) { errors.push(`CHROME points to a file that does not exist: ${chrome}`); chrome = null; } }
+  else {
+    chrome = chromeCandidates.find((c) => exists(c)) || null;
+    if (!chrome) errors.push('headless Chromium was not found (CHROME is not set and Chrome or Edge is not in the usual place)');
+  }
+  const req = createRequire(path.join(ROOT, 'package.json'));
+  const tryResolve = resolveModule || ((n) => { try { return path.dirname(req.resolve(`${n}/package.json`)); } catch { return null; } });
+  let pw = env.PLAYWRIGHT_CORE || null;
+  if (pw) { if (!exists(pw)) { errors.push(`PLAYWRIGHT_CORE points to a folder that does not exist: ${pw}`); pw = null; } }
+  else {
+    pw = tryResolve('playwright-core') || ['/projects/sandbox/.pw/playwright-core'].find((c) => exists(c)) || null;
+    if (!pw) errors.push('playwright-core was not found (PLAYWRIGHT_CORE is not set and it is not installed next to this repo)');
+  }
+  return { chrome, pw, errors };
+}
+export function browserHelp(errors) {
+  return [
+    'error: the sprite step needs headless Chromium and the playwright-core module, and nothing was generated yet:',
+    ...errors.map((e) => `  - ${e}`),
+    'Fix (PowerShell, this window only):',
+    '  $env:CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"      # Chrome or Edge (msedge.exe) both work',
+    '  npm install playwright-core --prefix "$env:USERPROFILE\\pw"                    # once; installs outside the repo',
+    '  $env:PLAYWRIGHT_CORE = "$env:USERPROFILE\\pw\\node_modules\\playwright-core"',
+    'Fix (bash): export CHROME=/path/to/chrome PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core',
+    'Or add --no-process to only download the raw images now.',
+  ].join('\n');
+}
+
 // ------------------------------------------------------------------ main
-const USAGE = `Usage: node tools/generate_mascot_poses.mjs [--list-models] [--model name] [--only regex] [--dry-run] [--out dir]
+const USAGE = `Usage: node tools/generate_mascot_poses.mjs [--list-models] [--model name] [--only regex] [--limit n] [--dry-run] [--out dir]
        [--force] [--no-process] [--process-only] [--contact png] [--verify]
 Reads the API key from the GEMINI_API_KEY environment variable only. See the header of this file and docs/assets/mascots/README.md.`;
 
@@ -292,49 +348,56 @@ export async function main(argv, env = process.env, deps = {}) {
   const log = deps.log || ((s) => console.log(s));
   const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const runBuild = deps.runBuild || ((args, e) => spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit', env: e }).status ?? 1);
+  const findBrowser = deps.resolveBrowser || (() => resolveBrowser(env));
   const apiKey = (env.GEMINI_API_KEY || '').trim();
   const safe = (s) => redact(s, apiKey);
   let o;
   try { o = parseArgs(argv); } catch (e) { log(`error: ${e.message}\n${USAGE}`); return 2; }
   if (o.help) { log(USAGE); return 0; }
+  if (o.noProcess && o.contact) { log('error: --contact needs the sprite step; remove --no-process.'); return 2; }
   const outDir = path.resolve(o.out || DEFAULT_OUT);
-  const needKey = () => { if (apiKey) return true; log('error: GEMINI_API_KEY is not set. Create a key in Google AI Studio and run: export GEMINI_API_KEY=... (this shell only)'); return false; };
+  const contactPath = o.contact ? resolveUserPath(o.contact) : null;
+  const needKey = () => { if (apiKey) return true; log('error: GEMINI_API_KEY is not set. Create a key in Google AI Studio, then set it in this shell only.\n  PowerShell: $env:GEMINI_API_KEY = "..."\n  bash:       export GEMINI_API_KEY=...'); return false; };
 
   try {
     if (o.listModels) {
       if (!needKey()) return 2;
       const models = await listModels({ fetchImpl, apiKey });
       const names = imageModels(models);
-      log(names.length ? names.map((n) => `${n}${n === pickModel(names) ? '   <- auto-pick' : ''}`).join('\n') : 'no model with "image" in its name supports generateContent for this key');
+      log(names.length ? names.map((n) => `${n}${n === DEFAULT_MODEL ? '   <- default' : ''}`).join('\n') : 'no model with "image" in its name supports generateContent for this key');
+      if (names.length && !names.includes(DEFAULT_MODEL)) log(`note: the default ${DEFAULT_MODEL} is not in this list; pass one of the names above with --model.`);
       log(`(${models.length} models in total; the list API does not report output modalities, so "image-capable" is judged by the model name)`);
       return 0;
     }
 
-    const { jobs, skipped } = planJobs({ only: o.only, outDir, force: o.force });
+    const planned = planJobs({ only: o.only, outDir, force: o.force });
+    const skipped = planned.skipped;
+    const jobs = o.limit ? planned.jobs.slice(0, o.limit) : planned.jobs;
+    const notSelected = planned.jobs.length - jobs.length;
     for (const s of skipped) log(`skip ${s.key}: ${s.reason}`);
     const written = [];
+    let failed = 0, generationRan = false;
+    const endLines = () => {
+      if (contactPath && existsSync(contactPath)) log(`contact sheet: ${contactPath}`);
+      if (generationRan) log(`poses: ${written.length} generated, ${skipped.length} skipped, ${failed} failed${notSelected ? ` (${notSelected} more not selected because of --limit ${o.limit})` : ''}`);
+    };
 
     if (!o.processOnly) {
-      const model0 = o.model || env.GEMINI_IMAGE_MODEL || null;
+      const model = o.model || env.GEMINI_IMAGE_MODEL || DEFAULT_MODEL;
       if (o.dryRun) {
-        const model = model0 || `${DEFAULT_MODEL} (default; the real run auto-picks from --list-models)`;
-        log(`dry run: ${jobs.length} request(s), model ${model}, output ${rel(outDir)}`);
+        log(`dry run: ${jobs.length} request(s), model ${model}, output ${rel(outDir)}${notSelected ? `, ${notSelected} more not selected because of --limit ${o.limit}` : ''}`);
         for (const j of jobs) {
           const refs = loadRefs(j.refFiles);
-          const req = buildRequest({ model: model0 || DEFAULT_MODEL, apiKey: '<GEMINI_API_KEY from env>', prompt: j.prompt, refs });
+          const req = buildRequest({ model, apiKey: '<GEMINI_API_KEY from env>', prompt: j.prompt, refs });
           log(`\n== ${j.key}\nPOST ${req.url}\nheaders: ${JSON.stringify(req.init.headers)}\nrefs: ${refs.map((r) => `${r.name} (${r.mime})`).join(', ')}\nbody: parts = [${refs.map((r) => `inline_data ${r.mime} <${Math.round(r.data.length * 0.75 / 1024)} KB>`).join(', ')}, text(prompt)], generationConfig = ${JSON.stringify(JSON.parse(req.init.body).generationConfig)}\nprompt: ${j.prompt}`);
         }
         return 0;
       }
       if (jobs.length) {
         if (!needKey()) return 2;
-        let model = model0;
-        if (!model) {
-          model = pickModel(imageModels(await listModels({ fetchImpl, apiKey })));
-          if (!model) { log('error: no image model found for this key. Run --list-models, or pass --model / GEMINI_IMAGE_MODEL.'); return 1; }
-        }
+        if (!o.noProcess) { const b = findBrowser(); if (b.errors.length) { log(browserHelp(b.errors)); return 2; } }
+        generationRan = true;
         log(`model ${model}, ${jobs.length} pose(s) -> ${rel(outDir)}`);
-        let failed = 0;
         for (const j of jobs) {
           log(`generating ${j.key} ...`);
           try {
@@ -343,9 +406,13 @@ export async function main(argv, env = process.env, deps = {}) {
             written.push(j.key);
             log(`  saved ${rel(file)}`);
           } catch (e) {
-            if (e instanceof ApiError) { // 400/401/403 and exhausted 429/5xx: stop, the next pose would fail the same way
-              log(`stopped at ${j.key}: ${safe(e.message)}`);
+            if (e instanceof ApiError) { // 400/401/403/404 and exhausted 429/5xx: stop, the next pose would fail the same way
+              failed++;
+              log(`stopped at ${j.key}: ${e.status === 404 ? safe(modelNotFoundHint(model)) : safe(e.message)}`);
+              if (e.status === 404) log(`  API said: ${safe(e.message)}`);
               if (e.status === 429) log('quota or rate limit: wait a while (or check your plan in AI Studio), then rerun; finished poses are kept and skipped.');
+              log(`${jobs.length - written.length - failed} pose(s) not attempted.`);
+              endLines();
               return 1;
             }
             failed++;
@@ -354,19 +421,29 @@ export async function main(argv, env = process.env, deps = {}) {
           await sleep(1000);
         }
         if (failed) log(`${failed} pose(s) failed; rerun to retry just those.`);
-      } else log('nothing to generate.');
+        if (!written.length) { log('error: every pose failed.'); endLines(); return 1; }
+      } else { generationRan = true; log('nothing to generate.'); }
     }
 
-    if (o.noProcess) return 0;
-    const keys = o.processOnly ? allRows().filter((r) => (!o.only || o.only.test(r.key)) && existingRaw(outDir, r.key)).map((r) => r.key) : written;
-    if (!keys.length) { log('no raw images to process.'); return 0; }
+    if (o.noProcess) { endLines(); return 0; }
+    if (!o.processOnly && !written.length && !contactPath) { log('no raw images to process.'); endLines(); return 0; }
+    // With --contact the sheet covers every raw file already in --out too, so it works after an earlier run and after --limit.
+    const rejects = readRejects(outDir);
+    const keys = (o.processOnly || contactPath)
+      ? allRows().filter((r) => (!o.only || o.only.test(r.key)) && !rejects.has(r.key) && existingRaw(outDir, r.key)).map((r) => r.key)
+      : written;
+    if (!keys.length) { log(contactPath ? 'error: nothing to put on the contact sheet: no raw images in ' + rel(outDir) + ' (generation produced none).' : 'no raw images to process.'); endLines(); return contactPath ? 1 : 0; }
+    const b = findBrowser();
+    if (b.errors.length) { log(browserHelp(b.errors)); return 2; }
     const args = [path.join('tools', 'build_mascot_art.mjs'), '--only', `^(${keys.join('|')})$`];
-    if (o.contact) args.push('--contact', path.resolve(o.contact));
+    if (contactPath) { mkdirSync(path.dirname(contactPath), { recursive: true }); args.push('--contact', contactPath); }
     if (o.verify) args.push('--verify');
     log(`\nprocessing ${keys.length} sprite(s) with tools/build_mascot_art.mjs ...`);
-    const status = runBuild(args, { ...env, GEN_DIR: outDir });
-    if (status !== 0) { log(`sprite step failed (exit ${status}). Fix or reject the frame named above, then rerun with --process-only.`); return 1; }
+    const status = runBuild(args, { ...env, GEN_DIR: outDir, ...(b.chrome ? { CHROME: b.chrome } : {}), ...(b.pw ? { PLAYWRIGHT_CORE: b.pw } : {}) });
+    if (status !== 0) { log(`sprite step failed (exit ${status}). Fix or reject the frame named above, then rerun with --process-only.`); endLines(); return 1; }
+    if (contactPath && !existsSync(contactPath)) { log(`error: the sprite step finished but no contact sheet exists at ${contactPath}`); endLines(); return 1; }
     log(followUp(outDir));
+    endLines();
     return 0;
   } catch (e) {
     log(`error: ${safe(e && e.message)}`);
