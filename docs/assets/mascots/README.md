@@ -71,7 +71,7 @@ that pose's rule. `tests/sprites.test.mjs` recomputes from the decoded sprite wh
 when a rule no longer fits (not centered, feet off the box bottom, head off the box top, or a missing rule).
 
 Cache: the WebP files keep their names on disk. The loader appends `?v=<version>` to every URL under
-`assets/mascots/art/` (the registry's `version`, now 3) and fetches the registry as `mascotRegistry.json?v=3`, so a
+`assets/mascots/art/` (the registry's `version`, now 4) and fetches the registry as `mascotRegistry.json?v=4`, so a
 browser or CDN copy of old art or an old registry is not reused. SVG fallbacks and registries without a `version` get no
 query. To ship new art, bump the version in three places together: `reg.version` in `tools/build_mascot_art.mjs` (the
 script rewrites the registry and keeps the number), `MASCOT_ART_VERSION` in `docs/mascots.js`, and the `?v=` on the two
@@ -244,3 +244,16 @@ The new PNGs are the owner's cropped panels (2000 px, opaque white panel backgro
 
 Uploads that are reference only and not cut: `Aida with logo.jpg`, `Bog character.jpg` (a PNG-tuber sheet with a
 credit and banner text), `Occu Aid staff pt 1.jpeg` and `Occu Aid staff pt 2.jpeg` (rosters).
+
+## Dark-mode sticker art
+
+`tools/build_mascot_stickers.mjs` writes `art/<name>_sticker.webp` for every sprite (favicons excluded) and sets `sticker` /
+`stickerFrames` on each registry entry. A sticker is the sprite scaled to about 91% about the ground line, an opaque white band
+8 px wide hugging the alpha silhouette (euclidean, so rounded corners), a 2 px `#0C0C0F` ring just outside it, and the sprite on
+top. It is moved so its lowest opaque row is Y=236 and it stays centred on X=128, so the sprite contract and the per-pose fit
+rules in `style.css` apply to sticker files unchanged. `tools/build_mascot_art.mjs` runs the sticker tool after a full build
+(a full build deletes every art file); `--only` leaves stickers alone. Preview: `node tools/build_mascot_stickers.mjs --contact out.png`.
+
+`docs/mascots.js` uses the sticker src in dark mode (`html[data-theme=dark]`, or no `data-theme` and `prefers-color-scheme: dark`),
+and follows theme changes at runtime. If a sticker fails to load it shows the plain sprite and adds `.mascot--nosticker`, which
+`style.css` outlines with stacked white drop-shadows. Light mode never uses stickers.

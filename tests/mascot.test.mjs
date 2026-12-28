@@ -80,11 +80,14 @@ check('every src is the owner\'s art: a relative assets/mascots/art/ .webp', ent
 check('every frame is a relative assets/mascots/art/ .webp', entries.every(([, e]) => !e.frames || (e.frames.length === 3 && e.frames.every((f) => ART.test(f)))));
 check('every entry keeps an in-house SVG fallback', entries.every(([, e]) => SVG.test(e.fallback || '')), entries.filter(([, e]) => !SVG.test(e.fallback || '')).map(([k]) => k).join(', '));
 check('every SVG fallback frame set has 3 SVGs', entries.every(([, e]) => !e.fallbackFrames || (e.fallbackFrames.length === 3 && e.fallbackFrames.every((f) => SVG.test(f)))));
-const files = [...new Set(entries.flatMap(([, e]) => [e.src, ...(e.frames || []), e.fallback, ...(e.fallbackFrames || [])].filter(Boolean)))];
+const files = [...new Set(entries.flatMap(([, e]) => [e.src, ...(e.frames || []), e.fallback, ...(e.fallbackFrames || []), e.sticker, ...(e.stickerFrames || [])].filter(Boolean)))];
 const docFile = (f) => new URL('../docs/' + f, import.meta.url);
 const missing = files.filter((f) => !existsSync(docFile(f)));
 check('every registry file (art and SVG fallback) exists in docs/', missing.length === 0, missing.join(', '));
 check('every mascot SVG is under 15 KB', files.filter((f) => f.endsWith('.svg')).every((f) => !existsSync(docFile(f)) || statSync(docFile(f)).size < 15000));
+const STICKER = /^assets\/mascots\/art\/[a-z0-9_]+_sticker\.webp$/;
+check('every non-favicon entry has a sticker file named after its src', entries.every(([, e]) => /aida_favicon/.test(e.src) || (e.sticker === e.src.replace(/\.webp$/, '_sticker.webp') && STICKER.test(e.sticker))));
+check('animated entries have 3 sticker frames matching their frames', entries.filter(([, e]) => e.frames).every(([, e]) => e.stickerFrames && e.stickerFrames.length === 3 && e.stickerFrames.every((f, i) => f === e.frames[i].replace(/\.webp$/, '_sticker.webp'))));
 const artFiles = files.filter((f) => f.endsWith('.webp') && existsSync(docFile(f)));
 const big = artFiles.filter((f) => statSync(docFile(f)).size >= 60 * 1024);
 check('every art WebP is under 60 KB', big.length === 0, big.join(', '));
@@ -326,6 +329,44 @@ check('frame interval is 8 FPS', mod.FRAME_MS === 125);
   check('cache version: registry, mascots.js and favicon links agree', !!loaderVer && Number(loaderVer[1]) === registryJson.version && favVers.length === 2 && favVers.every((v) => v === registryJson.version));
   const css = readFileSync(new URL('../docs/style.css', import.meta.url), 'utf8');
   for (const k of ['doe_error', 'doe_ready', 'doe_rates', 'pip_happy', 'aida_empty']) check(`style.css has a fit rule for ${k}`, css.includes(`art/${k}_`) && css.includes(`art/${k}.webp`) || css.includes(`art/${k}`));
+}
+
+// ---- dark-mode sticker swap
+{
+  const withRoot = (theme, scheme) => {
+    const root = { theme, getAttribute: (k) => (k === 'data-theme' ? root.theme : null) };
+    const mq = { fn: (q) => ({ addEventListener() {}, get matches() { return /color-scheme/.test(q) ? scheme : /reduce/.test(q) ? false : true; } }) };
+    const t = make({ mq });
+    t.doc.documentElement = root;
+    const t2 = make({ mq, document: t.doc, fetch: t.env.fetch });
+    return { root, m: t2.m, timers: t2.timers };
+  };
+  const R = /art\/bog_idle_1_sticker\.webp(\?v=[0-9a-z]+)?$/;
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+  const dark = withRoot('dark', false); const di = dark.m.render('bog_idle'); await flush();
+  check('data-theme=dark uses the sticker src', R.test(di.src), di.src);
+  check('data-theme=dark uses the sticker frames', dark.m.render('bog_idle', { animate: false }) && dark.m.entry('bog_idle').stickerFrames.length === 3);
+  const light = withRoot('light', true); const li = light.m.render('bog_idle'); await flush();
+  check('data-theme=light never uses stickers, even when the OS is dark', /art\/bog_idle_1\.webp/.test(li.src) && !/sticker/.test(li.src), li.src);
+  const sys = withRoot(null, true); const si = sys.m.render('bog_idle'); await flush();
+  check('no data-theme follows prefers-color-scheme: dark', R.test(si.src), si.src);
+  const sysLight = withRoot(null, false); const sl = sysLight.m.render('bog_idle'); await flush();
+  check('no data-theme and a light OS uses the plain sprite', /art\/bog_idle_1\.webp/.test(sl.src) && !/sticker/.test(sl.src), sl.src);
+  // a theme change after render swaps the src
+  dark.root.theme = 'light'; di.__mascot.theme();
+  check('switching to light swaps back to the plain sprite', /art\/bog_idle_1\.webp/.test(di.src) && !/sticker/.test(di.src), di.src);
+  dark.root.theme = 'dark'; di.__mascot.theme();
+  check('switching to dark swaps in the sticker', R.test(di.src), di.src);
+  // missing sticker: plain sprite + CSS outline class, not a placeholder
+  const bad = withRoot('dark', false); const bi = bad.m.render('bog_idle'); await flush();
+  bi.onerror();
+  check('a missing sticker falls back to the plain sprite', /art\/bog_idle_1\.webp/.test(bi.src) && !/sticker/.test(bi.src) && !bi.getAttribute('data-placeholder'), bi.src);
+  check('a missing sticker adds the CSS outline class', /\bmascot--nosticker\b/.test(bi.className), bi.className);
+  bad.root.theme = 'light'; bi.__mascot.theme(); bad.root.theme = 'dark'; bi.__mascot.theme();
+  check('a failed sticker is not retried on theme changes', !/sticker\.webp/.test(bi.src), bi.src);
+  const css = readFileSync(new URL('../docs/style.css', import.meta.url), 'utf8');
+  check('style.css: .mascot--nosticker outline for the theme attribute and the OS scheme',
+    /:root\[data-theme="dark"\] \.mascot--nosticker \{ filter: drop-shadow/.test(css) && /:root:not\(\[data-theme\]\) \.mascot--nosticker \{ filter: drop-shadow/.test(css));
 }
 
 finish();

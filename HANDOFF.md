@@ -206,7 +206,7 @@ gh api repos/Magicman-jpeg/Database-Occuaid-Modified/pages/builds/latest
 ```
 
    Look for `state: success` on the first and `status: built` on the second. Then open `<vercel url>/api/health` and reload the site with Ctrl+Shift+R.
-5. **Cache-bust strings in `docs/index.html`** to bump when you change a file: `?v=20260101a` on `style.css`, `layout.css`, `landing.css`, `pets.css`, `fx.css`, `audio.js`, `mascots.js`, `fx.js`, `pets.js`, `layout.js`, `landing.js`, `app.js`; `?v=20250603a` on `store.js`; `?v=3` on the favicon links (mascot art version, see section 4).
+5. **Cache-bust strings in `docs/index.html`** to bump when you change a file: `?v=20260101a` on `style.css`, `layout.css`, `landing.css`, `pets.css`, `fx.css`, `audio.js`, `mascots.js`, `fx.js`, `pets.js`, `layout.js`, `landing.js`, `app.js`; `?v=20250603a` on `store.js`; `?v=4` on the favicon links (mascot art version, see section 4).
 6. Known sandbox behavior: `git push` can fail once with a 403 tunnel error. Retry and it succeeds.
 
 ## 7. Decisions and constraints to keep
@@ -256,5 +256,5 @@ gh api repos/Magicman-jpeg/Database-Occuaid-Modified/pages/builds/latest
 - Music is ON by default after the first user gesture. A saved `0` stays off. While the browser blocks audio, a status hint "Tap anywhere to start music" shows next to the toggle (the sidebar reserves that line so controls never shift).
 - Pet tray `#pet-tray` (bottom left, offset by the 14rem rail, 44px targets, hidden below 1024px): spawn or dismiss Aida, Bog, Doe, Mii, Pip.
 - Sign-in shows the rule hint `#login-rule-hint` (5 wrong tries pause sign-in for 30 seconds, password rule) and the Aida Hospital Cross (`aida_emblem`) beside the mark.
-- Dark mode mascots get a thin dark inner and white outer outline (layered drop-shadows in `style.css`).
+- Dark mode mascots use baked die-cut sticker art (`art/*_sticker.webp`: white band plus dark ring, see `docs/assets/mascots/README.md`); a missing sticker falls back to the plain sprite with a CSS outline (`.mascot--nosticker`).
 - `.auth-aux .button` can shrink and wrap, so REGISTER STAFF ACCOUNT fits the card at 320px.

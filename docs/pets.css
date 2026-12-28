@@ -37,9 +37,4 @@ html[data-mascots="off"] #pet-root { display: none; }
 .pet-tray__item[aria-pressed="true"] { border-color: var(--blue, #2563eb); background: var(--blue-soft, #eff6ff); color: var(--blue, #2563eb); }
 @media (max-width: 1023.98px) { #pet-tray { display: none; } }
 html[data-mascots="off"] #pet-tray { display: none; }
-/* Moving pets: a lighter sticker edge (two small shadows instead of five) so the compositor repaints less per frame. */
-:root[data-theme="dark"] #pet-root .mascot { filter: drop-shadow(0 0 .6px #0c0c0f) drop-shadow(0 0 1px #fff); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) #pet-root .mascot { filter: drop-shadow(0 0 .6px #0c0c0f) drop-shadow(0 0 1px #fff); }
-}
 @media (forced-colors: active) { #pet-root .mascot { filter: none !important; } }

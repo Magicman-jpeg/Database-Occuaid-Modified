@@ -1,53 +1,61 @@
 {
- "version": 3,
+ "version": 4,
  "mascots": {
   "aida_available": {
    "src": "assets/mascots/art/aida_available.webp",
    "tier": 1,
    "character": "aida",
-   "fallback": "assets/mascots/aida_available.svg"
+   "fallback": "assets/mascots/aida_available.svg",
+   "sticker": "assets/mascots/art/aida_available_sticker.webp"
   },
   "aida_celebrate": {
    "src": "assets/mascots/art/aida_celebrate.webp",
    "tier": 1,
    "character": "aida",
-   "fallback": "assets/mascots/aida_celebrate.svg"
+   "fallback": "assets/mascots/aida_celebrate.svg",
+   "sticker": "assets/mascots/art/aida_celebrate_sticker.webp"
   },
   "aida_confused": {
    "src": "assets/mascots/art/aida_confused.webp",
    "tier": 1,
    "character": "aida",
-   "fallback": "assets/mascots/aida_confused.svg"
+   "fallback": "assets/mascots/aida_confused.svg",
+   "sticker": "assets/mascots/art/aida_confused_sticker.webp"
   },
   "aida_emblem": {
    "src": "assets/mascots/art/aida_emblem.webp",
    "tier": 1,
    "character": "aida",
-   "fallback": "assets/mascots/aida_emblem.svg"
+   "fallback": "assets/mascots/aida_emblem.svg",
+   "sticker": "assets/mascots/art/aida_emblem_sticker.webp"
   },
   "aida_empty_1": {
    "src": "assets/mascots/art/aida_empty.webp",
    "tier": 1,
    "character": "aida",
-   "fallback": "assets/mascots/aida_empty_1.svg"
+   "fallback": "assets/mascots/aida_empty_1.svg",
+   "sticker": "assets/mascots/art/aida_empty_sticker.webp"
   },
   "aida_empty_2": {
    "src": "assets/mascots/art/aida_empty.webp",
    "tier": 1,
    "character": "aida",
-   "fallback": "assets/mascots/aida_empty_2.svg"
+   "fallback": "assets/mascots/aida_empty_2.svg",
+   "sticker": "assets/mascots/art/aida_empty_sticker.webp"
   },
   "aida_empty_3": {
    "src": "assets/mascots/art/aida_empty.webp",
    "tier": 1,
    "character": "aida",
-   "fallback": "assets/mascots/aida_empty_3.svg"
+   "fallback": "assets/mascots/aida_empty_3.svg",
+   "sticker": "assets/mascots/art/aida_empty_sticker.webp"
   },
   "aida_error": {
    "src": "assets/mascots/art/aida_error.webp",
    "tier": 1,
    "character": "aida",
-   "fallback": "assets/mascots/aida_error.svg"
+   "fallback": "assets/mascots/aida_error.svg",
+   "sticker": "assets/mascots/art/aida_error_sticker.webp"
   },
   "aida_favicon": {
    "src": "assets/mascots/art/aida_favicon.webp",
@@ -64,55 +72,69 @@
     "assets/mascots/art/aida_idle_2.webp",
     "assets/mascots/art/aida_idle_3.webp"
    ],
-   "fallback": "assets/mascots/aida_available.svg"
+   "fallback": "assets/mascots/aida_available.svg",
+   "sticker": "assets/mascots/art/aida_idle_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/aida_idle_1_sticker.webp",
+    "assets/mascots/art/aida_idle_2_sticker.webp",
+    "assets/mascots/art/aida_idle_3_sticker.webp"
+   ]
   },
   "aida_idle_1": {
    "tier": 1,
    "character": "aida",
    "src": "assets/mascots/art/aida_idle_1.webp",
-   "fallback": "assets/mascots/aida_available.svg"
+   "fallback": "assets/mascots/aida_available.svg",
+   "sticker": "assets/mascots/art/aida_idle_1_sticker.webp"
   },
   "aida_idle_2": {
    "tier": 1,
    "character": "aida",
    "src": "assets/mascots/art/aida_idle_2.webp",
-   "fallback": "assets/mascots/aida_available.svg"
+   "fallback": "assets/mascots/aida_available.svg",
+   "sticker": "assets/mascots/art/aida_idle_2_sticker.webp"
   },
   "aida_idle_3": {
    "tier": 1,
    "character": "aida",
    "src": "assets/mascots/art/aida_idle_3.webp",
-   "fallback": "assets/mascots/aida_available.svg"
+   "fallback": "assets/mascots/aida_available.svg",
+   "sticker": "assets/mascots/art/aida_idle_3_sticker.webp"
   },
   "aida_turn_back": {
    "tier": 1,
    "character": "aida",
    "src": "assets/mascots/art/aida_turn_back.webp",
-   "fallback": "assets/mascots/aida_available.svg"
+   "fallback": "assets/mascots/aida_available.svg",
+   "sticker": "assets/mascots/art/aida_turn_back_sticker.webp"
   },
   "aida_turn_front": {
    "tier": 1,
    "character": "aida",
    "src": "assets/mascots/art/aida_turn_front.webp",
-   "fallback": "assets/mascots/aida_available.svg"
+   "fallback": "assets/mascots/aida_available.svg",
+   "sticker": "assets/mascots/art/aida_turn_front_sticker.webp"
   },
   "aida_turn_side": {
    "tier": 1,
    "character": "aida",
    "src": "assets/mascots/art/aida_turn_side.webp",
-   "fallback": "assets/mascots/aida_available.svg"
+   "fallback": "assets/mascots/aida_available.svg",
+   "sticker": "assets/mascots/art/aida_turn_side_sticker.webp"
   },
   "aida_turn_three_quarter": {
    "tier": 1,
    "character": "aida",
    "src": "assets/mascots/art/aida_turn_three_quarter.webp",
-   "fallback": "assets/mascots/aida_available.svg"
+   "fallback": "assets/mascots/aida_available.svg",
+   "sticker": "assets/mascots/art/aida_turn_three_quarter_sticker.webp"
   },
   "aida_wordmark": {
    "src": "assets/mascots/art/aida_wordmark.webp",
    "tier": 1,
    "character": "aida",
-   "fallback": "assets/mascots/aida_wordmark.svg"
+   "fallback": "assets/mascots/aida_wordmark.svg",
+   "sticker": "assets/mascots/art/aida_wordmark_sticker.webp"
   },
   "bog_404": {
    "src": "assets/mascots/art/bog_404_1.webp",
@@ -128,31 +150,41 @@
     "assets/mascots/bog_404_1.svg",
     "assets/mascots/bog_404_2.svg",
     "assets/mascots/bog_404_3.svg"
+   ],
+   "sticker": "assets/mascots/art/bog_404_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/bog_404_1_sticker.webp",
+    "assets/mascots/art/bog_404_2_sticker.webp",
+    "assets/mascots/art/bog_404_3_sticker.webp"
    ]
   },
   "bog_404_1": {
    "src": "assets/mascots/art/bog_404_1.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_404_1.svg"
+   "fallback": "assets/mascots/bog_404_1.svg",
+   "sticker": "assets/mascots/art/bog_404_1_sticker.webp"
   },
   "bog_404_2": {
    "src": "assets/mascots/art/bog_404_2.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_404_2.svg"
+   "fallback": "assets/mascots/bog_404_2.svg",
+   "sticker": "assets/mascots/art/bog_404_2_sticker.webp"
   },
   "bog_404_3": {
    "src": "assets/mascots/art/bog_404_3.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_404_3.svg"
+   "fallback": "assets/mascots/bog_404_3.svg",
+   "sticker": "assets/mascots/art/bog_404_3_sticker.webp"
   },
   "bog_chill": {
    "src": "assets/mascots/art/bog_chill.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_chill.svg"
+   "fallback": "assets/mascots/bog_chill.svg",
+   "sticker": "assets/mascots/art/bog_chill_sticker.webp"
   },
   "bog_crash": {
    "src": "assets/mascots/art/bog_crash_1.webp",
@@ -168,31 +200,41 @@
     "assets/mascots/bog_crash_1.svg",
     "assets/mascots/bog_crash_2.svg",
     "assets/mascots/bog_crash_3.svg"
+   ],
+   "sticker": "assets/mascots/art/bog_crash_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/bog_crash_1_sticker.webp",
+    "assets/mascots/art/bog_crash_2_sticker.webp",
+    "assets/mascots/art/bog_crash_3_sticker.webp"
    ]
   },
   "bog_crash_1": {
    "src": "assets/mascots/art/bog_crash_1.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_crash_1.svg"
+   "fallback": "assets/mascots/bog_crash_1.svg",
+   "sticker": "assets/mascots/art/bog_crash_1_sticker.webp"
   },
   "bog_crash_2": {
    "src": "assets/mascots/art/bog_crash_2.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_crash_2.svg"
+   "fallback": "assets/mascots/bog_crash_2.svg",
+   "sticker": "assets/mascots/art/bog_crash_2_sticker.webp"
   },
   "bog_crash_3": {
    "src": "assets/mascots/art/bog_crash_3.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_crash_3.svg"
+   "fallback": "assets/mascots/bog_crash_3.svg",
+   "sticker": "assets/mascots/art/bog_crash_3_sticker.webp"
   },
   "bog_dangle": {
    "src": "assets/mascots/art/bog_dangle.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_dangle.svg"
+   "fallback": "assets/mascots/bog_dangle.svg",
+   "sticker": "assets/mascots/art/bog_dangle_sticker.webp"
   },
   "bog_error": {
    "src": "assets/mascots/art/bog_error_1.webp",
@@ -208,25 +250,34 @@
     "assets/mascots/bog_error_1.svg",
     "assets/mascots/bog_error_2.svg",
     "assets/mascots/bog_error_3.svg"
+   ],
+   "sticker": "assets/mascots/art/bog_error_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/bog_error_1_sticker.webp",
+    "assets/mascots/art/bog_error_2_sticker.webp",
+    "assets/mascots/art/bog_error_3_sticker.webp"
    ]
   },
   "bog_error_1": {
    "src": "assets/mascots/art/bog_error_1.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_error_1.svg"
+   "fallback": "assets/mascots/bog_error_1.svg",
+   "sticker": "assets/mascots/art/bog_error_1_sticker.webp"
   },
   "bog_error_2": {
    "src": "assets/mascots/art/bog_error_2.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_error_2.svg"
+   "fallback": "assets/mascots/bog_error_2.svg",
+   "sticker": "assets/mascots/art/bog_error_2_sticker.webp"
   },
   "bog_error_3": {
    "src": "assets/mascots/art/bog_error_3.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_error_3.svg"
+   "fallback": "assets/mascots/bog_error_3.svg",
+   "sticker": "assets/mascots/art/bog_error_3_sticker.webp"
   },
   "bog_idle": {
    "src": "assets/mascots/art/bog_idle_1.webp",
@@ -242,25 +293,34 @@
     "assets/mascots/bog_idle_1.svg",
     "assets/mascots/bog_idle_2.svg",
     "assets/mascots/bog_idle_3.svg"
+   ],
+   "sticker": "assets/mascots/art/bog_idle_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/bog_idle_1_sticker.webp",
+    "assets/mascots/art/bog_idle_2_sticker.webp",
+    "assets/mascots/art/bog_idle_3_sticker.webp"
    ]
   },
   "bog_idle_1": {
    "src": "assets/mascots/art/bog_idle_1.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_idle_1.svg"
+   "fallback": "assets/mascots/bog_idle_1.svg",
+   "sticker": "assets/mascots/art/bog_idle_1_sticker.webp"
   },
   "bog_idle_2": {
    "src": "assets/mascots/art/bog_idle_2.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_idle_2.svg"
+   "fallback": "assets/mascots/bog_idle_2.svg",
+   "sticker": "assets/mascots/art/bog_idle_2_sticker.webp"
   },
   "bog_idle_3": {
    "src": "assets/mascots/art/bog_idle_3.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_idle_3.svg"
+   "fallback": "assets/mascots/bog_idle_3.svg",
+   "sticker": "assets/mascots/art/bog_idle_3_sticker.webp"
   },
   "bog_nap": {
    "src": "assets/mascots/art/bog_nap_1.webp",
@@ -276,25 +336,34 @@
     "assets/mascots/bog_nap_1.svg",
     "assets/mascots/bog_nap_2.svg",
     "assets/mascots/bog_nap_3.svg"
+   ],
+   "sticker": "assets/mascots/art/bog_nap_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/bog_nap_1_sticker.webp",
+    "assets/mascots/art/bog_nap_2_sticker.webp",
+    "assets/mascots/art/bog_nap_3_sticker.webp"
    ]
   },
   "bog_nap_1": {
    "src": "assets/mascots/art/bog_nap_1.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_nap_1.svg"
+   "fallback": "assets/mascots/bog_nap_1.svg",
+   "sticker": "assets/mascots/art/bog_nap_1_sticker.webp"
   },
   "bog_nap_2": {
    "src": "assets/mascots/art/bog_nap_2.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_nap_2.svg"
+   "fallback": "assets/mascots/bog_nap_2.svg",
+   "sticker": "assets/mascots/art/bog_nap_2_sticker.webp"
   },
   "bog_nap_3": {
    "src": "assets/mascots/art/bog_nap_3.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_nap_3.svg"
+   "fallback": "assets/mascots/bog_nap_3.svg",
+   "sticker": "assets/mascots/art/bog_nap_3_sticker.webp"
   },
   "bog_patched": {
    "src": "assets/mascots/art/bog_patched_1.webp",
@@ -310,31 +379,41 @@
     "assets/mascots/bog_patched_1.svg",
     "assets/mascots/bog_patched_2.svg",
     "assets/mascots/bog_patched_3.svg"
+   ],
+   "sticker": "assets/mascots/art/bog_patched_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/bog_patched_1_sticker.webp",
+    "assets/mascots/art/bog_patched_2_sticker.webp",
+    "assets/mascots/art/bog_patched_3_sticker.webp"
    ]
   },
   "bog_patched_1": {
    "src": "assets/mascots/art/bog_patched_1.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_patched_1.svg"
+   "fallback": "assets/mascots/bog_patched_1.svg",
+   "sticker": "assets/mascots/art/bog_patched_1_sticker.webp"
   },
   "bog_patched_2": {
    "src": "assets/mascots/art/bog_patched_2.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_patched_2.svg"
+   "fallback": "assets/mascots/bog_patched_2.svg",
+   "sticker": "assets/mascots/art/bog_patched_2_sticker.webp"
   },
   "bog_patched_3": {
    "src": "assets/mascots/art/bog_patched_3.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_patched_3.svg"
+   "fallback": "assets/mascots/bog_patched_3.svg",
+   "sticker": "assets/mascots/art/bog_patched_3_sticker.webp"
   },
   "bog_peek": {
    "src": "assets/mascots/art/bog_peek.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_peek.svg"
+   "fallback": "assets/mascots/bog_peek.svg",
+   "sticker": "assets/mascots/art/bog_peek_sticker.webp"
   },
   "bog_resolved": {
    "src": "assets/mascots/art/bog_resolved_1.webp",
@@ -350,49 +429,62 @@
     "assets/mascots/bog_resolved_1.svg",
     "assets/mascots/bog_resolved_2.svg",
     "assets/mascots/bog_resolved_3.svg"
+   ],
+   "sticker": "assets/mascots/art/bog_resolved_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/bog_resolved_1_sticker.webp",
+    "assets/mascots/art/bog_resolved_2_sticker.webp",
+    "assets/mascots/art/bog_resolved_3_sticker.webp"
    ]
   },
   "bog_resolved_1": {
    "src": "assets/mascots/art/bog_resolved_1.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_resolved_1.svg"
+   "fallback": "assets/mascots/bog_resolved_1.svg",
+   "sticker": "assets/mascots/art/bog_resolved_1_sticker.webp"
   },
   "bog_resolved_2": {
    "src": "assets/mascots/art/bog_resolved_2.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_resolved_2.svg"
+   "fallback": "assets/mascots/bog_resolved_2.svg",
+   "sticker": "assets/mascots/art/bog_resolved_2_sticker.webp"
   },
   "bog_resolved_3": {
    "src": "assets/mascots/art/bog_resolved_3.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_resolved_3.svg"
+   "fallback": "assets/mascots/bog_resolved_3.svg",
+   "sticker": "assets/mascots/art/bog_resolved_3_sticker.webp"
   },
   "bog_turn_back": {
    "tier": 2,
    "character": "bog",
    "src": "assets/mascots/art/bog_turn_back.webp",
-   "fallback": "assets/mascots/bog_idle_1.svg"
+   "fallback": "assets/mascots/bog_idle_1.svg",
+   "sticker": "assets/mascots/art/bog_turn_back_sticker.webp"
   },
   "bog_turn_front": {
    "tier": 2,
    "character": "bog",
    "src": "assets/mascots/art/bog_turn_front.webp",
-   "fallback": "assets/mascots/bog_idle_1.svg"
+   "fallback": "assets/mascots/bog_idle_1.svg",
+   "sticker": "assets/mascots/art/bog_turn_front_sticker.webp"
   },
   "bog_turn_side": {
    "tier": 2,
    "character": "bog",
    "src": "assets/mascots/art/bog_turn_side.webp",
-   "fallback": "assets/mascots/bog_idle_1.svg"
+   "fallback": "assets/mascots/bog_idle_1.svg",
+   "sticker": "assets/mascots/art/bog_turn_side_sticker.webp"
   },
   "bog_turn_three_quarter": {
    "tier": 2,
    "character": "bog",
    "src": "assets/mascots/art/bog_turn_three_quarter.webp",
-   "fallback": "assets/mascots/bog_idle_1.svg"
+   "fallback": "assets/mascots/bog_idle_1.svg",
+   "sticker": "assets/mascots/art/bog_turn_three_quarter_sticker.webp"
   },
   "bog_walk": {
    "src": "assets/mascots/art/bog_walk_1.webp",
@@ -408,25 +500,34 @@
     "assets/mascots/bog_walk_1.svg",
     "assets/mascots/bog_walk_2.svg",
     "assets/mascots/bog_walk_3.svg"
+   ],
+   "sticker": "assets/mascots/art/bog_walk_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/bog_walk_1_sticker.webp",
+    "assets/mascots/art/bog_walk_2_sticker.webp",
+    "assets/mascots/art/bog_walk_3_sticker.webp"
    ]
   },
   "bog_walk_1": {
    "src": "assets/mascots/art/bog_walk_1.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_walk_1.svg"
+   "fallback": "assets/mascots/bog_walk_1.svg",
+   "sticker": "assets/mascots/art/bog_walk_1_sticker.webp"
   },
   "bog_walk_2": {
    "src": "assets/mascots/art/bog_walk_2.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_walk_2.svg"
+   "fallback": "assets/mascots/bog_walk_2.svg",
+   "sticker": "assets/mascots/art/bog_walk_2_sticker.webp"
   },
   "bog_walk_3": {
    "src": "assets/mascots/art/bog_walk_3.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_walk_3.svg"
+   "fallback": "assets/mascots/bog_walk_3.svg",
+   "sticker": "assets/mascots/art/bog_walk_3_sticker.webp"
   },
   "bog_wave": {
    "src": "assets/mascots/art/bog_wave_1.webp",
@@ -442,43 +543,55 @@
     "assets/mascots/bog_wave_1.svg",
     "assets/mascots/bog_wave_2.svg",
     "assets/mascots/bog_wave_3.svg"
+   ],
+   "sticker": "assets/mascots/art/bog_wave_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/bog_wave_1_sticker.webp",
+    "assets/mascots/art/bog_wave_2_sticker.webp",
+    "assets/mascots/art/bog_wave_3_sticker.webp"
    ]
   },
   "bog_wave_1": {
    "src": "assets/mascots/art/bog_wave_1.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_wave_1.svg"
+   "fallback": "assets/mascots/bog_wave_1.svg",
+   "sticker": "assets/mascots/art/bog_wave_1_sticker.webp"
   },
   "bog_wave_2": {
    "src": "assets/mascots/art/bog_wave_2.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_wave_2.svg"
+   "fallback": "assets/mascots/bog_wave_2.svg",
+   "sticker": "assets/mascots/art/bog_wave_2_sticker.webp"
   },
   "bog_wave_3": {
    "src": "assets/mascots/art/bog_wave_3.webp",
    "tier": 2,
    "character": "bog",
-   "fallback": "assets/mascots/bog_wave_3.svg"
+   "fallback": "assets/mascots/bog_wave_3.svg",
+   "sticker": "assets/mascots/art/bog_wave_3_sticker.webp"
   },
   "doe_celebrate": {
    "src": "assets/mascots/art/doe_celebrate.webp",
    "tier": 2,
    "character": "doe",
-   "fallback": "assets/mascots/doe_celebrate.svg"
+   "fallback": "assets/mascots/doe_celebrate.svg",
+   "sticker": "assets/mascots/art/doe_celebrate_sticker.webp"
   },
   "doe_confused": {
    "src": "assets/mascots/art/doe_confused.webp",
    "tier": 2,
    "character": "doe",
-   "fallback": "assets/mascots/doe_confused.svg"
+   "fallback": "assets/mascots/doe_confused.svg",
+   "sticker": "assets/mascots/art/doe_confused_sticker.webp"
   },
   "doe_error": {
    "tier": 2,
    "character": "doe",
    "fallback": "assets/mascots/doe_idle_1.svg",
-   "src": "assets/mascots/art/doe_error.webp"
+   "src": "assets/mascots/art/doe_error.webp",
+   "sticker": "assets/mascots/art/doe_error_sticker.webp"
   },
   "doe_idle": {
    "src": "assets/mascots/art/doe_idle_1.webp",
@@ -494,61 +607,76 @@
     "assets/mascots/doe_idle_1.svg",
     "assets/mascots/doe_idle_2.svg",
     "assets/mascots/doe_idle_3.svg"
+   ],
+   "sticker": "assets/mascots/art/doe_idle_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/doe_idle_1_sticker.webp",
+    "assets/mascots/art/doe_idle_2_sticker.webp",
+    "assets/mascots/art/doe_idle_3_sticker.webp"
    ]
   },
   "doe_idle_1": {
    "src": "assets/mascots/art/doe_idle_1.webp",
    "tier": 2,
    "character": "doe",
-   "fallback": "assets/mascots/doe_idle_1.svg"
+   "fallback": "assets/mascots/doe_idle_1.svg",
+   "sticker": "assets/mascots/art/doe_idle_1_sticker.webp"
   },
   "doe_idle_2": {
    "src": "assets/mascots/art/doe_idle_2.webp",
    "tier": 2,
    "character": "doe",
-   "fallback": "assets/mascots/doe_idle_2.svg"
+   "fallback": "assets/mascots/doe_idle_2.svg",
+   "sticker": "assets/mascots/art/doe_idle_2_sticker.webp"
   },
   "doe_idle_3": {
    "src": "assets/mascots/art/doe_idle_3.webp",
    "tier": 2,
    "character": "doe",
-   "fallback": "assets/mascots/doe_idle_3.svg"
+   "fallback": "assets/mascots/doe_idle_3.svg",
+   "sticker": "assets/mascots/art/doe_idle_3_sticker.webp"
   },
   "doe_rates": {
    "tier": 2,
    "character": "doe",
    "fallback": "assets/mascots/doe_idle_1.svg",
-   "src": "assets/mascots/art/doe_rates.webp"
+   "src": "assets/mascots/art/doe_rates.webp",
+   "sticker": "assets/mascots/art/doe_rates_sticker.webp"
   },
   "doe_ready": {
    "tier": 2,
    "character": "doe",
    "fallback": "assets/mascots/doe_idle_1.svg",
-   "src": "assets/mascots/art/doe_ready.webp"
+   "src": "assets/mascots/art/doe_ready.webp",
+   "sticker": "assets/mascots/art/doe_ready_sticker.webp"
   },
   "doe_turn_back": {
    "tier": 2,
    "character": "doe",
    "src": "assets/mascots/art/doe_turn_back.webp",
-   "fallback": "assets/mascots/doe_idle_1.svg"
+   "fallback": "assets/mascots/doe_idle_1.svg",
+   "sticker": "assets/mascots/art/doe_turn_back_sticker.webp"
   },
   "doe_turn_front": {
    "tier": 2,
    "character": "doe",
    "src": "assets/mascots/art/doe_turn_front.webp",
-   "fallback": "assets/mascots/doe_idle_1.svg"
+   "fallback": "assets/mascots/doe_idle_1.svg",
+   "sticker": "assets/mascots/art/doe_turn_front_sticker.webp"
   },
   "doe_turn_side": {
    "tier": 2,
    "character": "doe",
    "src": "assets/mascots/art/doe_turn_side.webp",
-   "fallback": "assets/mascots/doe_idle_1.svg"
+   "fallback": "assets/mascots/doe_idle_1.svg",
+   "sticker": "assets/mascots/art/doe_turn_side_sticker.webp"
   },
   "doe_turn_three_quarter": {
    "tier": 2,
    "character": "doe",
    "src": "assets/mascots/art/doe_turn_three_quarter.webp",
-   "fallback": "assets/mascots/doe_idle_1.svg"
+   "fallback": "assets/mascots/doe_idle_1.svg",
+   "sticker": "assets/mascots/art/doe_turn_three_quarter_sticker.webp"
   },
   "doe_wave": {
    "src": "assets/mascots/art/doe_wave_1.webp",
@@ -564,37 +692,48 @@
     "assets/mascots/doe_wave_1.svg",
     "assets/mascots/doe_wave_2.svg",
     "assets/mascots/doe_wave_3.svg"
+   ],
+   "sticker": "assets/mascots/art/doe_wave_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/doe_wave_1_sticker.webp",
+    "assets/mascots/art/doe_wave_2_sticker.webp",
+    "assets/mascots/art/doe_wave_3_sticker.webp"
    ]
   },
   "doe_wave_1": {
    "src": "assets/mascots/art/doe_wave_1.webp",
    "tier": 2,
    "character": "doe",
-   "fallback": "assets/mascots/doe_wave_1.svg"
+   "fallback": "assets/mascots/doe_wave_1.svg",
+   "sticker": "assets/mascots/art/doe_wave_1_sticker.webp"
   },
   "doe_wave_2": {
    "src": "assets/mascots/art/doe_wave_2.webp",
    "tier": 2,
    "character": "doe",
-   "fallback": "assets/mascots/doe_wave_2.svg"
+   "fallback": "assets/mascots/doe_wave_2.svg",
+   "sticker": "assets/mascots/art/doe_wave_2_sticker.webp"
   },
   "doe_wave_3": {
    "src": "assets/mascots/art/doe_wave_3.webp",
    "tier": 2,
    "character": "doe",
-   "fallback": "assets/mascots/doe_wave_3.svg"
+   "fallback": "assets/mascots/doe_wave_3.svg",
+   "sticker": "assets/mascots/art/doe_wave_3_sticker.webp"
   },
   "mii_celebrate": {
    "src": "assets/mascots/art/mii_celebrate.webp",
    "tier": 2,
    "character": "mii",
-   "fallback": "assets/mascots/mii_celebrate.svg"
+   "fallback": "assets/mascots/mii_celebrate.svg",
+   "sticker": "assets/mascots/art/mii_celebrate_sticker.webp"
   },
   "mii_confused": {
    "src": "assets/mascots/art/mii_confused.webp",
    "tier": 2,
    "character": "mii",
-   "fallback": "assets/mascots/mii_confused.svg"
+   "fallback": "assets/mascots/mii_confused.svg",
+   "sticker": "assets/mascots/art/mii_confused_sticker.webp"
   },
   "mii_idle": {
    "src": "assets/mascots/art/mii_idle_1.webp",
@@ -610,49 +749,62 @@
     "assets/mascots/mii_idle_1.svg",
     "assets/mascots/mii_idle_2.svg",
     "assets/mascots/mii_idle_3.svg"
+   ],
+   "sticker": "assets/mascots/art/mii_idle_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/mii_idle_1_sticker.webp",
+    "assets/mascots/art/mii_idle_2_sticker.webp",
+    "assets/mascots/art/mii_idle_3_sticker.webp"
    ]
   },
   "mii_idle_1": {
    "src": "assets/mascots/art/mii_idle_1.webp",
    "tier": 2,
    "character": "mii",
-   "fallback": "assets/mascots/mii_idle_1.svg"
+   "fallback": "assets/mascots/mii_idle_1.svg",
+   "sticker": "assets/mascots/art/mii_idle_1_sticker.webp"
   },
   "mii_idle_2": {
    "src": "assets/mascots/art/mii_idle_2.webp",
    "tier": 2,
    "character": "mii",
-   "fallback": "assets/mascots/mii_idle_2.svg"
+   "fallback": "assets/mascots/mii_idle_2.svg",
+   "sticker": "assets/mascots/art/mii_idle_2_sticker.webp"
   },
   "mii_idle_3": {
    "src": "assets/mascots/art/mii_idle_3.webp",
    "tier": 2,
    "character": "mii",
-   "fallback": "assets/mascots/mii_idle_3.svg"
+   "fallback": "assets/mascots/mii_idle_3.svg",
+   "sticker": "assets/mascots/art/mii_idle_3_sticker.webp"
   },
   "mii_turn_back": {
    "tier": 2,
    "character": "mii",
    "src": "assets/mascots/art/mii_turn_back.webp",
-   "fallback": "assets/mascots/mii_idle_1.svg"
+   "fallback": "assets/mascots/mii_idle_1.svg",
+   "sticker": "assets/mascots/art/mii_turn_back_sticker.webp"
   },
   "mii_turn_front": {
    "tier": 2,
    "character": "mii",
    "src": "assets/mascots/art/mii_turn_front.webp",
-   "fallback": "assets/mascots/mii_idle_1.svg"
+   "fallback": "assets/mascots/mii_idle_1.svg",
+   "sticker": "assets/mascots/art/mii_turn_front_sticker.webp"
   },
   "mii_turn_side": {
    "tier": 2,
    "character": "mii",
    "src": "assets/mascots/art/mii_turn_side.webp",
-   "fallback": "assets/mascots/mii_idle_1.svg"
+   "fallback": "assets/mascots/mii_idle_1.svg",
+   "sticker": "assets/mascots/art/mii_turn_side_sticker.webp"
   },
   "mii_turn_three_quarter": {
    "tier": 2,
    "character": "mii",
    "src": "assets/mascots/art/mii_turn_three_quarter.webp",
-   "fallback": "assets/mascots/mii_idle_1.svg"
+   "fallback": "assets/mascots/mii_idle_1.svg",
+   "sticker": "assets/mascots/art/mii_turn_three_quarter_sticker.webp"
   },
   "mii_wave": {
    "src": "assets/mascots/art/mii_wave_1.webp",
@@ -668,49 +820,62 @@
     "assets/mascots/mii_wave_1.svg",
     "assets/mascots/mii_wave_2.svg",
     "assets/mascots/mii_wave_3.svg"
+   ],
+   "sticker": "assets/mascots/art/mii_wave_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/mii_wave_1_sticker.webp",
+    "assets/mascots/art/mii_wave_2_sticker.webp",
+    "assets/mascots/art/mii_wave_3_sticker.webp"
    ]
   },
   "mii_wave_1": {
    "src": "assets/mascots/art/mii_wave_1.webp",
    "tier": 2,
    "character": "mii",
-   "fallback": "assets/mascots/mii_wave_1.svg"
+   "fallback": "assets/mascots/mii_wave_1.svg",
+   "sticker": "assets/mascots/art/mii_wave_1_sticker.webp"
   },
   "mii_wave_2": {
    "src": "assets/mascots/art/mii_wave_2.webp",
    "tier": 2,
    "character": "mii",
-   "fallback": "assets/mascots/mii_wave_2.svg"
+   "fallback": "assets/mascots/mii_wave_2.svg",
+   "sticker": "assets/mascots/art/mii_wave_2_sticker.webp"
   },
   "mii_wave_3": {
    "src": "assets/mascots/art/mii_wave_3.webp",
    "tier": 2,
    "character": "mii",
-   "fallback": "assets/mascots/mii_wave_3.svg"
+   "fallback": "assets/mascots/mii_wave_3.svg",
+   "sticker": "assets/mascots/art/mii_wave_3_sticker.webp"
   },
   "pip_celebrate": {
    "src": "assets/mascots/art/pip_celebrate.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_celebrate.svg"
+   "fallback": "assets/mascots/pip_celebrate.svg",
+   "sticker": "assets/mascots/art/pip_celebrate_sticker.webp"
   },
   "pip_confused": {
    "src": "assets/mascots/art/pip_confused.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_confused.svg"
+   "fallback": "assets/mascots/pip_confused.svg",
+   "sticker": "assets/mascots/art/pip_confused_sticker.webp"
   },
   "pip_error": {
    "src": "assets/mascots/art/pip_error.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_error.svg"
+   "fallback": "assets/mascots/pip_error.svg",
+   "sticker": "assets/mascots/art/pip_error_sticker.webp"
   },
   "pip_happy": {
    "tier": 2,
    "character": "pip",
    "fallback": "assets/mascots/pip_idle_1.svg",
-   "src": "assets/mascots/art/pip_happy.webp"
+   "src": "assets/mascots/art/pip_happy.webp",
+   "sticker": "assets/mascots/art/pip_happy_sticker.webp"
   },
   "pip_idle": {
    "src": "assets/mascots/art/pip_idle_1.webp",
@@ -726,55 +891,69 @@
     "assets/mascots/pip_idle_1.svg",
     "assets/mascots/pip_idle_2.svg",
     "assets/mascots/pip_idle_3.svg"
+   ],
+   "sticker": "assets/mascots/art/pip_idle_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/pip_idle_1_sticker.webp",
+    "assets/mascots/art/pip_idle_2_sticker.webp",
+    "assets/mascots/art/pip_idle_3_sticker.webp"
    ]
   },
   "pip_idle_1": {
    "src": "assets/mascots/art/pip_idle_1.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_idle_1.svg"
+   "fallback": "assets/mascots/pip_idle_1.svg",
+   "sticker": "assets/mascots/art/pip_idle_1_sticker.webp"
   },
   "pip_idle_2": {
    "src": "assets/mascots/art/pip_idle_2.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_idle_2.svg"
+   "fallback": "assets/mascots/pip_idle_2.svg",
+   "sticker": "assets/mascots/art/pip_idle_2_sticker.webp"
   },
   "pip_idle_3": {
    "src": "assets/mascots/art/pip_idle_3.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_idle_3.svg"
+   "fallback": "assets/mascots/pip_idle_3.svg",
+   "sticker": "assets/mascots/art/pip_idle_3_sticker.webp"
   },
   "pip_inspect": {
    "src": "assets/mascots/art/pip_inspect.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_inspect.svg"
+   "fallback": "assets/mascots/pip_inspect.svg",
+   "sticker": "assets/mascots/art/pip_inspect_sticker.webp"
   },
   "pip_turn_back": {
    "tier": 2,
    "character": "pip",
    "src": "assets/mascots/art/pip_turn_back.webp",
-   "fallback": "assets/mascots/pip_idle_1.svg"
+   "fallback": "assets/mascots/pip_idle_1.svg",
+   "sticker": "assets/mascots/art/pip_turn_back_sticker.webp"
   },
   "pip_turn_front": {
    "tier": 2,
    "character": "pip",
    "src": "assets/mascots/art/pip_turn_front.webp",
-   "fallback": "assets/mascots/pip_idle_1.svg"
+   "fallback": "assets/mascots/pip_idle_1.svg",
+   "sticker": "assets/mascots/art/pip_turn_front_sticker.webp"
   },
   "pip_turn_side": {
    "tier": 2,
    "character": "pip",
    "src": "assets/mascots/art/pip_turn_side.webp",
-   "fallback": "assets/mascots/pip_idle_1.svg"
+   "fallback": "assets/mascots/pip_idle_1.svg",
+   "sticker": "assets/mascots/art/pip_turn_side_sticker.webp"
   },
   "pip_turn_three_quarter": {
    "tier": 2,
    "character": "pip",
    "src": "assets/mascots/art/pip_turn_three_quarter.webp",
-   "fallback": "assets/mascots/pip_idle_1.svg"
+   "fallback": "assets/mascots/pip_idle_1.svg",
+   "sticker": "assets/mascots/art/pip_turn_three_quarter_sticker.webp"
   },
   "pip_wave": {
    "src": "assets/mascots/art/pip_wave_1.webp",
@@ -790,25 +969,34 @@
     "assets/mascots/pip_wave_1.svg",
     "assets/mascots/pip_wave_2.svg",
     "assets/mascots/pip_wave_3.svg"
+   ],
+   "sticker": "assets/mascots/art/pip_wave_1_sticker.webp",
+   "stickerFrames": [
+    "assets/mascots/art/pip_wave_1_sticker.webp",
+    "assets/mascots/art/pip_wave_2_sticker.webp",
+    "assets/mascots/art/pip_wave_3_sticker.webp"
    ]
   },
   "pip_wave_1": {
    "src": "assets/mascots/art/pip_wave_1.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_wave_1.svg"
+   "fallback": "assets/mascots/pip_wave_1.svg",
+   "sticker": "assets/mascots/art/pip_wave_1_sticker.webp"
   },
   "pip_wave_2": {
    "src": "assets/mascots/art/pip_wave_2.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_wave_2.svg"
+   "fallback": "assets/mascots/pip_wave_2.svg",
+   "sticker": "assets/mascots/art/pip_wave_2_sticker.webp"
   },
   "pip_wave_3": {
    "src": "assets/mascots/art/pip_wave_3.webp",
    "tier": 2,
    "character": "pip",
-   "fallback": "assets/mascots/pip_wave_3.svg"
+   "fallback": "assets/mascots/pip_wave_3.svg",
+   "sticker": "assets/mascots/art/pip_wave_3_sticker.webp"
   }
  },
  "aliases": {
