@@ -576,7 +576,7 @@ const regPath = path.join(DIR, 'mascotRegistry.json');
 const reg = JSON.parse(readFileSync(regPath, 'utf8'));
 const M = reg.mascots;
 // Cache-bust version: docs/mascots.js appends ?v=<version> to art URLs. Keep equal to MASCOT_ART_VERSION in docs/mascots.js.
-reg.version = 3;
+reg.version = 4;
 const CHAR = { aida: 1, bog: 2, doe: 2, mii: 2, pip: 2 };
 for (const [k, { rel, svg }] of Object.entries(files)) {
   const entries = rel.length === 3 ? [[k, rel], [`${k}_1`, [rel[0]]], [`${k}_2`, [rel[1]]], [`${k}_3`, [rel[2]]]] : [[k, rel]];
@@ -597,3 +597,5 @@ const total = report.reduce((s, r) => s + r.bytes, 0);
 for (const r of report) console.log(`${r.name.padEnd(26)} ${String(r.w).padStart(4)}x${String(r.h).padEnd(4)} ${(r.bytes / 1024).toFixed(1).padStart(5)} KB`);
 console.log(`wrote ${report.length} files (${(total / 1024).toFixed(0)} KB) to docs/assets/mascots/art/ and updated ${Object.keys(files).length} registry groups`);
 if (verifyFailed || dropFailed) process.exit(1);
+// A full build deletes every art file, sticker variants included: rebuild them from the fresh sprites (--only leaves them alone).
+if (!ONLY) execFileSync(process.execPath, [path.join(ROOT, 'tools', 'build_mascot_stickers.mjs')], { stdio: 'inherit', env: process.env });

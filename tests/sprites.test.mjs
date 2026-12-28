@@ -155,18 +155,43 @@ try {
   const cssBad = [];
   for (const f of files) {
     if (/_turn_/.test(f)) continue; // turnaround sheets are gallery art, not rendered through the .mascot compensation rules
-    const base = f.replace(/(_\d)?\.webp$/, ''), r = rules[base], m = dims[f];
+    const sticker = /_sticker\.webp$/.test(f), base = f.replace(/_sticker\.webp$/, '.webp').replace(/(_\d)?\.webp$/, ''), r = rules[base], m = dims[f];
     if (!r) { cssBad.push(`${f}: no rule`); continue; }
     const k = r.mf / 256, left = (m.minX) * k + r.mx, right = (256 - 1 - m.maxX) * k + r.mx;
     const top = m.minY * k + r.mt, bottom = (256 - 1 - m.maxY) * k + r.mb;
     if (Math.abs(r.mx - (1 - r.mf) / 2) > 0.003) cssBad.push(`${f}: --mx ${r.mx} is not centered for --mf ${r.mf}`);
     if (Math.abs(left - right) > 0.06) cssBad.push(`${f}: figure off-center in its box (${left.toFixed(3)} vs ${right.toFixed(3)})`);
     if (bottom < -0.02 || bottom > 0.05) cssBad.push(`${f}: feet ${bottom.toFixed(3)} from the box bottom`);
-    if (top < -0.02 || top > 0.12) cssBad.push(`${f}: head ${top.toFixed(3)} from the box top`);
+    if (top < (sticker ? -0.03 : -0.02) || top > 0.12) cssBad.push(`${f}: head ${top.toFixed(3)} from the box top`);
   }
-  const ruleNames = new Set(files.filter((f) => !/_turn_/.test(f)).map((f) => f.replace(/(_\d)?\.webp$/, '')));
+  const ruleNames = new Set(files.filter((f) => !/_turn_/.test(f)).map((f) => f.replace(/_sticker\.webp$/, '.webp').replace(/(_\d)?\.webp$/, '')));
   for (const b of Object.keys(rules)) if (!ruleNames.has(b)) cssBad.push(`rule for missing art ${b}`);
   check('style.css: every sprite has a rule that still fits its art', cssBad.length === 0, cssBad.join('; '));
+
+  // ---- Bog dangling from a dragged 72px pet button. The sprite box (width --mf plus both --mx side margins) must fit the
+  // button, and the drawn figure, tilted by the largest drag tilt about the hang point (50% 8%), must stay inside the box.
+  {
+    const r = rules.bog_dangle, m = dims['bog_dangle.webp'], bad = [];
+    if (!r || !m) bad.push('no rule or art');
+    else {
+      if (r.mf + 2 * r.mx > 1.001) bad.push(`sprite box ${(r.mf + 2 * r.mx).toFixed(3)} wider than the button`);
+      if (r.mf > 1) bad.push(`--mf ${r.mf} wider than the button`);
+      const k = r.mf / 256, MAXTILT = 12 * Math.PI / 180, px = 0.5, py = 0.08, DROP = 4 / 72; // DROP: the translate in style.css
+      const pts = [[m.minX, m.minY], [m.maxX, m.minY], [m.minX, m.maxY], [m.maxX, m.maxY]];
+      for (const [ax, ay] of pts) {
+        for (const sgn of [-1, 1]) {
+          const x = r.mx + (ax + 0.5) * k - px, y = r.mt + DROP + (ay + 0.5) * k - py, a = sgn * MAXTILT;
+          const rx = px + x * Math.cos(a) - y * Math.sin(a), ry = py + x * Math.sin(a) + y * Math.cos(a);
+          if (rx < 0 || rx > 1 || ry < -0.02 || ry > 1.02) bad.push(`corner ${ax},${ay} tilts to ${rx.toFixed(2)},${ry.toFixed(2)} outside the button`);
+        }
+      }
+    }
+    check('style.css: bog_dangle stays inside its pet button at the largest drag tilt', bad.length === 0, bad.join('; '));
+    check('style.css: dangling Bog pivots from the hang point', /\.pet--bog-char\.pet--dragging \.pet__lean \{ transform-origin: 50% 8%/.test(css));
+    check('style.css: CSS-only outline for a missing sticker, for the theme attribute and the OS scheme',
+      /:root\[data-theme="dark"\] \.mascot--nosticker \{ filter: drop-shadow/.test(css) && /:root:not\(\[data-theme\]\) \.mascot--nosticker \{ filter: drop-shadow/.test(css));
+    check('style.css: no always-on dark drop-shadow on .mascot (stickers replace it)', !/:root\[data-theme="dark"\] \.mascot \{ filter/.test(css) && !/:root:not\(\[data-theme\]\) \.mascot \{ filter/.test(css) && !/#pet-root \.mascot \{ filter: drop-shadow/.test(readFileSync(new URL('../docs/pets.css', import.meta.url), 'utf8')));
+  }
 } finally {
   await browser.close();
 }

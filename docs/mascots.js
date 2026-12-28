@@ -19,7 +19,7 @@
   var NAP_KEY = 'occuaid_bog_nap';
   var TOOLTIP = 'BOG-01 // SYSTEMS NOMINAL';
   // Cache bust for the art and the registry. Keep equal to "version" in mascotRegistry.json (the art builder writes it).
-  var MASCOT_ART_VERSION = 3;
+  var MASCOT_ART_VERSION = 4;
   var REGISTRY_URL = 'assets/mascots/mascotRegistry.json?v=' + MASCOT_ART_VERSION;
   var INITIALS = { aida: 'AI', bog: 'BG', doe: 'DO', mii: 'MI', pip: 'PP' };
   var ROLE_MASCOT = { admitting_staff: 'doe_idle', supervisor_nurse: 'mii_idle', hospital_admin: 'pip_idle' };
@@ -92,6 +92,34 @@
     try { reducedQuery = matchMedia ? matchMedia('(prefers-reduced-motion: reduce)') : null; } catch (e) { reducedQuery = null; }
     function reduced() { return !!(reducedQuery && reducedQuery.matches); }
     var animated = [];
+    // ---------------------------------------------------------------- theme (dark mode shows the baked sticker art)
+    // Dark = html[data-theme=dark], or no data-theme (System) with prefers-color-scheme: dark.
+    var schemeQuery = null;
+    try { schemeQuery = matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null; } catch (e) { schemeQuery = null; }
+    function isDark() {
+      try {
+        var de = doc && doc.documentElement;
+        if (!de || !de.getAttribute) return false;
+        var t = de.getAttribute('data-theme');
+        if (t === 'dark') return true;
+        if (t === 'light') return false;
+        return !!(schemeQuery && schemeQuery.matches);
+      } catch (e) { return false; }
+    }
+    function onThemeChange() {
+      // Forget mascots whose image left the page so a toggle does not re-point (and fetch art for) detached nodes.
+      animated = animated.filter(function (a) { return !a.img || a.img.isConnected !== false; });
+      animated.slice().forEach(function (a) { if (a.theme) a.theme(); }); }
+    if (schemeQuery) {
+      try {
+        if (schemeQuery.addEventListener) schemeQuery.addEventListener('change', onThemeChange);
+        else if (schemeQuery.addListener) schemeQuery.addListener(onThemeChange);
+      } catch (e) { /* ignore */ }
+    }
+    try {
+      var MOT = env.MutationObserver;
+      if (MOT && doc && doc.documentElement) new MOT(onThemeChange).observe(doc.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    } catch (e) { /* ignore */ }
     function onMotionChange() {
       animated.slice().forEach(function (a) { a.sync(); });
     }
@@ -165,15 +193,24 @@
 
       // Load chain per frame: the artwork (src/frames), then the same path as .png when the entry has a png key, then
       // the in-house SVG (fallback/fallbackFrames), then the inline placeholder.
-      var a = { frames: [], svg: [], fallback: false, idx: 0, stage: 0, timer: null, dead: false };
+      var a = { img: img, frames: [], stickers: [], useSticker: false, stickerFailed: false, svg: [], fallback: false, idx: 0, stage: 0, timer: null, dead: false };
       function url(i) {
-        var list = a.stage === 2 ? a.svg : a.frames;
+        var list = a.stage === 2 ? a.svg : (a.stage === 0 && a.useSticker ? a.stickers : a.frames);
         var s = list[i] || list[0];
         return resolve(a.stage === 1 ? s.replace(/\.[a-z0-9]+$/i, '.png') : s);
       }
       function show(i) { a.idx = i; img.src = url(i); }
       function stop() { if (a.timer !== null) { clearI(a.timer); a.timer = null; } }
       var seqPos = 0;
+      // Dark mode: the registry's sticker art (white die-cut edge + dark ring). A sticker that fails to load falls back to the
+      // plain sprite with the CSS-only outline (.mascot--nosticker in style.css).
+      a.theme = function () {
+        if (a.dead || a.stage !== 0) return;
+        var want = a.stickers.length === a.frames.length && a.frames.length > 0 && !a.stickerFailed && isDark();
+        if (want === a.useSticker) return;
+        a.useSticker = want;
+        if (a.frames.length) show(a.idx);
+      };
       a.sync = function () {
         stop();
         if (a.dead || !a.frames.length) return;
@@ -186,6 +223,11 @@
       };
       img.onerror = function () {
         if (a.dead) return;
+        if (a.stage === 0 && a.useSticker) {
+          a.useSticker = false; a.stickerFailed = true;
+          img.className += ' mascot--nosticker';
+          show(a.idx); return;
+        }
         if (a.stage === 0 && a.fallback) { a.stage = 1; show(a.idx); return; }
         if (a.stage < 2 && a.svg.length) { a.stage = 2; show(a.idx); return; }
         a.dead = true; stop();
@@ -197,6 +239,8 @@
         var e = entry(key);
         if (!e) { a.dead = true; img.setAttribute('data-placeholder', 'true'); return; }
         a.frames = e.frames && e.frames.length ? e.frames.slice() : [e.src];
+        a.stickers = e.stickerFrames && e.stickerFrames.length ? e.stickerFrames.slice() : e.sticker ? [e.sticker] : [];
+        a.useSticker = a.stickers.length === a.frames.length && isDark();
         a.fallback = !!e.png;
         a.svg = e.fallbackFrames && e.fallbackFrames.length ? e.fallbackFrames.slice() : e.fallback ? [e.fallback] : [];
         show(0);
@@ -414,7 +458,8 @@
       isDrawerOpen: function () { return !!pet.drawer; },
       roleMascot: function (role) { return ROLE_MASCOT[role] || null; },
       roleName: function (key) { return ROLE_NAME[key] || ''; },
-      isReduced: reduced
+      isReduced: reduced,
+      isDark: isDark
     };
   }
 
@@ -427,6 +472,7 @@
   try { env.fetch = root && root.fetch ? root.fetch.bind(root) : null; } catch (e) { /* ignore */ }
   try { env.Image = root && root.Image; } catch (e) { /* ignore */ }
   try { env.CustomEvent = root && root.CustomEvent; } catch (e) { /* ignore */ }
+  try { env.MutationObserver = root && root.MutationObserver; } catch (e) { /* ignore */ }
   try {
     env.setTimeout = root.setTimeout.bind(root); env.clearTimeout = root.clearTimeout.bind(root);
     env.setInterval = root.setInterval.bind(root); env.clearInterval = root.clearInterval.bind(root);

@@ -71,15 +71,21 @@ document.addEventListener('click', (e) => {
 // Another tab or the toggle itself changed the mute state.
 try { if (window.OccuAudio) window.OccuAudio.onChange(paintSoundToggles); } catch (e) { /* sound is optional */ }
 
-// Background music (docs/audio.js). Off by default; the button only stores the choice, audio.js starts it after a gesture.
+// Background music (docs/audio.js). On by default after the first gesture unless the user saved an explicit off.
+// The button stores the choice; audio.js starts it. While the browser still blocks audio a small hint says how to start it.
 const musicOn = () => { try { return !!(window.OccuAudio && window.OccuAudio.isMusicOn && window.OccuAudio.isMusicOn()); } catch (e) { return false; } };
+const musicBlocked = () => { try { return !!(window.OccuAudio && window.OccuAudio.isMusicBlocked && window.OccuAudio.isMusicBlocked()); } catch (e) { return false; } };
+// Icon is an inline SVG (no text) so the button text stays exactly "Music: On" or "Music: Off". A slash marks Off.
+const musicLabel = (on) => `<svg class="music-icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12V3l7-1.5V10"/><circle cx="4.5" cy="12" r="1.6"/><circle cx="11.5" cy="10" r="1.6"/>${on ? '' : '<path d="M2 2l12 12"/>'}</svg>Music: ${on ? 'On' : 'Off'}`;
 function musicToggleHtml() {
   const on = musicOn();
-  return `<button type="button" class="button button--secondary music-toggle" data-music-toggle aria-pressed="${on}">Music: ${on ? 'On' : 'Off'}</button>`;
+  return `<button type="button" class="button button--secondary music-toggle" data-music-toggle aria-pressed="${on}" style="min-height:44px;min-width:44px">${musicLabel(on)}</button><span class="music-hint" data-music-hint role="status" aria-live="polite" style="font-size:.8125rem;color:var(--muted)"${musicBlocked() ? '' : ' hidden'}>${musicBlocked() ? 'Tap anywhere to start music' : ''}</span>`;
 }
 function paintMusicToggles() {
   const on = musicOn();
-  $$('[data-music-toggle]').forEach((b) => { b.setAttribute('aria-pressed', String(on)); b.textContent = `Music: ${on ? 'On' : 'Off'}`; });
+  $$('[data-music-toggle]').forEach((b) => { b.setAttribute('aria-pressed', String(on)); b.innerHTML = musicLabel(on); });
+  const blocked = musicBlocked();
+  $$('[data-music-hint]').forEach((h) => { h.hidden = !blocked; h.textContent = blocked ? 'Tap anywhere to start music' : ''; });
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('[data-music-toggle]');
@@ -89,6 +95,7 @@ document.addEventListener('click', (e) => {
   snd('toggle', musicOn());
 });
 try { if (window.OccuAudio && window.OccuAudio.onMusicChange) window.OccuAudio.onMusicChange(paintMusicToggles); } catch (e) { /* music is optional */ }
+try { if (window.OccuAudio && window.OccuAudio.onMusicBlockedChange) window.OccuAudio.onMusicBlockedChange(paintMusicToggles); } catch (e) { /* music is optional */ }
 
 // Theme: System (follow the OS), Light or Dark. Stored in occuaid_theme; the inline script in index.html applies it
 // before first paint, this keeps it in sync afterwards. System removes data-theme so the CSS media query decides.
@@ -476,6 +483,22 @@ function renderSetup() {
   $('#setup-retry').addEventListener('click', boot);
 }
 
+// signin-rule:start (pure message builder, loaded by tests/signin-rule.test.mjs; mirrors LOGIN_MAX_FAILURES and LOGIN_LOCK_SECONDS in docs/store.js and php/auth.php)
+const SIGNIN_MAX_FAILURES = 5;
+const SIGNIN_LOCK_SECONDS = 30;
+const SIGNIN_RULE_HINT = `${SIGNIN_MAX_FAILURES} wrong tries within 15 minutes pause sign-in for ${SIGNIN_LOCK_SECONDS} seconds. New staff passwords have 10 to 100 characters, with an upper case letter, a lower case letter, a digit and a symbol.`;
+function signInRuleMessage(misses) {
+  const base = 'That username and password did not match.';
+  const left = SIGNIN_MAX_FAILURES - misses;
+  // Tries made before this page opened or on another device also count on the server, so this is an upper bound.
+  if (!(misses >= 1) || left < 1) return `${base} ${SIGNIN_MAX_FAILURES} wrong tries within 15 minutes start a ${SIGNIN_LOCK_SECONDS} second pause.`;
+  return `${base} At most ${left} ${left === 1 ? 'try' : 'tries'} left before a ${SIGNIN_LOCK_SECONDS} second pause.`;
+}
+function signInLockMessage(left) {
+  return `Too many failed sign-in attempts. Try again in ${left} second${left === 1 ? '' : 's'}. Sign-in pauses for ${SIGNIN_LOCK_SECONDS} seconds, then you can try again.`;
+}
+// signin-rule:end
+
 function renderLogin(notice) {
   stopPolling();
   if (activeDialog) activeDialog.close(false);
@@ -483,7 +506,7 @@ function renderLogin(notice) {
   appEl.innerHTML = `
     <main id="main-content" class="auth-wrap" tabindex="-1">
       <section class="auth-card" aria-labelledby="login-title">
-        <span class="brand brand--lockup"><span class="brand-mark" aria-hidden="true">+</span><span class="auth-mascot" data-mascot="aida_wordmark"></span><span>Occu<span class="brand-word-accent">aid</span></span></span>
+        <span class="brand brand--lockup"><span class="brand-mark" aria-hidden="true">+</span><span class="auth-mascot" data-mascot="aida_emblem"></span><span>Occu<span class="brand-word-accent">aid</span></span></span>
         <h1 id="login-title">Sign in</h1>
         <p class="page-intro">Hospital room and bed management for authorized staff.</p>
         <form id="login-form" class="form-stack" novalidate>
@@ -492,7 +515,7 @@ function renderLogin(notice) {
             <input class="field-control" name="username" id="login-username" autocomplete="username" autocapitalize="none" spellcheck="false" required />
             ${errSlot('username')}
           </label>
-          ${passwordField('Password', 'password', 'login-password', 'current-password')}
+          ${passwordField('Password', 'password', 'login-password', 'current-password', `<span id="login-rule-hint">${esc(SIGNIN_RULE_HINT)}</span>`)}
           <button type="submit" class="button button--primary" id="login-submit">Sign in</button>
         </form>
         <div class="auth-aux">
@@ -515,6 +538,9 @@ function renderLogin(notice) {
   const form = $('#login-form');
   if (notice) setAlert(form, 'info', esc(notice));
   $('#login-username').focus();
+  form.password.setAttribute('aria-describedby', 'login-rule-hint');
+  let misses = 0;
+  let missUser = '';
   $('#staff-reg-open').addEventListener('click', () => registerStaffDialog((message, username) => {
     form.username.value = username;
     setAlert(form, 'info', esc(message));
@@ -553,6 +579,8 @@ function renderLogin(notice) {
   function startLock(seconds, username) {
     clearInterval(lockTimer);
     remember(username);
+    misses = 0;
+    let announced = false;
     const deadline = Date.now() + seconds * 1000;
     const btn = $('#login-submit');
     snd('error');
@@ -560,7 +588,10 @@ function renderLogin(notice) {
       const left = Math.ceil((deadline - Date.now()) / 1000);
       if (left <= 0) { endLock(); return; }
       setPending(btn, true, 'Sign in');
-      setAlert(form, 'err', esc(`Too many failed sign-in attempts. Try again in ${left} second${left === 1 ? '' : 's'}.`));
+      setAlert(form, 'err', esc(signInLockMessage(left)));
+      // Announce the start of the lock once (assertive); later ticks update silently as a timer.
+      if (announced) { const box = $('[data-alert]', form); box.setAttribute('role', 'timer'); box.removeAttribute('aria-live'); }
+      announced = true;
     };
     tick();
     lockTimer = setInterval(tick, 250);
@@ -593,6 +624,7 @@ function renderLogin(notice) {
     if (r.status === 200) {
       clearInterval(lockTimer);
       remember('');
+      misses = 0;
       state.user = r.data.user;
       snd('success');
       startApp();
@@ -602,7 +634,15 @@ function renderLogin(notice) {
     form.password.value = '';
     if (r.status === 429 && r.data.retry_after_seconds > 0) { startLock(r.data.retry_after_seconds, username); form.password.focus(); return; }
     setPending(btn, false, 'Sign in');
-    setAlert(form, 'err', esc(r.status === 401 ? 'That username and password did not match. Try again.' : errMsg(r)));
+    if (r.status === 401) {
+      if (missUser !== username.toLowerCase()) { missUser = username.toLowerCase(); misses = 0; }
+      misses += 1;
+      setAlert(form, 'err', esc(signInRuleMessage(misses)));
+      // A wrong password is not urgent: announce politely instead of the default assertive alert.
+      const box = $('[data-alert]', form);
+      box.setAttribute('role', 'status');
+      box.setAttribute('aria-live', 'polite');
+    } else setAlert(form, 'err', esc(errMsg(r)));
     if (loose.length) setAlert(form, 'err', esc(loose[0]));
     form.password.value = '';
     form.password.focus();

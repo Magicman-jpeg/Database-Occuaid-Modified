@@ -859,7 +859,7 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
 .pw-toggle[aria-pressed="true"] .pw-slash { display: inline; }
 .pw-toggle:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
 .auth-aux { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
-.auth-aux .button { flex: 1 1 auto; }
+.auth-aux .button { flex: 1 1 auto; min-width: 0; max-width: 100%; white-space: normal; text-align: center; padding-block: .5rem; }
 .auth-badge { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: grid; gap: .4rem; }
 .auth-badge .subtle { margin: 0; font-size: var(--fs-sm); }
 .badge-row { display: flex; gap: .5rem; }
@@ -1199,6 +1199,25 @@ fieldset.form-fieldset legend { padding: 0; margin-bottom: .4rem; font-size: var
   content: "HOSPITAL ROOM & BED AVAILABILITY SYSTEM"; flex-basis: 100%;
   color: var(--muted); font-family: var(--font-mono); font-size: .6rem; font-weight: 500; letter-spacing: .05em; line-height: 1.3; text-transform: none;
 }
+/* Dark mode sticker edge: docs/mascots.js swaps in art/<key>_sticker.webp (white die-cut band + #0C0C0F ring baked in by
+   tools/build_mascot_stickers.mjs), so no filter is needed. Only when that file fails to load does mascots.js add
+   .mascot--nosticker, and then the plain sprite gets a CSS-only outline: 8 white 2px offsets, then a dark ring.
+   Light mode is untouched. Same two selectors as the dark tokens: data-theme="dark" and the OS scheme when no theme is set. */
+:root[data-theme="dark"] .mascot--nosticker { filter: drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff) drop-shadow(0 2px 0 #fff) drop-shadow(0 -2px 0 #fff) drop-shadow(1.5px 1.5px 0 #fff) drop-shadow(-1.5px -1.5px 0 #fff) drop-shadow(1.5px -1.5px 0 #fff) drop-shadow(-1.5px 1.5px 0 #fff) drop-shadow(0 0 .6px #0c0c0f) drop-shadow(0 0 .6px #0c0c0f); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .mascot--nosticker { filter: drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff) drop-shadow(0 2px 0 #fff) drop-shadow(0 -2px 0 #fff) drop-shadow(1.5px 1.5px 0 #fff) drop-shadow(-1.5px -1.5px 0 #fff) drop-shadow(1.5px -1.5px 0 #fff) drop-shadow(-1.5px 1.5px 0 #fff) drop-shadow(0 0 .6px #0c0c0f) drop-shadow(0 0 .6px #0c0c0f); }
+}
+@media (forced-colors: active) { .mascot { filter: none !important; } }
+/* Bog dangling from a dragged pet button: swing from the hang point (his paws), not from his feet, so the tilt
+   moves the body inside the 72px button box instead of throwing the sprite sideways past the viewport edge. */
+.pet--bog-char.pet--dragging .pet__lean { transform-origin: 50% 8%; }
+.pet--bog-char .pet__flip > .mascot { max-width: 100%; }
+/* The ear loops are the highest point and swing up when he tilts: lower the sprite 4px (of the 72px box) so they stay in. */
+.pet--bog-char .pet__flip > .mascot[src*="art/bog_dangle"] { translate: 0 4px; }
 /* Hide-mascots hook: set data-mascots="off" on <html> to remove every mascot (the emblem stays). */
 html[data-mascots="off"] .mascot, html[data-mascots="off"] .bog-pet { display: none !important; }
 html[data-mascots="off"] .auth-mascot { display: none; }
+
+/* Sidebar music hint: reserve its line so showing "Tap anywhere to start music" never shifts the controls below it. */
+.user-box .music-hint { flex: 1 0 100%; display: block; min-height: 1.25rem; font-size: var(--fs-sm); color: var(--muted); }
+.user-box .music-hint[hidden] { display: block; visibility: hidden; }
