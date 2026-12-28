@@ -157,6 +157,7 @@ Without `LD_LIBRARY_PATH`, PHP fails with "libgd.so.3: cannot open shared object
 | `node tests/pets.test.mjs` | 67 |
 | `node tests/signin-rule.test.mjs` | 14 |
 | `node tests/generate_poses.test.mjs` (offline, mocked fetch) | 58 |
+| `node tests/gen_poses_standalone.test.mjs` (offline, mocked fetch) | 37 |
 | `HOME=/projects/sandbox/.chrome-tmp node tests/sprites.test.mjs` (needs headless Chromium and `PLAYWRIGHT_CORE`) | 197 |
 | `node tools/check_mascots.mjs` | 109 entries, 157 files, 0 missing |
 | `python3 tools/build_erd.py --check` | 10 tables, 80 columns, 10 relationships, 90 CRUD statements |

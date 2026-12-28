@@ -291,3 +291,15 @@ rules in `style.css` apply to sticker files unchanged. `tools/build_mascot_art.m
 `docs/mascots.js` uses the sticker src in dark mode (`html[data-theme=dark]`, or no `data-theme` and `prefers-color-scheme: dark`),
 and follows theme changes at runtime. If a sticker fails to load it shows the plain sprite and adds `.mascot--nosticker`, which
 `style.css` outlines with stacked white drop-shadows. Light mode never uses stickers.
+
+## Standalone pose generator
+
+`tools/gen-poses-standalone.mjs` is a single zero-dependency file (Node 18+) for generating raw pose images on a machine without the repo. It reads the owner's reference art from the current folder (or `--in <dir>`), writes `generated-poses/` (or `--out <dir>`) with a `index.html` contact sheet, and does no chroma removal. In PowerShell, after merge:
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/Magicman-jpeg/Database-Occuaid-Modified/main/tools/gen-poses-standalone.mjs -OutFile gen-poses-standalone.mjs
+$env:GEMINI_API_KEY = "your key"; node gen-poses-standalone.mjs --dry-run
+```
+
+Upload the reviewed folder to `docs/assets/mascots/generated/`; the repo pipeline does the sprite processing.
+
