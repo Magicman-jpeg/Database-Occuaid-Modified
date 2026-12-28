@@ -104,6 +104,40 @@ use 3 frames spread across the character's GIF. A pose with one panel on the she
 small squash and stretch; the CSS bob and tilt add the rest. Setting `data-mascots="off"` on `<html>` hides every mascot
 and keeps the emblem.
 
+## Generating missing pet poses (AI, optional)
+
+`tools/generate_mascot_poses.mjs` asks the Gemini image API for the desktop-pet frames Aida, Doe, Mii and Pip lack (Bog has his own): `walk_1`, `walk_2`, `nap`, `dangle` (held while dragged), `pat` (happy when petted) and `peek`. Keys are `<character>_<pose>`, for example `aida_walk_1`, `aida_nap`, `aida_dangle`. The "happy" pose is `pat` because `pip_happy` is already a different registry key. Each request sends the owner's reference art (looked up in this folder, then the repo root; a missing file is skipped with a message) plus a prompt that keeps the character on-model, one full-body figure, a flat `#00FF00` background, no text and no shadow.
+
+**Prerequisites:** Node 20 or later (built-in `fetch`), internet access to `generativelanguage.googleapis.com`, a `GEMINI_API_KEY` from Google AI Studio, and headless Chromium for the sprite step (`CHROME`, `PLAYWRIGHT_CORE`, and a writable `HOME`, same as `build_mascot_art.mjs`).
+
+**Key safety:** the script reads the key only from the `GEMINI_API_KEY` environment variable, sends it only in the `x-goog-api-key` header, never writes or prints it, and scrubs it from error text. Never put it in a file, a commit or a chat. A key that was pasted into chat or a ticket must be revoked in AI Studio and replaced.
+
+Commands, in order:
+
+```
+export GEMINI_API_KEY=...                       # this shell only; do not add it to a profile or .env
+node tools/generate_mascot_poses.mjs --list-models
+node tools/generate_mascot_poses.mjs --dry-run  # prints every request and prompt, calls nothing
+node tools/generate_mascot_poses.mjs --contact /tmp/poses.png --verify
+#   review /tmp/poses.png (white, gray and #0C0C0F rows), reject bad frames (below)
+node tools/generate_mascot_poses.mjs --process-only --contact /tmp/poses.png --verify
+node tools/build_mascot_stickers.mjs
+node tools/check_mascots.mjs
+#   bump the version (below), then run the tests
+node tests/generate_poses.test.mjs && node tests/mascot.test.mjs && node tests/pets.test.mjs
+HOME=/projects/sandbox/.chrome-tmp node tests/sprites.test.mjs
+```
+
+Useful flags: `--only <regex>` (for example `--only '^pip_'` or `walk`), `--model <name>` or env `GEMINI_IMAGE_MODEL` (default: the first image model the key can see, normally `gemini-2.5-flash-image`), `--out <dir>` (raw files, default `docs/assets/mascots/generated/`), `--force` (overwrite raw files; without it existing files are never touched), `--no-process`.
+
+**What happens:** raw images and a `<key>.json` sidecar (model, date, prompt) go to `generated/`. The sprite step is `tools/build_mascot_art.mjs`, reused instead of a second cropper. It now also reads `generated/*.json` as extra `ART` rows with `chroma: true`: `tools/chroma_key.mjs` removes the green (edge flood-fill, near-pure-green holes, un-mixing and despill of the 2 px edge) and the existing largest-island, bbox, 232x220 fit, Y=236 anchor, X=128 centering and WebP steps do the rest. Registry entries get `provenance: "ai-generated, <model>, <date>"`, and `<char>_walk` (frames `walk_1`, `walk_2`) is added when both walk frames are built together. Commit the accepted raw files in `generated/`: a full `build_mascot_art.mjs` run rebuilds the generated sprites from them (and from nothing else).
+
+**Rejecting a bad frame:** add its key (for example `doe_nap`) on a line of `docs/assets/mascots/generated/rejects.txt` (`#` starts a comment). Rejected keys are not requested again and the sprite step skips them. To regenerate one, remove its line and run with `--only '^doe_nap$' --force`. Edit the file, then run `--process-only` to rebuild without calling the API. Delete the rejected sprite from `art/` and its registry entry if it was already built.
+
+**Cost and quota:** one image per pose, 24 requests for a full run, each carrying 1 to 2 reference images. Image models are billed per image and may be limited on the free tier. A 429 is retried up to 3 times with 2, 4 and 8 second waits, then the run stops and keeps what it finished. A 400, 401 or 403 stops at once and prints the HTTP status and API message. Costs and model names change: check AI Studio before a full run. The model list API does not report output modalities, so `--list-models` judges "image-capable" by the model name.
+
+**After the art is accepted:** bump the cache version in three places together (`reg.version` in `tools/build_mascot_art.mjs`, `MASCOT_ART_VERSION` in `docs/mascots.js`, `?v=` on the favicon links in `docs/index.html`) and the `?v=` on the css and js links there. `docs/pets.js` is not wired by the script and does not fall back by key name: `walkKey(p)` returns `bog_walk` for Bog and `<character>_idle` for everyone else, and only Bog swaps to `bog_dangle` while dragged. To use the new frames, change `walkKey` to return `p.character + '_walk'`, and the drag start (`if (p.character === 'bog') setSprite(p, 'bog_dangle')`) to `setSprite(p, p.character + '_dangle')`. `<char>_nap`, `<char>_pat` and `<char>_peek` have no caller yet. Update `tests/pets.test.mjs` if it asserts the old keys, and retune the `docs/style.css` fit rules if `tests/sprites.test.mjs` reports a pose.
+
 ## Aliases (V8.1)
 
 `mascotRegistry.json` has a top-level `aliases` object that maps spec names to real registry keys. `Mascots.entry(key)`

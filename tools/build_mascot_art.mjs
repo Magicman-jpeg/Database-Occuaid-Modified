@@ -13,16 +13,25 @@
 //   --verify        decode every sprite and check size, transparency, ground row, centering, single island; exit 1 on failure
 //
 // Env: CHROME (Chromium binary), PLAYWRIGHT_CORE (playwright-core module path). The uploaded originals are only read.
+//
+// AI-generated poses (tools/generate_mascot_poses.mjs): raw images with a flat #00FF00 background live in GEN_DIR (env GEN_DIR,
+// default docs/assets/mascots/generated/), each with a <key>.json sidecar {key, file, model, date}. They become extra ART rows
+// (`chroma: true`): the chroma key in tools/chroma_key.mjs replaces the white flood-fill, then the same largest-island, bbox,
+// scale/anchor and WebP encode steps run as for every other panel. Keys listed in GEN_DIR/rejects.txt are skipped. Registry
+// entries get a `provenance` string ("ai-generated, <model>, <date>"), and <char>_walk (frames walk_1, walk_2) is added when both
+// walk frames were built in the same run.
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, statSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { chromaKey } from './chroma_key.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = path.join(ROOT, 'docs', 'assets', 'mascots');
 const OUT = path.join(DIR, 'art');
+const GEN_DIR = path.resolve(process.env.GEN_DIR || path.join(DIR, 'generated'));
 const CHROME = process.env.CHROME || '/inner_container/opt/playwright/chromium-1232/chrome-linux64/chrome';
 const PW = process.env.PLAYWRIGHT_CORE || '/projects/sandbox/.pw/playwright-core';
 const contactArg = process.argv.indexOf('--contact');
@@ -197,11 +206,28 @@ const QUALITY = [1.0, 0.95, 0.9, 0.85, 0.8]; // canvas WebP quality, first one t
 // lost limb or prop is far larger than debris.
 const DEFAULT_MAX_DROP_PX = 300;
 const BUDGET = 58 * 1024; // tests/mascot.test.mjs caps every WebP at 60 KB
+// ------------------------------------------------------------------ AI-generated poses (optional, see header)
+const GEN_GROUPS = {}; // '<char>_walk' -> ['<char>_walk_1', '<char>_walk_2']
+{
+  const genRejects = existsSync(path.join(GEN_DIR, 'rejects.txt'))
+    ? new Set(readFileSync(path.join(GEN_DIR, 'rejects.txt'), 'utf8').split(/\r?\n/).map((l) => l.replace(/#.*/, '').trim()).filter(Boolean)) : new Set();
+  const sidecars = existsSync(GEN_DIR) ? readdirSync(GEN_DIR).filter((f) => /^[a-z]+_[a-z0-9_]+\.json$/.test(f)).sort() : [];
+  for (const f of sidecars) {
+    let meta; try { meta = JSON.parse(readFileSync(path.join(GEN_DIR, f), 'utf8')); } catch { continue; }
+    const ch = String(meta.key || '').split('_')[0], raw = meta.file && path.join(GEN_DIR, path.basename(meta.file));
+    if (!TURN_SVG[ch] || genRejects.has(meta.key) || !raw || !existsSync(raw)) continue;
+    SRC['gen_' + meta.key] = raw; // absolute path: the loader below uses path.resolve(DIR, file)
+    ART.push({ bottomTrimPct: 0, inset: 0, chroma: true, maxDropPx: 6000, tol: 40, key: meta.key, svg: TURN_SVG[ch], src: 'gen_' + meta.key, rect: null, provenance: `ai-generated, ${meta.model}, ${meta.date}`, from: `${path.basename(raw)} (AI-generated, chroma key)` });
+    const m = /^(.+_walk)_[12]$/.exec(meta.key);
+    if (m) (GEN_GROUPS[m[1]] = GEN_GROUPS[m[1]] || []).push(meta.key);
+  }
+}
+
 // Representative poses for --before-after.
 const BEFORE_AFTER = ['aida_celebrate', 'aida_empty', 'aida_turn_back', 'bog_404_1', 'bog_nap_1', 'bog_peek', 'bog_dangle', 'bog_turn_side', 'doe_celebrate', 'doe_wave_1', 'doe_error', 'pip_celebrate', 'pip_wave_1', 'bog_walk_1'];
 
 // ------------------------------------------------------------------ in-page worker
-async function pageBuild({ job, KEY, SPEC, QUALITY, BUDGET }) {
+async function pageBuild({ job, KEY, SPEC, QUALITY, BUDGET, CHROMA_SRC }) {
   const cache = (window.__src = window.__src || {});
   async function frameOf(name, idx) {
     const s = cache[name];
@@ -292,6 +318,9 @@ async function pageBuild({ job, KEY, SPEC, QUALITY, BUDGET }) {
     return x1 < 0 ? [0, 0, w, h] : [x0, y0, x1 + 1, y1 + 1];
   }
 
+  // AI-generated raw: the whole image is the panel, the green background is keyed by chromaKey (tools/chroma_key.mjs).
+  if (job.chroma) { const b = (await frameOf(job.src, null)); job.rect = [0, 0, b.width, b.height]; }
+  const chromaKey = job.chroma ? new Function('return ' + CHROMA_SRC)() : null;
   // 1. crop: rect, then trim the caption strip off the bottom and inset every side, BEFORE bbox detection.
   const [rx0, ry0, rx1, ry1] = job.rect, rw = rx1 - rx0, rh = ry1 - ry0;
   const bt = (job.bottomTrimPct ?? SPEC.BOTTOM_TRIM_PCT) / 100, ins = (job.inset ?? SPEC.INSET_PCT) / 100;
@@ -320,10 +349,10 @@ async function pageBuild({ job, KEY, SPEC, QUALITY, BUDGET }) {
       for (let yy = 0; yy < ch; yy++) for (let xx = 0; xx < cw; xx++) if (xx < cx0 + m || xx >= cx1 - m || yy < cy0 + m || yy >= cut) { const q = (yy * cw + xx) * 4; raw[q] = raw[q + 1] = raw[q + 2] = 255; raw[q + 3] = 255; }
       img = new ImageData(raw, cw, ch);
     }
-    key(img.data, cw, ch);
+    if (chromaKey) chromaKey(img.data, cw, ch); else key(img.data, cw, ch);
     const r = largestIsland(img.data, cw, ch, job.dilate || 0);
     notes.push(r.dropped); areas.push(r.droppedPx); kept.push(r.kept);
-    feather(img.data, cw, ch);
+    if (!chromaKey) feather(img.data, cw, ch); // chromaKey feathers its own edge
     x.putImageData(img, 0, 0);
     keyed.push({ c, box: bbox(img.data, cw, ch) });
   }
@@ -504,7 +533,7 @@ try {
   // WebCodecs needs a secure context; a file:// page is one (about:blank is not). Sources are passed as bytes.
   await page.goto('file://' + path.join(DIR, 'README.md'));
   for (const [name, file] of Object.entries(SRC)) {
-    const b64 = readFileSync(path.join(DIR, file)).toString('base64');
+    const b64 = readFileSync(path.resolve(DIR, file)).toString('base64');
     await page.evaluate(async ({ name, b64, gif }) => {
       const bin = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
       const cache = (window.__src = window.__src || {});
@@ -521,7 +550,7 @@ try {
   const log = [];
   for (const job of ART) {
     if (ONLY && !ONLY.test(job.key)) continue;
-    const res = await page.evaluate(pageBuild, { job, KEY, SPEC, QUALITY, BUDGET });
+    const res = await page.evaluate(pageBuild, { job, KEY, SPEC, QUALITY, BUDGET, CHROMA_SRC: chromaKey.toString() });
     const names = res.length === 1 ? [job.key] : res.map((_, i) => `${job.key}_${i + 1}`);
     const rel = [];
     res.forEach((r, i) => {
@@ -538,7 +567,7 @@ try {
     const allow = job.maxDropPx ?? DEFAULT_MAX_DROP_PX, worstDrop = Math.max(...res.map((r) => r.droppedPx));
     if (worstDrop > allow) { dropFailed = true; log.push(`DROP TOO LARGE ${job.key}: ${worstDrop} px dropped, allowance ${allow} px (maxDropPx). Check --contact/--before-after for a lost part, then raise maxDropPx or fix the crop`); }
     log.push(`${job.key.padEnd(16)} crop ${res[0].crop.join('x')} scale ${res[0].scale.toFixed(3)} islands dropped ${res.map((r) => r.dropped).join('/')} (${res.map((r) => r.droppedPx).join('/')} px of ${res.map((r) => r.keptPx).join('/')} kept)${res.some((r) => r.fix) ? ' encode-fix ' + res.map((r) => r.fix || '-').join('/') : ''}${res.some((r) => r.problems.length) ? ' STILL BAD ' + res.map((r) => r.problems.join(',')).join('/') : ''}`);
-    for (const k of job.keys || [job.key]) files[k] = { rel, svg: job.svg };
+    for (const k of job.keys || [job.key]) files[k] = { rel, svg: job.svg, provenance: job.provenance };
   }
   console.log(log.join('\n'));
   if (CONTACT) {
@@ -578,7 +607,7 @@ const M = reg.mascots;
 // Cache-bust version: docs/mascots.js appends ?v=<version> to art URLs. Keep equal to MASCOT_ART_VERSION in docs/mascots.js.
 reg.version = 4;
 const CHAR = { aida: 1, bog: 2, doe: 2, mii: 2, pip: 2 };
-for (const [k, { rel, svg }] of Object.entries(files)) {
+for (const [k, { rel, svg, provenance }] of Object.entries(files)) {
   const entries = rel.length === 3 ? [[k, rel], [`${k}_1`, [rel[0]]], [`${k}_2`, [rel[1]]], [`${k}_3`, [rel[2]]]] : [[k, rel]];
   for (const [key, list] of entries) {
     const e = M[key] || (M[key] = { tier: CHAR[key.split('_')[0]], character: key.split('_')[0] });
@@ -587,7 +616,15 @@ for (const [k, { rel, svg }] of Object.entries(files)) {
     if (!e.fallback && svg) e.fallback = svg;
     e.src = list[0];
     if (list.length === 3) e.frames = list; else delete e.frames;
+    if (provenance) e.provenance = provenance; else delete e.provenance;
   }
+}
+// AI-generated walk cycle: <char>_walk plays walk_1, walk_2 (a 2-frame ping-pong), like bog_walk does for Bog.
+for (const [group, keys] of Object.entries(GEN_GROUPS)) {
+  const [a, b] = [`${group}_1`, `${group}_2`];
+  if (!(keys.includes(a) && keys.includes(b) && files[a] && files[b])) continue;
+  const ch = group.split('_')[0];
+  M[group] = { src: M[a].src, tier: CHAR[ch], character: ch, frames: [M[a].src, M[b].src], fallback: files[a].svg, provenance: files[a].provenance };
 }
 // reg.aliases (spec name -> real key) is hand-maintained and is written back untouched.
 reg.mascots = Object.fromEntries(Object.keys(M).sort().map((k) => [k, M[k]]));
