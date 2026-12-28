@@ -528,6 +528,7 @@
     function onResize() {
       if (!desktop()) despawnAll(false, true);
       reclampAll();
+      scheduleDodge();
     }
     if (win && win.addEventListener) {
       win.addEventListener('routechange', function (e) { onRoute(e && e.detail); scheduleDodge(); });

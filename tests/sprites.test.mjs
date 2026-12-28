@@ -190,7 +190,7 @@ try {
     check('style.css: dangling Bog pivots from the hang point', /\.pet--bog-char\.pet--dragging \.pet__lean \{ transform-origin: 50% 8%/.test(css));
     check('style.css: CSS-only outline for a missing sticker, for the theme attribute and the OS scheme',
       /:root\[data-theme="dark"\] \.mascot--nosticker \{ filter: drop-shadow/.test(css) && /:root:not\(\[data-theme\]\) \.mascot--nosticker \{ filter: drop-shadow/.test(css));
-    check('style.css: no always-on dark drop-shadow on .mascot (stickers replace it)', !/data-theme\]?"?\]? \.mascot \{ filter/.test(css) && !/#pet-root \.mascot \{ filter: drop-shadow/.test(readFileSync(new URL('../docs/pets.css', import.meta.url), 'utf8')));
+    check('style.css: no always-on dark drop-shadow on .mascot (stickers replace it)', !/:root\[data-theme="dark"\] \.mascot \{ filter/.test(css) && !/:root:not\(\[data-theme\]\) \.mascot \{ filter/.test(css) && !/#pet-root \.mascot \{ filter: drop-shadow/.test(readFileSync(new URL('../docs/pets.css', import.meta.url), 'utf8')));
   }
 } finally {
   await browser.close();

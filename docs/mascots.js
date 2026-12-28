@@ -106,7 +106,10 @@
         return !!(schemeQuery && schemeQuery.matches);
       } catch (e) { return false; }
     }
-    function onThemeChange() { animated.slice().forEach(function (a) { if (a.theme) a.theme(); }); }
+    function onThemeChange() {
+      // Forget mascots whose image left the page so a toggle does not re-point (and fetch art for) detached nodes.
+      animated = animated.filter(function (a) { return !a.img || a.img.isConnected !== false; });
+      animated.slice().forEach(function (a) { if (a.theme) a.theme(); }); }
     if (schemeQuery) {
       try {
         if (schemeQuery.addEventListener) schemeQuery.addEventListener('change', onThemeChange);
@@ -190,7 +193,7 @@
 
       // Load chain per frame: the artwork (src/frames), then the same path as .png when the entry has a png key, then
       // the in-house SVG (fallback/fallbackFrames), then the inline placeholder.
-      var a = { frames: [], stickers: [], useSticker: false, stickerFailed: false, svg: [], fallback: false, idx: 0, stage: 0, timer: null, dead: false };
+      var a = { img: img, frames: [], stickers: [], useSticker: false, stickerFailed: false, svg: [], fallback: false, idx: 0, stage: 0, timer: null, dead: false };
       function url(i) {
         var list = a.stage === 2 ? a.svg : (a.stage === 0 && a.useSticker ? a.stickers : a.frames);
         var s = list[i] || list[0];

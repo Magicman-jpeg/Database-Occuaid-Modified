@@ -38,3 +38,6 @@ html[data-mascots="off"] #pet-root { display: none; }
 @media (max-width: 1023.98px) { #pet-tray { display: none; } }
 html[data-mascots="off"] #pet-tray { display: none; }
 @media (forced-colors: active) { #pet-root .mascot { filter: none !important; } }
+/* A pet with a failed sticker keeps a light outline (4 shadows, not 10) so moving it stays cheap. */
+:root[data-theme="dark"] #pet-root .mascot--nosticker { filter: drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) #pet-root .mascot--nosticker { filter: drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff); } }
