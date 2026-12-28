@@ -45,7 +45,7 @@ function rig({ storage = {}, session = {}, desktop = true, reduce = false } = {}
   const matchMedia = (q) => ({ matches: /reduced/.test(q) ? reduce : desktop });
   const pets = mod.create({ document: doc, window: win, localStorage: st, sessionStorage: ss, matchMedia, CustomEvent: CE, Mascots: M,
     rng: () => 0.5, setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout() {} });
-  return { pets, body, st, ss, M, events, handlers, timers };
+  return { pets, body, doc, st, ss, M, events, handlers, timers };
 }
 
 // ---- pure logic
@@ -222,6 +222,40 @@ check('css: container pointer-events none, z-index 35, sprite auto',
   wide = false; win.innerWidth = 800;
   handlers.resize();
   check('resize below 1024px dismisses tray-spawned pets (no tray left to dismiss them)', !pets.list().includes('pip'));
+}
+
+// ---- safe placement helpers (pets must not rest on buttons, links, inputs, headings or text)
+{
+  const R = (left, top, right, bottom) => ({ left, top, right, bottom });
+  check('rectsOverlap: touching with padding counts, far apart does not', mod.rectsOverlap(R(0, 0, 10, 10), R(12, 0, 20, 10), 4) && !mod.rectsOverlap(R(0, 0, 10, 10), R(30, 0, 40, 10), 4));
+  check('isClear: false on top of a rect, true away from it', !mod.isClear(100, 100, 72, [R(120, 120, 200, 160)]) && mod.isClear(400, 400, 72, [R(120, 120, 200, 160)]));
+  const free = mod.pickSafeSpot([], 1280, 800, 72, 0);
+  check('pickSafeSpot: empty page rests in the bottom margin lane at the right corner', free.ok && free.y === 800 - 72 - 24 && free.rise === 0 && free.x === 1280 - 72 - 16);
+  const staggered = [0, 1, 2, 3, 4].map((i) => mod.pickSafeSpot([], 1280, 800, 72, i).x);
+  check('pickSafeSpot: five pets stagger to five distinct slots, none overlapping', new Set(staggered).size === 5 && staggered.every((x, i) => i === 0 || staggered[i - 1] - x >= 72));
+  const btn = R(1100, 700, 1260, 760);   // a SPAWN button sitting where the corner pet would rest
+  const dodge = mod.pickSafeSpot([btn], 1280, 800, 72, 0);
+  check('pickSafeSpot: moves off a button at the default corner', dodge.ok && mod.isClear(dodge.x, dodge.y, 72, [btn]));
+  const wall = R(0, 600, 1280, 800);     // whole bottom lane blocked: lift to a clear row above
+  const lifted = mod.pickSafeSpot([wall], 1280, 800, 72, 0);
+  check('pickSafeSpot: lifts above a blocked lane', lifted.ok && lifted.rise > 0 && lifted.y + 72 + 6 <= 600);
+  const all = mod.pickSafeSpot([R(0, 0, 1280, 800)], 1280, 800, 72, 0);
+  check('pickSafeSpot: fallback when there is no space still returns an in-viewport spot with ok false', !all.ok && all.x >= 0 && all.x <= 1208 && all.y >= 0 && all.y <= 704);
+  const rngSeq = (vals) => { let i = 0; return () => vals[i++ % vals.length]; };
+  const block = R(300, 690, 420, 770);
+  const t = mod.pickRoamTarget(rngSeq([0.9, 0.5, 0.5, 0.1, 0.2, 0.5]), 500, 704, 1280, 72, [block]);
+  check('pickRoamTarget: skips a stroll that would cross a rect', t.dist === 0 || Math.min(500, t.x) > 420 + 6 || Math.max(500, t.x) + 72 < 300 - 6);
+  const stuck = mod.pickRoamTarget(rngSeq([0.1]), 500, 704, 1280, 72, [R(0, 690, 1280, 770)]);
+  check('pickRoamTarget: stays put when every stroll is blocked', stuck.dist === 0 && stuck.x === 500);
+}
+{
+  // Spawn through the gallery sandbox path: the pet must rest clear of a card button, not on it.
+  const r = rig();
+  const btnRect = { left: 1000, top: 690, right: 1270, bottom: 750 };
+  r.doc.querySelectorAll = () => [{ getBoundingClientRect: () => btnRect, closest: () => null }];
+  const b = r.pets.spawn('aida', { sandbox: true });
+  const fin = /translate3d\((-?\d+)px,(-?\d+)px/.exec(b.style.transform || '');
+  check('sandbox spawn rests clear of a page button at the default corner', !!fin && mod.isClear(+fin[1], +fin[2], 72, [btnRect]));
 }
 check('css: moving pets use a lighter outline than the page-wide five-shadow one', /#pet-root \.mascot\s*\{\s*filter:\s*drop-shadow\([^;]*\) drop-shadow\([^;]*\);\s*\}/.test(css));
 check('css: touch-action none on the sprite only, tray targets are 44px, tray hidden under 1024',
