@@ -103,6 +103,7 @@ Set up first: `mkdir -p /projects/sandbox/.chrome-tmp`, then export `HOME` and `
 | `node tests/fx.test.mjs` | 65 |
 | `node tests/layout.test.mjs` | 24 |
 | `node tests/signin-rule.test.mjs` | 14 |
+| `node tests/generate_poses.test.mjs` | 58 |
 | `node tests/landing.test.mjs` | 29 |
 | `node tests/pets.test.mjs` | 56 |
 | `node tests/sprites.test.mjs` (needs headless Chromium) | 106 |

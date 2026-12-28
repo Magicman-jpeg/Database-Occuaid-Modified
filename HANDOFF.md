@@ -128,6 +128,7 @@ Pets and tests: set `sessionStorage.occuaid_bog_nap = '1'` before the app loads 
 - **Cache-bust version:** now 3. To ship new art, bump together: `reg.version` in `tools/build_mascot_art.mjs`, `MASCOT_ART_VERSION` in `docs/mascots.js`, and `?v=` on the two favicon links in `docs/index.html`. Also bump the `?v=` on the css and js links. Then rebuild. A test asserts these match.
 - **Fit rules:** per-pose `--mf/--mt/--mb/--mx` rules in `docs/style.css` are tuned by hand. If you change a crop, retune that pose. `tests/sprites.test.mjs` fails when a rule no longer fits.
 - **Keys still on older sheet or GIF sources** (no new cropped file exists, or the new PNG has an opaque white window panel that shows as a white box on gray and dark backgrounds): `aida_idle`, `bog_idle`, `doe_idle`, `pip_idle` (GIFs), `bog_wave`, `bog_resolved`, `bog_chill`, `bog_peek`, `bog_nap`, `bog_dangle`, `aida_turn_side`, and every `mii_*` key. Full table: `docs/assets/mascots/README.md`, "Where each asset comes from".
+- **Generate missing pet poses (AI, optional):** `tools/generate_mascot_poses.mjs` builds `walk_1`, `walk_2`, `nap`, `dangle`, `pat` and `peek` for Aida, Doe, Mii and Pip through the Gemini image API, then feeds them to `build_mascot_art.mjs` (chroma key in `tools/chroma_key.mjs`). Needs internet and `GEMINI_API_KEY` in the shell only; a key pasted into chat must be revoked. Steps, reject list and `pets.js` wiring: `docs/assets/mascots/README.md`, "Generating missing pet poses".
 - **Mii** has no new cropped files. Its art comes from `Mii idle.gif` and `Mii character sheet.jpeg`.
 
 ## 5. How to run and test
@@ -155,6 +156,7 @@ Without `LD_LIBRARY_PATH`, PHP fails with "libgd.so.3: cannot open shared object
 | `node tests/landing.test.mjs` | 29 |
 | `node tests/pets.test.mjs` | 67 |
 | `node tests/signin-rule.test.mjs` | 14 |
+| `node tests/generate_poses.test.mjs` (offline, mocked fetch) | 58 |
 | `HOME=/projects/sandbox/.chrome-tmp node tests/sprites.test.mjs` (needs headless Chromium and `PLAYWRIGHT_CORE`) | 197 |
 | `node tools/check_mascots.mjs` | 109 entries, 157 files, 0 missing |
 | `python3 tools/build_erd.py --check` | 10 tables, 80 columns, 10 relationships, 90 CRUD statements |
