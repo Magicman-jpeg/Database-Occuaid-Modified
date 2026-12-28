@@ -8,7 +8,7 @@ OccuAid runs in three ways, and the same screens and rules are used in all of th
 - **Shared mode.** On Vercel with an Upstash Redis database connected, a Node function runs the same rules on the server and every device sees one copy of the data.
 - **API mode.** The reference PHP and SQL backend (SQLite or MySQL), started locally with `./start-occuaid.sh` or on any PHP host. Several devices on one network share it with `--lan`.
 
-For step-by-step instructions see `SETUP_GUIDE.md`. For the 10-minute presentation script see `DEFENSE_SCRIPT.md`.
+For step-by-step instructions see `SETUP_GUIDE.md`. For the 10-minute presentation script see `DEFENSE_SCRIPT.md`. For how AI agents plan, hand off and verify work on this repo see [`AI_ARCHITECTURE.md`](AI_ARCHITECTURE.md).
 
 ## Downloads
 

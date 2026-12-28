@@ -1,9 +1,11 @@
 /* OccuAudio: tiny zero-dependency Web Audio feedback synth, plus an optional ambient music loop.
  * Plain script: window.OccuAudio. Node/CommonJS: module.exports = OccuAudio,
  * with OccuAudio.create(env) for tests. Never throws; silent when unsupported.
- * Music: off by default (localStorage occuaid_bgm_enabled = '1' turns it on, occuaid_bgm_vol 0..1 sets the level;
- * the old occuaid_music key is migrated once), starts only after a user gesture,
- * follows the sound mute, pauses while the tab is hidden. If assets/audio/bgm.mp3 exists it is decoded to an
+ * Music: on by default but only starts at the first user gesture (browsers block audio before that). A saved
+ * explicit choice always wins: localStorage occuaid_bgm_enabled = '0' stays off, '1' on; occuaid_bgm_vol 0..1 sets
+ * the level; the old occuaid_music key is migrated once. Gestures keep retrying the resume until the context runs
+ * (touch pointerdown does not count as activation in Chrome or Safari), the tab returning to visible resumes it,
+ * and isMusicBlocked() tells the UI to show a "tap anywhere" hint. Follows the sound mute, pauses while hidden. If assets/audio/bgm.mp3 exists it is decoded to an
  * AudioBuffer and looped gaplessly (AudioBufferSourceNode.loop), else played through an <audio> element, else the
  * generated loop plays. The engine is a singleton, so route changes never restart it. */
 (function (root, factory) {
@@ -52,7 +54,10 @@
       if (!Ctor || !unlocked) return null;
       try {
         if (!ctx) ctx = new Ctor();
-        if (ctx.state === 'suspended' && ctx.resume) { var p = ctx.resume(); if (p && p.catch) p.catch(function () {}); }
+        if (ctx.state !== 'running' && ctx.resume) {
+          var p = ctx.resume();
+          if (p && p.then) p.then(function () { try { syncMusic(); notifyBlocked(); } catch (e) { /* ignore */ } }, function () { /* still blocked */ });
+        }
         return ctx;
       } catch (e) { return null; }
     }
@@ -95,7 +100,8 @@
         }
       }
     } catch (e) { /* ignore */ }
-    try { musicOn = !!store && store.getItem(MUSIC_KEY) === '1'; } catch (e) { musicOn = false; }
+    // No saved choice means default ON (it still waits for a gesture). A saved '0' is an explicit opt-out and stays off.
+    try { musicOn = !store || store.getItem(MUSIC_KEY) !== '0'; } catch (e) { musicOn = true; }
     try {
       var sv = store ? store.getItem(VOL_KEY) : null;
       if (sv !== null && sv !== undefined && sv !== '' && isFinite(Number(sv))) volume = Math.min(1, Math.max(0, Number(sv)));
@@ -106,6 +112,16 @@
     var doc = env.document || null;
     try { hidden = !!doc && (doc.hidden === true || doc.visibilityState === 'hidden'); } catch (e) { hidden = false; }
 
+    var blockedListeners = [], lastBlocked = null;
+    function isBlocked() {
+      return !!(Ctor && musicOn && !muted && !hidden && (!unlocked || !ctx || ctx.state !== 'running'));
+    }
+    function notifyBlocked() {
+      var b = isBlocked();
+      if (b === lastBlocked) return;
+      lastBlocked = b;
+      for (var i = 0; i < blockedListeners.length; i++) { try { blockedListeners[i](b); } catch (e) { /* ignore */ } }
+    }
     function emitMusic() {
       for (var i = 0; i < musicListeners.length; i++) { try { musicListeners[i](musicOn); } catch (e) { /* ignore */ } }
     }
@@ -324,7 +340,9 @@
         var want = musicOn && !muted && !hidden && unlocked && !!Ctor;
         if (want && !playing) startMusic();
         else if (!want && playing) stopMusic();
+        else if (want && playing && ctx && ctx.state !== 'running') getCtx(); // iOS 'interrupted' or a late resume
       } catch (e) { hardStop(); }
+      notifyBlocked();
     }
     try {
       if (doc && doc.addEventListener) {
@@ -390,6 +408,13 @@
       },
       toggleMusic: function () { return api.setMusic(!musicOn); },
       isMusicPlaying: function () { return playing; },
+      // True while music is wanted but the browser has not allowed audio yet: show a "tap anywhere" hint.
+      isMusicBlocked: isBlocked,
+      onMusicBlockedChange: function (fn) {
+        if (typeof fn !== 'function') return function () {};
+        blockedListeners.push(fn);
+        return function () { var i = blockedListeners.indexOf(fn); if (i >= 0) blockedListeners.splice(i, 1); };
+      },
       onMusicChange: function (fn) {
         if (typeof fn !== 'function') return function () {};
         musicListeners.push(fn);
@@ -415,11 +440,12 @@
     try {
       var target = env.document || env.addEventListener ? (env.document || env) : null;
       if (target && target.addEventListener) {
-        var once = function () {
-          api.unlock();
-          ['pointerdown', 'keydown'].forEach(function (t) { try { target.removeEventListener(t, once, true); } catch (e) { /* ignore */ } });
-        };
-        ['pointerdown', 'keydown'].forEach(function (t) { target.addEventListener(t, once, true); });
+        // Chrome and Safari only count some events as activation (touchend, click, pointerup for touch, keydown), so
+        // listen to all of them instead of giving up after the first pointerdown.
+        var GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+        // The listeners stay for the page life so a later suspend (iOS call or lock) recovers on the next touch.
+        var once = function () { api.unlock(); };
+        GESTURES.forEach(function (t) { target.addEventListener(t, once, true); });
       }
     } catch (e) { /* ignore */ }
 

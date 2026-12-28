@@ -143,4 +143,88 @@ check('css: container pointer-events none, z-index 35, sprite auto',
   r.handlers.routechange({ detail: { name: 'home', role: 'supervisor_nurse' } });
   check('nap despawns pets on the next route', r.pets.list().length === 0);
 }
+// ---- V8 polish: tray, keyboard, resize clamp, touch-safe css
+{
+  const r = rig();
+  r.pets.mount();
+  const tray = r.body.children.find((c) => c.id === 'pet-tray');
+  check('tray mounts on body (not inside #pet-root)', !!tray && r.body.children.filter((c) => c.id === 'pet-root').every((x) => x.children.every((k) => k.id !== 'pet-tray')));
+  const panel = tray.children[1];
+  check('tray has 5 aria-pressed character buttons, panel closed by default', panel.children.length === 5 && panel.hidden === true && panel.children.every((b) => b.attrs['aria-pressed'] === 'false'));
+  tray.children[0].fire('click');
+  check('tray button toggles aria-expanded', tray.children[0].attrs['aria-expanded'] === 'true' && panel.hidden === false);
+  const pipBtn = panel.children.find((b) => b.attrs['data-pet-toggle'] === 'pip');
+  pipBtn.fire('click');
+  check('tray click spawns the character and sets aria-pressed', r.pets.list().includes('pip') && pipBtn.attrs['aria-pressed'] === 'true');
+  pipBtn.fire('click');
+  check('tray click again dismisses it', !r.pets.list().includes('pip') && pipBtn.attrs['aria-pressed'] === 'false');
+  tray.fire('keydown', { key: 'Escape' });
+  check('Escape closes the tray', panel.hidden === true);
+}
+{
+  const r = rig();
+  const b = r.pets.spawn('aida', { sandbox: true });
+  b.fire('keydown', { key: 'ArrowLeft', preventDefault() {} });
+  b.fire('keydown', { key: 'ArrowUp', shiftKey: true, preventDefault() {} });
+  const pos = JSON.parse(r.st.m.occuaid_pet_pos_aida);
+  check('arrow keys move the focused pet and persist the position', typeof pos.x === 'number' && /translate3d/.test(b.style.transform));
+  r.pets.moveBy('aida', -99999, -99999);
+  check('keyboard move is clamped to the viewport', /translate3d\(0px,0px/.test(b.style.transform));
+  b.fire('keydown', { key: 'Enter' });
+  check('non-arrow keys are ignored by the mover', !('occuaid_pet_pats_aida' in r.st.m));
+}
+{
+  const r = rig({ storage: { occuaid_pet_pos_mii: JSON.stringify({ edge: 'right', x: 5000, y: 9000 }) } });
+  const b = r.pets.spawn('mii');
+  check('saved position is re-clamped on restore', /translate3d\(1208px,728px/.test(b.style.transform), b.style.transform);
+}
+{
+  const r = rig({ reduced: true, storage: { occuaid_pet_pos_doe: JSON.stringify({ edge: 'right', x: 1208, y: 300 }) } });
+  const b = r.pets.spawn('doe');
+  check('restored at right edge', /translate3d\(1208px,300px/.test(b.style.transform), b.style.transform);
+  check('resize and orientationchange listeners are registered', typeof r.handlers.resize === 'function' && typeof r.handlers.orientationchange === 'function');
+}
+{
+  const body = el('body');
+  const doc = { body, createElement: el, getElementById: () => null };
+  const handlers = {};
+  const win = { innerWidth: 1280, innerHeight: 800, addEventListener(t, f) { handlers[t] = f; }, dispatchEvent() {} };
+  const pets = mod.create({ document: doc, window: win, localStorage: stubStorage({ occuaid_pet_pos_pip: JSON.stringify({ edge: 'right', x: 1208, y: 300 }) }), sessionStorage: stubStorage(),
+    matchMedia: (q) => ({ matches: /reduced/.test(q) ? true : true }), CustomEvent: class { constructor(t, i) { this.type = t; this.detail = i && i.detail; } }, Mascots: { render: () => el('img'), pat: () => 1, roleMascot: () => null },
+    setTimeout: () => 1, clearTimeout() {} });
+  const b = pets.spawn('pip');
+  win.innerWidth = 600; win.innerHeight = 500;
+  handlers.resize();
+  check('resize re-clamps a right-edge pet inside the new viewport', /translate3d\(528px,300px/.test(b.style.transform), b.style.transform);
+  win.innerWidth = 400; win.innerHeight = 300;
+  handlers.orientationchange();
+  check('orientationchange re-clamps y too', /translate3d\(328px,228px/.test(b.style.transform), b.style.transform);
+}
+{
+  const r = rig();
+  const b = r.pets.spawn('pip');
+  const plus = [];
+  r.pets.spawn('mii');
+  b.fire('click');
+  check('a pat without OccuFx still works', r.st.m.occuaid_pet_pats_pip === '1' && plus.length === 0);
+}
+{
+  let wide = true;
+  const body = el('body');
+  const handlers = {};
+  const win = { innerWidth: 1280, innerHeight: 800, addEventListener(t, f) { handlers[t] = f; }, dispatchEvent() {} };
+  const pets = mod.create({ document: { body, createElement: el, getElementById: () => null }, window: win, localStorage: stubStorage(), sessionStorage: stubStorage(),
+    matchMedia: (q) => ({ matches: /reduced/.test(q) ? true : wide }), CustomEvent: class { constructor(t, i) { this.type = t; this.detail = i && i.detail; } }, Mascots: { render: () => el('img'), pat: () => 1, roleMascot: () => null },
+    setTimeout: () => 1, clearTimeout() {} });
+  pets.spawn('pip', { sandbox: true });
+  handlers.resize();
+  check('resize keeps a sandbox pet while the viewport is still desktop', pets.list().includes('pip'));
+  wide = false; win.innerWidth = 800;
+  handlers.resize();
+  check('resize below 1024px dismisses tray-spawned pets (no tray left to dismiss them)', !pets.list().includes('pip'));
+}
+check('css: moving pets use a lighter outline than the page-wide five-shadow one', /#pet-root \.mascot\s*\{\s*filter:\s*drop-shadow\([^;]*\) drop-shadow\([^;]*\);\s*\}/.test(css));
+check('css: touch-action none on the sprite only, tray targets are 44px, tray hidden under 1024',
+  /\.pet\s*\{[^}]*touch-action:\s*none/.test(css) && !/#pet-root\s*\{[^}]*touch-action/.test(css) && /min-height:\s*44px/.test(css) && /#pet-tray\s*\{\s*display:\s*none/.test(css));
+check('css: tray has no glass or blur behind it', !/backdrop-filter/.test(css));
 finish();

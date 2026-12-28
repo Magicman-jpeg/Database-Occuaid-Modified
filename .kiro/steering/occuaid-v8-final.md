@@ -40,11 +40,14 @@ Pets (`docs/pets.js`, `docs/pets.css`):
 - The role pet follows the signed-in role (Doe for admitting staff, Mii for supervisor nurse, Pip for Administrative Officer). `routechange` carries `{ name, role }`.
 - `occuaid_pets` (`1` default, `0` off) persists the header toggle. `sessionStorage occuaid_bog_nap = 1` suppresses every pet. Sandbox spawns from the gallery ignore nap, the toggle and the 1024px gate, but still obey reduced motion.
 - The route-spawn Bog (`button.bog-pet`, 20% chance, diagnostics drawer) in `mascots.js` is unchanged. `OccuPets.spawn('bog')` is a separate roaming pet.
+- `#pet-tray` (body sibling of `#pet-root`, bottom left, offset by `--rail-w`, 44px buttons, aria-pressed per character, hidden below 1024px) spawns sandbox pets. Arrow keys move a focused pet.
 - API: `enabled`, `setEnabled`, `spawn`, `despawn`, `list`, `suppressed`, `setRole`, `mount`, `pats`.
 
 BGM (`docs/audio.js`):
-- Keys `occuaid_bgm_enabled` (`1` turns it on, off by default) and `occuaid_bgm_vol` (0 to 1, default 0.6). The old `occuaid_music` key is migrated once, then removed. Music starts only after a user gesture, follows the Sound mute and pauses while the tab is hidden.
+- Keys `occuaid_bgm_enabled` (unset means on after the first gesture, `1` on, `0` explicit off) and `occuaid_bgm_vol` (0 to 1, default 0.6). The old `occuaid_music` key is migrated once, then removed. Music starts only after a user gesture (the toggle shows a 'Tap anywhere to start music' status while blocked), follows the Sound mute and pauses while the tab is hidden.
 - Gapless: if `assets/audio/bgm.mp3` exists it is decoded to an AudioBuffer and looped with `AudioBufferSourceNode.loop`. Without `decodeAudioData` it plays through an `<audio>` element. With no file, the generated ambient loop plays (the default today).
+
+Sign-in extras: `#login-rule-hint` states the 5 tries then 30 second pause rule and the password rule; the card shows Aida with the Hospital Cross (`aida_emblem`). Dark mode mascots carry a dark inner and white outer sticker outline.
 
 ## 05 Motion effects (`docs/fx.js`, `docs/fx.css`)
 

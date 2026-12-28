@@ -35,6 +35,8 @@ Access notes:
 
 ## 2. Architecture
 
+For how AI agents plan, hand off and verify work on this repo, see [AI_ARCHITECTURE.md](AI_ARCHITECTURE.md) (AI architecture).
+
 The same screens and rules run in three modes.
 
 | Mode | Data lives in | Code | Used for |
@@ -92,7 +94,7 @@ Browser storage keys:
 | `occuaid.session` | sessionStorage | Signed-in session in static mode (`store.js`) |
 | `occuaid_sid` | HttpOnly cookie | Session in api and shared modes |
 | `occuaid_theme` | localStorage | `system`, `light` or `dark` (`app.js`) |
-| `occuaid_bgm_enabled` | localStorage | Music on (`1`), off by default (`audio.js`) |
+| `occuaid_bgm_enabled` | localStorage | Music preference: unset means ON after the first gesture, `1` on, `0` explicit off (`audio.js`) |
 | `occuaid_bgm_vol` | localStorage | Music volume 0 to 1, default 0.6 |
 | `occuaid_music` | localStorage | Old music key, migrated once and removed |
 | `occuaid.sound.muted` | localStorage | UI sound mute |
@@ -146,13 +148,14 @@ Without `LD_LIBRARY_PATH`, PHP fails with "libgd.so.3: cannot open shared object
 |---|---|
 | `node tests/store.test.mjs` | 755 |
 | `node tests/shared.test.mjs` (fake Upstash, no network) | 286 |
-| `node tests/audio.test.mjs` | 78 |
+| `node tests/audio.test.mjs` | 92 |
 | `node tests/mascot.test.mjs` | 119 |
-| `node tests/fx.test.mjs` | 46 |
+| `node tests/fx.test.mjs` | 65 |
 | `node tests/layout.test.mjs` | 24 |
 | `node tests/landing.test.mjs` | 29 |
-| `node tests/pets.test.mjs` | 36 |
-| `HOME=/projects/sandbox/.chrome-tmp node tests/sprites.test.mjs` (needs headless Chromium) | 103 |
+| `node tests/pets.test.mjs` | 53 |
+| `node tests/signin-rule.test.mjs` | 14 |
+| `HOME=/projects/sandbox/.chrome-tmp node tests/sprites.test.mjs` (needs headless Chromium and `PLAYWRIGHT_CORE`) | 106 |
 | `node tools/check_mascots.mjs` | 109 entries, 157 files, 0 missing |
 | `python3 tools/build_erd.py --check` | 10 tables, 80 columns, 10 relationships, 90 CRUD statements |
 
@@ -180,13 +183,13 @@ Start the server for each mode, then run the E2E in the same shell call (backgro
 
 | Mode | Start server | Expected passes |
 |---|---|---|
-| static | `$PHP_BIN -S 127.0.0.1:8471 -t docs` | 406 |
+| static | `$PHP_BIN -S 127.0.0.1:8471 -t docs` | Measured on this branch: 372 passed, 3 to 4 failed (376 checks). Measured on `main` in a worktree with the same env: 370 passed, 3 failed (373 checks). Failures on both: S4 lockout and S9 tactile group exceptions (`page.click` waiting for `#login-submit`). The V8 drawer checks ("under 1024px the nav is a drawer", "Escape closes the drawer") failed on one or both runs and look timing dependent (both runs shared the machine). |
 | api | `OCCUAID_ENV=demo OCCUAID_DB=/tmp/e2e.db $PHP_BIN -S 127.0.0.1:8472 php/router.php` (empty database) | 411 |
 | shared | `PORT=8473 node tests/shared-server.mjs` (Node wrapper around `server/shared-handler.js` with a fake Redis) | 427 |
 
 Example: `PLAYWRIGHT_CORE=/projects/sandbox/.pw/playwright-core BASE_URL=http://127.0.0.1:8471/ MODE=static node tests/e2e.browser.cjs`
 
-I re-ran only the static E2E while writing this file. It ended with all groups passing (last groups: S9 33, S10 21, S11 37, V8 workspace 65). I did not recount the total. The api (411) and shared (427) numbers come from the previous task reports and were not re-run.
+Static E2E comparison (real `playwright-core` from the mcp toolchain, `main` run in a temporary worktree, now removed): the S4 and S9 failures reproduce on `main`, so this branch did not cause them. The earlier 406 count is not reachable in this sandbox on either branch: each failed group throws and skips the rest of its checks (about 30 checks), and that is the 372 vs 406 gap. The api (411) and shared (427) numbers were not re-run. The cause of the `#login-submit` timeout in this sandbox is not diagnosed. See also `AI_ARCHITECTURE.md` for the agent workflow.
 
 **Playwright:** real `playwright-core` is not available in the sandbox. A small CDP shim lived at `/projects/sandbox/.pw/playwright-core` (outside the repo, not committed). A new environment needs real Playwright: `npm i playwright-core`, then set `PLAYWRIGHT_CORE` to its folder (and `CHROME` if the browser is elsewhere). The shim only covers what the E2E uses, so real Playwright is expected to work but was not tried here.
 
@@ -247,3 +250,11 @@ gh api repos/Magicman-jpeg/Database-Occuaid-Modified/pages/builds/latest
 5. Add `docs/assets/audio/bgm.mp3` if the owner supplies music.
 6. Add peek sprites for Doe, Mii and Pip, and wire the Bog offline screen for status 0.
 7. Run a short user test with staff and write down the findings.
+
+## 10. Polish pass notes (audio, mascots, pets, sign-in)
+
+- Music is ON by default after the first user gesture. A saved `0` stays off. While the browser blocks audio, a status hint "Tap anywhere to start music" shows next to the toggle (the sidebar reserves that line so controls never shift).
+- Pet tray `#pet-tray` (bottom left, offset by the 14rem rail, 44px targets, hidden below 1024px): spawn or dismiss Aida, Bog, Doe, Mii, Pip.
+- Sign-in shows the rule hint `#login-rule-hint` (5 wrong tries pause sign-in for 30 seconds, password rule) and the Aida Hospital Cross (`aida_emblem`) beside the mark.
+- Dark mode mascots get a thin dark inner and white outer outline (layered drop-shadows in `style.css`).
+- `.auth-aux .button` can shrink and wrap, so REGISTER STAFF ACCOUNT fits the card at 320px.

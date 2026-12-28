@@ -116,4 +116,30 @@ function rig({ reduced = false } = {}) {
   eq(n2.nodeValue, '42', 'reduced motion sets instantly');
 }
 
+// +1 tick, saved line, css
+eq(fx.plusLabel(1), '+1'); eq(fx.plusLabel(5), '+5'); eq(fx.plusLabel('x'), '+1'); eq(fx.plusLabel(-3), '+1'); eq(fx.plusLabel(5000), '+999');
+eq(fx.lineFor('saved'), null);
+eq(fx.lineFor('admit'), 'Admitted');
+{
+  const r = rig();
+  const t = r.inst.plusOne({ getBoundingClientRect: () => ({ left: 10, top: 20, width: 20, height: 20 }) }, 1);
+  ok(t && t.attrs['data-fx'] === 'plus' && t.textContent === '+1' && t.className === 'fx-plus', 'plus tick created');
+  ok(t.style.cssText.includes('left:20px') && t.style.cssText.includes('top:30px'), 'plus tick positioned at the element centre');
+  eq(t.attrs['aria-hidden'], 'true');
+  const rr = rig({ reduced: true });
+  eq(rr.inst.plusOne({}, 1), null, 'no tick under reduced motion');
+  eq(rr.body.children.length, 0);
+}
+{
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../docs/fx.css', import.meta.url), 'utf8');
+  ok(/\.button--primary:not\(:disabled\):active\s*\{[^}]*scale\(\.95\)/.test(css), 'springy press on primary buttons');
+  ok(/cubic-bezier\(\.34,\s*1\.56/.test(css), 'overshoot easing on release');
+  ok(/\.data-table \.button--primary[^{]*\{\s*transform:\s*none/.test(css), 'no press motion inside tables');
+  ok(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.fx-plus\s*\{\s*display:\s*none/.test(css), 'plus tick off under reduced motion');
+  ok(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.button--primary:not\(:disabled\)[^{]*\{[^}]*transform:\s*none/.test(css), 'press off under reduced motion');
+  ok(/@keyframes fx-toast-in[\s\S]*scale\(1\.05\)/.test(css), 'playful toast overshoot');
+  ok(!/backdrop-filter/.test(css), 'no glass in fx.css');
+}
+
 console.log(`fx.test.mjs: ${n} checks passed`);

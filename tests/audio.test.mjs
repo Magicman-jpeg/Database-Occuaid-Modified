@@ -94,7 +94,7 @@ const prims = ['click', 'pop', 'toggle', 'success', 'warning', 'error', 'denied'
 // ---------------------------------------------------------------- ambient music
 /** Fake AudioContext with AudioParams that remember their last target, node connect/disconnect counts,
     and a manual clock that drives currentTime, setInterval and setTimeout together. */
-function musicRig({ storage = {}, fetchImpl = null, Audio = null, hidden = false, musicBuffer = null } = {}) {
+function musicRig({ storage = {}, fetchImpl = null, Audio = null, hidden = false, musicBuffer = null, decode = false } = {}) {
   const sources = [];
   const made = { osc: 0, gain: 0, filter: 0, connected: 0, disconnected: 0, started: 0, stopped: 0, media: 0 };
   let ctxRef = null;
@@ -113,6 +113,7 @@ function musicRig({ storage = {}, fetchImpl = null, Audio = null, hidden = false
     createGain() { made.gain++; const g = node({ gain: param(1) }); this.gains.push(g); return g; }
     createBiquadFilter() { made.filter++; return node({ type: '', frequency: param(350), Q: param(1) }); }
     createMediaElementSource() { made.media++; return node({}); }
+    decodeAudioData(ab, ok) { const b = { decoded: true }; if (ok) ok(b); return Promise.resolve(b); }
     createBufferSource() { const n = node({ buffer: null, loop: false, started: 0, start() { n.started++; }, stop() { n.stopped = true; } }); sources.push(n); return n; }
   }
   const timers = []; let id = 0; let now = 0;
@@ -146,6 +147,7 @@ function musicRig({ storage = {}, fetchImpl = null, Audio = null, hidden = false
     setHidden(h) { this.hidden = h; this.visibilityState = h ? 'hidden' : 'visible'; this.fire('visibilitychange'); },
   };
   const st = stubStorage(storage);
+  if (!decode) delete Ctx.prototype.decodeAudioData;
   const a = mod.create({ AudioContext: Ctx, localStorage: st, document: doc, fetch: fetchImpl, Audio, musicBuffer, ...clock });
   const bus = () => ctxRef && ctxRef.gains[0]; // first gain created by the music engine is the fade bus
   return { a, made, clock, doc, st, bus, sources, ctx: () => ctxRef };
@@ -153,8 +155,8 @@ function musicRig({ storage = {}, fetchImpl = null, Audio = null, hidden = false
 const tickAsync = () => new Promise((r) => setTimeout(r, 0));
 
 {
-  const { a, made, clock, doc, st, bus } = musicRig();
-  check('music is off by default', a.isMusicOn() === false && a.isMusicPlaying() === false);
+  const { a, made, clock, doc, st, bus } = musicRig({ storage: { occuaid_bgm_enabled: '0' } });
+  check('a saved explicit off keeps music off', a.isMusicOn() === false && a.isMusicPlaying() === false);
   doc.fire('pointerdown');
   clock.advance(2000);
   check('music off: a gesture creates no music voices', made.osc === 0 && a.musicStats().live === 0);
@@ -334,6 +336,81 @@ const tickAsync = () => new Promise((r) => setTimeout(r, 0));
   const { a, made, doc, clock } = musicRig();
   doc.fire('pointerdown'); a.setMusic(true); a.setMusic(false); a.setMusic(true); a.unlock(); a.unlock();
   check('single engine: repeated calls keep one music bus', made.filter === 1 && a.musicStats().mode === 'synth', JSON.stringify(made));
+  a.setMusic(false); clock.advance(3000);
+}
+// ---------------------------------------------------------------- FEAT-002: default on after a gesture, loop, resume
+{
+  const { a, made, clock, doc, st } = musicRig();
+  check('no saved choice: music defaults ON but does not store anything', a.isMusicOn() === true && !('occuaid_bgm_enabled' in st.m));
+  clock.advance(1000);
+  check('default ON waits for a gesture (no autoplay)', !a.isMusicPlaying() && made.osc === 0 && a.isMusicBlocked() === true);
+  doc.fire('keydown');
+  check('default ON starts on the first gesture and the hint clears', a.isMusicPlaying() && made.osc > 0 && a.isMusicBlocked() === false);
+  a.setMusic(false);
+  const again = mod.create({ AudioContext: class { constructor() { this.state = 'suspended'; this.currentTime = 0; } }, localStorage: st });
+  check('an explicit off is saved and stays off next load', st.m.occuaid_bgm_enabled === '0' && again.isMusicOn() === false);
+  clock.advance(3000);
+}
+{
+  // The generated loop keeps scheduling ahead across many bars, so it never runs dry.
+  const { a, made, clock, doc } = musicRig();
+  doc.fire('pointerdown');
+  const seen = [];
+  for (let i = 0; i < 6; i++) { const before = made.osc; clock.advance(3000); seen.push(made.osc - before); }
+  check('synth loop adds notes every few seconds, never stalls', seen.every((n) => n > 0) && a.musicStats().bars >= 4, JSON.stringify(seen));
+  a.setMusic(false); clock.advance(3000);
+}
+{
+  // Touch: pointerdown does not unlock the browser (context stays suspended). Later gestures must retry.
+  let state = 'suspended'; let resumes = 0; const sources = [];
+  class Ctx {
+    constructor() { this.currentTime = 0; this.destination = {}; this.gains = []; }
+    get state() { return state; }
+    resume() { resumes++; return state === 'blocked' ? Promise.reject(new Error('NotAllowed')) : (state = 'running', Promise.resolve()); }
+    createOscillator() { return { frequency: { setValueAtTime() {}, linearRampToValueAtTime() {} }, connect() {}, disconnect() {}, start() {}, stop() {} }; }
+    createGain() { return { gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues() {} }, connect() {}, disconnect() {} }; }
+    createBiquadFilter() { return { frequency: { setValueAtTime() {} }, Q: { setValueAtTime() {} }, connect() {} }; }
+  }
+  const listeners = {};
+  const doc = { hidden: false, addEventListener(t, f) { (listeners[t] = listeners[t] || []).push(f); }, removeEventListener() {}, fire(t) { (listeners[t] || []).slice().forEach((f) => f()); } };
+  const a = mod.create({ AudioContext: Ctx, localStorage: stubStorage(), document: doc, setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {} });
+  check('click and touchend count as gestures too', ['click', 'touchend', 'pointerup'].every((t) => (listeners[t] || []).length > 0));
+  state = 'blocked'; doc.fire('pointerdown');
+  check('blocked autoplay: music wanted but not running, hint flag set', a.isMusicOn() && a.isMusicBlocked() === true, JSON.stringify(a.musicStats()));
+  const seenBlocked = []; a.onMusicBlockedChange((b) => seenBlocked.push(b));
+  state = 'suspended'; doc.fire('click');
+  await tickAsync();
+  check('a later gesture resumes the context and starts the music', resumes >= 2 && a.isMusicPlaying() && a.isMusicBlocked() === false);
+  check('blocked listener fires when the hint should go away', seenBlocked[seenBlocked.length - 1] === false, JSON.stringify(seenBlocked));
+  state = 'suspended';
+  doc.fire('touchend'); await tickAsync();
+  check('an OS suspend recovers on the next gesture', state === 'running' && a.isMusicPlaying());
+}
+{
+  // Tab return resumes a suspended context and the scheduler.
+  const { a, made, clock, doc, ctx } = musicRig();
+  doc.fire('pointerdown'); clock.advance(2000);
+  doc.setHidden(true); clock.advance(3000);
+  const o = made.osc; clock.advance(2000);
+  check('hidden: nothing scheduled', made.osc === o && !a.isMusicPlaying());
+  ctx().state = 'suspended';
+  doc.setHidden(false); await tickAsync();
+  clock.advance(2000);
+  check('tab return resumes the context and the scheduler', ctx().state === 'running' && a.isMusicPlaying() && made.osc > o);
+  a.setMusic(false); clock.advance(3000);
+}
+{
+  // Fetched mp3 path: decoded buffer loops and a source is re-created on resume.
+  const fetchImpl = (url, o) => Promise.resolve(o && o.method === 'HEAD'
+    ? { ok: true, status: 200, headers: { get: () => 'audio/mpeg' } }
+    : { ok: true, status: 200, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) });
+  class FakeAudio { play() { return Promise.resolve(); } pause() {} addEventListener() {} }
+  const { a, clock, doc, sources } = musicRig({ fetchImpl, Audio: FakeAudio, decode: true });
+  doc.fire('pointerdown');
+  await tickAsync(); await tickAsync(); await tickAsync();
+  check('fetched mp3 is decoded and plays with loop=true', a.musicStats().mode === 'buffer' && sources.length >= 1 && sources[sources.length - 1].loop === true && sources[sources.length - 1].buffer.decoded, JSON.stringify(a.musicStats()));
+  doc.setHidden(true); clock.advance(3000); doc.setHidden(false);
+  check('tab return restarts a looping buffer source', sources[sources.length - 1].loop === true && !sources[sources.length - 1].stopped && a.isMusicPlaying());
   a.setMusic(false); clock.advance(3000);
 }
 finish();

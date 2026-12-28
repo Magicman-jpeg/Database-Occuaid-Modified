@@ -167,6 +167,30 @@ try {
   const ruleNames = new Set(files.filter((f) => !/_turn_/.test(f)).map((f) => f.replace(/(_\d)?\.webp$/, '')));
   for (const b of Object.keys(rules)) if (!ruleNames.has(b)) cssBad.push(`rule for missing art ${b}`);
   check('style.css: every sprite has a rule that still fits its art', cssBad.length === 0, cssBad.join('; '));
+
+  // ---- Bog dangling from a dragged 72px pet button. The sprite box (width --mf plus both --mx side margins) must fit the
+  // button, and the drawn figure, tilted by the largest drag tilt about the hang point (50% 8%), must stay inside the box.
+  {
+    const r = rules.bog_dangle, m = dims['bog_dangle.webp'], bad = [];
+    if (!r || !m) bad.push('no rule or art');
+    else {
+      if (r.mf + 2 * r.mx > 1.001) bad.push(`sprite box ${(r.mf + 2 * r.mx).toFixed(3)} wider than the button`);
+      if (r.mf > 1) bad.push(`--mf ${r.mf} wider than the button`);
+      const k = r.mf / 256, MAXTILT = 12 * Math.PI / 180, px = 0.5, py = 0.08, DROP = 4 / 72; // DROP: the translate in style.css
+      const pts = [[m.minX, m.minY], [m.maxX, m.minY], [m.minX, m.maxY], [m.maxX, m.maxY]];
+      for (const [ax, ay] of pts) {
+        for (const sgn of [-1, 1]) {
+          const x = r.mx + (ax + 0.5) * k - px, y = r.mt + DROP + (ay + 0.5) * k - py, a = sgn * MAXTILT;
+          const rx = px + x * Math.cos(a) - y * Math.sin(a), ry = py + x * Math.sin(a) + y * Math.cos(a);
+          if (rx < 0 || rx > 1 || ry < -0.02 || ry > 1.02) bad.push(`corner ${ax},${ay} tilts to ${rx.toFixed(2)},${ry.toFixed(2)} outside the button`);
+        }
+      }
+    }
+    check('style.css: bog_dangle stays inside its pet button at the largest drag tilt', bad.length === 0, bad.join('; '));
+    check('style.css: dangling Bog pivots from the hang point', /\.pet--bog-char\.pet--dragging \.pet__lean \{ transform-origin: 50% 8%/.test(css));
+    check('style.css: dark mode sticker outline for the theme attribute and the OS scheme',
+      /:root\[data-theme="dark"\] \.mascot \{ filter: drop-shadow/.test(css) && /:root:not\(\[data-theme\]\) \.mascot \{ filter: drop-shadow/.test(css));
+  }
 } finally {
   await browser.close();
 }

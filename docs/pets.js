@@ -99,7 +99,44 @@
       mount.id = 'pet-root';
       mount.setAttribute('aria-live', 'off');
       doc.body.appendChild(mount);
+      mountTray();
       return mount;
+    }
+
+    // ---- tray: a small per-character spawn/dismiss menu. Lives on body next to #pet-root, never inside it.
+    var tray = null;
+    function mountTray() {
+      if (tray || !doc || !doc.body || !doc.createElement) return;
+      tray = { root: doc.createElement('div'), btn: doc.createElement('button'), panel: doc.createElement('div'), items: {}, open: false };
+      tray.root.id = 'pet-tray';
+      tray.btn.type = 'button'; tray.btn.id = 'pet-tray-btn'; tray.btn.className = 'pet-tray__btn';
+      tray.btn.setAttribute('aria-haspopup', 'true'); tray.btn.setAttribute('aria-expanded', 'false');
+      tray.btn.setAttribute('aria-controls', 'pet-tray-panel'); tray.btn.setAttribute('aria-label', 'Desktop pets menu');
+      tray.btn.textContent = 'Pets';
+      tray.panel.id = 'pet-tray-panel'; tray.panel.className = 'pet-tray__panel'; tray.panel.setAttribute('role', 'group');
+      tray.panel.setAttribute('aria-label', 'Desktop pets'); tray.panel.hidden = true;
+      CHARACTERS.forEach(function (c) {
+        var b = doc.createElement('button');
+        b.type = 'button'; b.className = 'pet-tray__item'; b.setAttribute('data-pet-toggle', c);
+        b.setAttribute('aria-pressed', 'false'); b.textContent = NAMES[c];
+        b.addEventListener('click', function () { if (pets[c]) despawn(c); else spawn(c, { sandbox: true }); });
+        tray.items[c] = b; tray.panel.appendChild(b);
+      });
+      tray.btn.addEventListener('click', function () { setTrayOpen(!tray.open); });
+      tray.root.addEventListener('keydown', function (e) { if (e && e.key === 'Escape' && tray.open) { setTrayOpen(false); try { tray.btn.focus(); } catch (err) { /* ignore */ } } });
+      tray.root.appendChild(tray.btn); tray.root.appendChild(tray.panel);
+      doc.body.appendChild(tray.root);
+      syncTray();
+    }
+    function setTrayOpen(v) {
+      if (!tray) return;
+      tray.open = !!v;
+      tray.panel.hidden = !tray.open;
+      tray.btn.setAttribute('aria-expanded', String(tray.open));
+    }
+    function syncTray() {
+      if (!tray) return;
+      CHARACTERS.forEach(function (c) { tray.items[c].setAttribute('aria-pressed', String(!!pets[c])); });
     }
 
     function place(p, x, y, ms, ease) {
@@ -169,8 +206,35 @@
       var l = patLine(c, n);
       showBubble(p, l.label, l.line);
       squash(p);
+      try { var F = env.Fx || (win && win.OccuFx); if (F && F.plusOne) F.plusOne(p.el, 1); } catch (e) { /* effects are optional */ }
       if (c === 'bog' && M && M.openDrawer) M.openDrawer();
       return n;
+    }
+
+    // ---- keep pets inside the viewport (resize, orientation change) and keyboard moves
+    function edgePos(p) {
+      var maxX = Math.max(0, vw() - SIZE), maxY = Math.max(0, vh() - SIZE);
+      var x = clamp(p.x, 0, maxX), y = clamp(p.y, 0, maxY);
+      if (p.edge === 'right') x = maxX; else if (p.edge === 'left') x = 0; else if (p.edge === 'top') y = 0;
+      else if (p.edge === 'bottom') y = bottomY();
+      return { x: x, y: y };
+    }
+    function reclamp(p) {
+      if (p.dragging) return;
+      var t = edgePos(p);
+      place(p, t.x, t.y, 0);
+      savePos(p);
+    }
+    function reclampAll() { Object.keys(pets).forEach(function (c) { reclamp(pets[c]); }); }
+    var STEP = 16, BIG_STEP = 48;
+    var ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    function moveBy(p, dx, dy) {
+      stopTimer(p);
+      var nx = clamp(p.x + dx, 0, Math.max(0, vw() - SIZE)), ny = clamp(p.y + dy, 0, Math.max(0, vh() - SIZE));
+      place(p, nx, ny, 0);
+      p.edge = nearestEdge(nx, ny, vw(), vh(), SIZE).edge;
+      savePos(p);
+      return { x: nx, y: ny };
     }
 
     // ---- drag and drop
@@ -213,6 +277,13 @@
         setSprite(p, idleKey(p));
         snap(p);
       }
+      el.addEventListener('keydown', function (e) {
+        var d = e && ARROWS[e.key];
+        if (!d) return;
+        if (e.preventDefault) e.preventDefault();
+        var k = e.shiftKey ? BIG_STEP : STEP;
+        moveBy(p, d[0] * k, d[1] * k);
+      });
       el.addEventListener('pointerup', release);
       el.addEventListener('pointercancel', release);
       el.addEventListener('click', function () {
@@ -277,6 +348,7 @@
       pets[character] = p;
       mount.appendChild(p.el);
       wire(p);
+      syncTray();
       setSprite(p, idleKey(p));
       var saved = loadPos(character);
       var index = Object.keys(pets).length - 1;
@@ -307,11 +379,16 @@
       if (p.bubbleTimer) clearT(p.bubbleTimer);
       if (p.el.remove) p.el.remove();
       delete pets[character];
+      syncTray();
       if (roleChar === character) roleChar = null;
       return true;
     }
-    function despawnAll(keepSandbox) {
-      Object.keys(pets).forEach(function (c) { if (!(keepSandbox && pets[c].sandbox)) despawn(c); });
+    function despawnAll(keepSandbox, onlySandbox) {
+      Object.keys(pets).forEach(function (c) {
+        if (keepSandbox && pets[c].sandbox) return;
+        if (onlySandbox && !pets[c].sandbox) return;
+        despawn(c);
+      });
     }
     function setEnabled(v) {
       v = !!v;
@@ -340,8 +417,15 @@
       if (!enabled() || suppressed()) despawnAll(true);
       setRole(detail && detail.role);
     }
+    // The tray is hidden under 1024px, so a tray-spawned pet could no longer be dismissed there: send sandbox pets home.
+    function onResize() {
+      if (!desktop()) despawnAll(false, true);
+      reclampAll();
+    }
     if (win && win.addEventListener) {
       win.addEventListener('routechange', function (e) { onRoute(e && e.detail); });
+      win.addEventListener('resize', onResize);
+      win.addEventListener('orientationchange', onResize);
     }
 
     return {
@@ -355,6 +439,9 @@
       spawn: spawn,
       despawn: despawn,
       list: function () { return Object.keys(pets); },
+      reclampAll: reclampAll,
+      moveBy: function (c, dx, dy) { return pets[c] ? moveBy(pets[c], dx, dy) : null; },
+      toggleTray: setTrayOpen,
       setRole: setRole,
       pats: pats,
       isReduced: reduced,
@@ -379,6 +466,7 @@
     env.setTimeout = root.setTimeout.bind(root); env.clearTimeout = root.clearTimeout.bind(root);
   } catch (e) { /* ignore */ }
   try { env.Mascots = root && root.Mascots; } catch (e) { /* ignore */ }
+  try { env.Fx = root && root.OccuFx; } catch (e) { /* ignore */ }
   var inst = create(env);
   inst.create = create;
   // Mount the layer once, at load, outside #app.

@@ -1029,6 +1029,7 @@ async function assertBlank(role, label) {
       const page = await session(role);
       await go(page, 'home');
       await page.waitForSelector('.metric-card');
+      await page.waitForTimeout(500); // let the 200ms staggered entrance finish before measuring
       const box = await page.evaluate(() => {
         const cards = [...document.querySelectorAll('.metric-card')];
         const rect = (el) => { const b = el.getBoundingClientRect(); return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width) }; };
@@ -1219,7 +1220,7 @@ async function assertBlank(role, label) {
     // HTTP 401/409/422/429 are the expected answers to the sign-in and validation steps below; the browser logs them as console errors.
     const watch = (pg) => {
       pg.on('pageerror', (e) => errors.push('pageerror ' + e.message));
-      pg.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource: the server responded with a status of (401|409|422|429)/.test(m.text() + (m.location().url || ''))) errors.push(m.text()); });
+      pg.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource: the server responded with a status of (401|409|422|429)/.test(m.text() + (m.location().url || '')) && !/bgm\.mp3/.test(m.text() + (m.location().url || ''))) errors.push(m.text()); });
     };
     const ctx = MODE === 'static' ? sharedCtx : await newContext();
     const login = await ctx.newPage();
@@ -1382,6 +1383,8 @@ async function assertBlank(role, label) {
     await page.waitForFunction(() => /Try again in \d+ second/.test((document.querySelector('[data-alert]') || {}).textContent || ''));
     const msg1 = await page.textContent('[data-alert]');
     check('fifth failure shows a countdown', /Try again in \d+ second/.test(msg1), msg1);
+    check('lockout message explains the 30 second pause', /30 seconds/.test(msg1), msg1);
+    check('password rule hint is visible on sign-in', /5 wrong tries/.test(await page.textContent('#login-rule-hint')));
     check('sign in button is disabled during the lock', await page.$eval('#login-submit', (b) => b.disabled));
     await page.waitForTimeout(1500);
     const msg2 = await page.textContent('[data-alert]');
@@ -1652,7 +1655,7 @@ async function assertBlank(role, label) {
     await lp.waitForSelector('#login-submit');
     await imagesReady(lp, '.auth-mascot img').catch(() => {});
     const auth = await imgState(lp, '.auth-mascot img');
-    check('sign-in card shows the owner\'s Aida art (naturalWidth > 0, no placeholder)', auth.length === 1 && auth[0].ok && !auth[0].ph && /assets\/mascots\/art\/aida_wordmark\.webp(\?v=[0-9a-z]+)?$/.test(auth[0].src), JSON.stringify(auth));
+    check('sign-in card shows the owner\'s Aida art (naturalWidth > 0, no placeholder)', auth.length === 1 && auth[0].ok && !auth[0].ph && /assets\/mascots\/art\/aida_emblem\.webp(\?v=[0-9a-z]+)?$/.test(auth[0].src), JSON.stringify(auth));
     check('sign-in page has no broken images', (await brokenImages(lp)).length === 0, JSON.stringify(await brokenImages(lp)));
     check('suite default: Bog nap key is set, so the random spawn is off', (await lp.evaluate(() => sessionStorage.getItem('occuaid_bog_nap'))) === '1');
     await lp.close();
@@ -1862,7 +1865,7 @@ async function assertBlank(role, label) {
     check('System follows the OS when it changes to dark', (await tokens(lp)) === sysDark);
     await lp.emulateMedia({ colorScheme: 'light' });
 
-    // Music: off by default, toggles, persists, waits for a gesture after reload
+    // Music: on by default (after the first gesture), toggles, persists, waits for a gesture after reload
     const mb = lp.locator('.auth-aux [data-music-toggle]');
     const music = (pg) => pg.evaluate(() => {
       const b = document.querySelector('[data-music-toggle]');
@@ -1870,16 +1873,23 @@ async function assertBlank(role, label) {
     });
     let ms = await music(lp);
     check('sign-in card has the music toggle after Theme', (await lp.locator('.auth-aux [data-theme-toggle] + [data-music-toggle]').count()) === 1);
-    check('music is off by default: "Music: Off", aria-pressed false, nothing stored, not playing', ms.text === 'Music: Off' && ms.pressed === 'false' && ms.key === null && !ms.playing, JSON.stringify(ms));
+    check('music defaults to ON: "Music: On", aria-pressed true, nothing stored', ms.text === 'Music: On' && ms.pressed === 'true' && ms.key === null, JSON.stringify(ms));
     const mbox = await mb.boundingBox();
     check('music toggle is at least 44px', mbox && mbox.height >= 44 && mbox.width >= 44, JSON.stringify(mbox));
-    check('no bgm.mp3 request while music is off', bgm.length === 0, JSON.stringify(bgm));
-    await mb.click();
+    await lp.click('.auth-card h1, .auth-card .page-intro');
     await lp.waitForTimeout(400);
     ms = await music(lp);
-    check('click: "Music: On", aria-pressed true, occuaid_bgm_enabled=1, playing', ms.text === 'Music: On' && ms.pressed === 'true' && ms.key === '1' && ms.playing, JSON.stringify(ms));
+    check('first gesture starts the default music; nothing is stored yet', ms.text === 'Music: On' && ms.pressed === 'true' && ms.key === null && ms.playing, JSON.stringify(ms));
     check('no bgm.mp3 in the repo: the generated loop plays with live voices', ms.stats.mode === 'synth' && ms.stats.live > 0, JSON.stringify(ms.stats));
-    check('at most one bgm.mp3 probe (HEAD)', bgm.length <= 1 && bgm.every((b) => /^HEAD /.test(b)), JSON.stringify(bgm));
+    check('bgm.mp3 is only probed with HEAD, once per page load (this page loaded twice so far)', bgm.length <= 2 && bgm.every((b) => /^HEAD /.test(b)), JSON.stringify(bgm));
+    await mb.click();
+    await lp.waitForTimeout(300);
+    ms = await music(lp);
+    check('click: "Music: Off", aria-pressed false, occuaid_bgm_enabled=0, stopped', ms.text === 'Music: Off' && ms.pressed === 'false' && ms.key === '0' && !ms.playing, JSON.stringify(ms));
+    await mb.click();
+    await lp.waitForTimeout(300);
+    ms = await music(lp);
+    check('click again: "Music: On", occuaid_bgm_enabled=1, playing', ms.text === 'Music: On' && ms.pressed === 'true' && ms.key === '1' && ms.playing, JSON.stringify(ms));
     await lp.click('.auth-aux [data-sound-toggle]');
     check('Sound: Off also stops the music (preference kept)', !(await lp.evaluate(() => window.OccuAudio.isMusicPlaying())) && (await music(lp)).text === 'Music: On');
     await lp.click('.auth-aux [data-sound-toggle]');
@@ -2035,9 +2045,12 @@ async function assertBlank(role, label) {
     check('Pets toggle turns Off and stores occuaid_pets=0', (await adm.textContent('#pets-toggle')) === 'Pets: Off' && (await adm.evaluate(() => localStorage.getItem('occuaid_pets'))) === '0');
     await adm.reload();
     await adm.waitForSelector('#pets-toggle');
+    await adm.waitForTimeout(400);
     check('pets preference persists across reload', (await adm.textContent('#pets-toggle')) === 'Pets: Off' && (await adm.getAttribute('#pets-toggle', 'aria-pressed')) === 'false');
     await adm.click('#pets-toggle');
-    check('Pets toggle back On stores occuaid_pets=1', (await adm.textContent('#pets-toggle')) === 'Pets: On' && (await adm.evaluate(() => localStorage.getItem('occuaid_pets'))) === '1');
+    await adm.waitForTimeout(250);
+    const petsOn = await adm.evaluate(() => ({ text: document.querySelector('#pets-toggle').textContent, key: localStorage.getItem('occuaid_pets') }));
+    check('Pets toggle back On stores occuaid_pets=1', petsOn.text === 'Pets: On' && petsOn.key === '1', JSON.stringify(petsOn));
 
     await adm.fill('#bgm-volume', '0.3');
     const vol = await adm.evaluate(() => ({ stored: localStorage.getItem('occuaid_bgm_vol'), get: window.OccuAudio.getVolume() }));

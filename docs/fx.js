@@ -84,6 +84,10 @@
     return out;
   }
 
+  var PLUS_MS = 900;
+  /** Streak/XP-style tick copy: '+1', '+5'. Anything that is not a positive whole number falls back to '+1'. */
+  function plusLabel(n) { n = Math.floor(Number(n)); return '+' + (isFinite(n) && n > 0 ? Math.min(n, 999) : 1); }
+
   function lineFor(kind) { return LINES[kind] || null; }
   function characterFor(kind, role) { return ROLE_CHAR[role] || KIND_CHAR[kind] || 'bog'; }
 
@@ -215,6 +219,21 @@
       return true;
     }
 
+    /** Small '+1' tick that floats up from el (a counter, a pat). Skipped under reduced motion. Returns the node or null. */
+    function plusOne(el, n) {
+      if (!doc || !win || reduced()) return null;
+      var at = centreOf(el);
+      var tick = doc.createElement('span');
+      tick.className = 'fx-plus';
+      tick.setAttribute('data-fx', 'plus');
+      tick.setAttribute('aria-hidden', 'true');
+      tick.textContent = plusLabel(n);
+      tick.style.cssText = 'left:' + Math.round(at.x) + 'px;top:' + Math.round(at.y) + 'px';
+      (doc.body || doc.documentElement).appendChild(tick);
+      setTimeout(function () { if (tick.parentNode) tick.parentNode.removeChild(tick); }, PLUS_MS + 60);
+      return tick;
+    }
+
     function shake(el) {
       if (!el) return false;
       el.classList.add('fx-fault-line');
@@ -307,7 +326,7 @@
     }
 
     var api = {
-      burst: burst, complete: complete, shake: shake, ticker: ticker, reduced: reduced,
+      burst: burst, complete: complete, plusOne: plusOne, shake: shake, ticker: ticker, reduced: reduced,
       decorate: decorate, enter: enter, hydratePeek: hydratePeek, destroyBurst: destroyBurst,
       active: function () { return canvasEl; },
     };
@@ -322,6 +341,8 @@
     tickValue: tickValue,
     staggerDelays: staggerDelays,
     lineFor: lineFor,
+    plusLabel: plusLabel,
+    PLUS_MS: PLUS_MS,
     characterFor: characterFor,
     MAX_PARTICLES: MAX_PARTICLES,
     BURST_MS: BURST_MS,

@@ -27,3 +27,19 @@
   .pet__lean, .pet__bubble, .pet__shadow { transition: none; }
 }
 html[data-mascots="off"] #pet-root { display: none; }
+
+/* Pets tray: a small menu to spawn or dismiss each character. Chrome only, solid surface, desktop only. */
+#pet-tray { position: fixed; left: calc(var(--rail-w, 0px) + .75rem); bottom: .75rem; z-index: 35; display: flex; flex-direction: column-reverse; align-items: flex-start; gap: .35rem; }
+.pet-tray__btn, .pet-tray__item { min-width: 44px; min-height: 44px; padding: 0 .85rem; border: 1px solid var(--line-strong, #d4d4d4); border-radius: 999px; background: var(--surface, #fff); color: var(--ink, #0a0a0a); font: inherit; font-weight: 700; font-size: .875rem; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+.pet-tray__btn:focus-visible, .pet-tray__item:focus-visible { outline: 2px solid var(--blue, #2563eb); outline-offset: 2px; }
+.pet-tray__panel { display: flex; flex-direction: column; gap: .35rem; }
+.pet-tray__panel[hidden] { display: none; }
+.pet-tray__item[aria-pressed="true"] { border-color: var(--blue, #2563eb); background: var(--blue-soft, #eff6ff); color: var(--blue, #2563eb); }
+@media (max-width: 1023.98px) { #pet-tray { display: none; } }
+html[data-mascots="off"] #pet-tray { display: none; }
+/* Moving pets: a lighter sticker edge (two small shadows instead of five) so the compositor repaints less per frame. */
+:root[data-theme="dark"] #pet-root .mascot { filter: drop-shadow(0 0 .6px #0c0c0f) drop-shadow(0 0 1px #fff); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) #pet-root .mascot { filter: drop-shadow(0 0 .6px #0c0c0f) drop-shadow(0 0 1px #fff); }
+}
+@media (forced-colors: active) { #pet-root .mascot { filter: none !important; } }
