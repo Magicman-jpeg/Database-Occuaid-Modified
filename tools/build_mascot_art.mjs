@@ -23,7 +23,7 @@
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, statSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { chromaKey } from './chroma_key.mjs';
 
@@ -523,7 +523,11 @@ async function pageVerify(items) {
 }
 
 // ------------------------------------------------------------------ main
-const { chromium } = require(PW);
+// A missing browser or module is a setup problem: say how to fix it instead of printing a stack trace (works on Windows paths too).
+const fatal = (msg) => { console.error(msg); process.exit(2); };
+if (!existsSync(CHROME)) fatal(`Chromium not found at ${CHROME}. Set CHROME to a Chrome, Edge or Chromium executable (PowerShell: $env:CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe").`);
+let chromium;
+try { ({ chromium } = require(PW)); } catch { fatal(`playwright-core not found at ${PW}. Set PLAYWRIGHT_CORE to its folder (PowerShell: $env:PLAYWRIGHT_CORE = "C:\\path\\to\\node_modules\\playwright-core"; install it with: npm install playwright-core --prefix "$env:USERPROFILE\\pw").`); }
 const browser = await chromium.launch({ executablePath: CHROME });
 const files = {}; // registry key -> [relative paths]
 const report = [];
@@ -531,7 +535,7 @@ let verifyFailed = false, dropFailed = false;
 try {
   const page = await browser.newPage();
   // WebCodecs needs a secure context; a file:// page is one (about:blank is not). Sources are passed as bytes.
-  await page.goto('file://' + path.join(DIR, 'README.md'));
+  await page.goto(pathToFileURL(path.join(DIR, 'README.md')).href);
   for (const [name, file] of Object.entries(SRC)) {
     const b64 = readFileSync(path.resolve(DIR, file)).toString('base64');
     await page.evaluate(async ({ name, b64, gif }) => {

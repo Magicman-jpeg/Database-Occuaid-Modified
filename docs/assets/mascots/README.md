@@ -108,19 +108,37 @@ and keeps the emblem.
 
 `tools/generate_mascot_poses.mjs` asks the Gemini image API for the desktop-pet frames Aida, Doe, Mii and Pip lack (Bog has his own): `walk_1`, `walk_2`, `nap`, `dangle` (held while dragged), `pat` (happy when petted) and `peek`. Keys are `<character>_<pose>`, for example `aida_walk_1`, `aida_nap`, `aida_dangle`. The "happy" pose is `pat` because `pip_happy` is already a different registry key. Each request sends the owner's reference art (looked up in this folder, then the repo root; a missing file is skipped with a message) plus a prompt that keeps the character on-model, one full-body figure, a flat `#00FF00` background, no text and no shadow.
 
-**Prerequisites:** Node 20 or later (built-in `fetch`), internet access to `generativelanguage.googleapis.com`, a `GEMINI_API_KEY` from Google AI Studio, and headless Chromium for the sprite step (`CHROME`, `PLAYWRIGHT_CORE`, and a writable `HOME`, same as `build_mascot_art.mjs`).
+**Prerequisites:** Node 20 or later (built-in `fetch`), internet access to `generativelanguage.googleapis.com`, a `GEMINI_API_KEY` from Google AI Studio, and headless Chromium plus the `playwright-core` module for the sprite step and the contact sheet. The script looks for Chrome or Edge in the usual Windows, macOS and Linux places and for `playwright-core` next to the repo. Otherwise set `CHROME` and `PLAYWRIGHT_CORE` (below). It checks this before the first API call, so a missing browser costs nothing.
 
 **Key safety:** the script reads the key only from the `GEMINI_API_KEY` environment variable, sends it only in the `x-goog-api-key` header, never writes or prints it, and scrubs it from error text. Never put it in a file, a commit or a chat. A key that was pasted into chat or a ticket must be revoked in AI Studio and replaced.
 
-Commands, in order:
+Default model: `gemini-3.1-flash-image`. Override with `--model <name>` or `GEMINI_IMAGE_MODEL`. If the API answers 404, the model name is not available to your key: run `--list-models` and pass one of the listed names with `--model`.
+
+Setup, PowerShell (values last for this window only):
+
+```
+$env:GEMINI_API_KEY = "your key"                 # do not add it to $PROFILE, a .env file or a script
+$env:CHROME = "C:\Program Files\Google\Chrome\Application\chrome.exe"   # or Edge: ...\Microsoft\Edge\Application\msedge.exe
+npm install playwright-core --prefix "$env:USERPROFILE\pw"                 # once, installs outside the repo
+$env:PLAYWRIGHT_CORE = "$env:USERPROFILE\pw\node_modules\playwright-core"
+```
+
+Setup, bash:
 
 ```
 export GEMINI_API_KEY=...                       # this shell only; do not add it to a profile or .env
+export CHROME=/path/to/chrome PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core
+```
+
+Commands, in order (same on both shells; `--contact` takes any path, such as `C:\Users\me\poses.png`, and creates missing folders):
+
+```
 node tools/generate_mascot_poses.mjs --list-models
-node tools/generate_mascot_poses.mjs --dry-run  # prints every request and prompt, calls nothing
-node tools/generate_mascot_poses.mjs --contact /tmp/poses.png --verify
-#   review /tmp/poses.png (white, gray and #0C0C0F rows), reject bad frames (below)
-node tools/generate_mascot_poses.mjs --process-only --contact /tmp/poses.png --verify
+node tools/generate_mascot_poses.mjs --dry-run                       # prints every request and prompt, calls nothing
+node tools/generate_mascot_poses.mjs --limit 1 --contact poses.png   # cheap trial: one pose, end to end
+node tools/generate_mascot_poses.mjs --contact poses.png --verify    # the full 24 (existing raw files are skipped)
+#   review poses.png (white, gray and #0C0C0F columns, each cell labelled with the pose key), reject bad frames (below)
+node tools/generate_mascot_poses.mjs --process-only --contact poses.png --verify
 node tools/build_mascot_stickers.mjs
 node tools/check_mascots.mjs
 #   bump the version (below), then run the tests
@@ -128,7 +146,9 @@ node tests/generate_poses.test.mjs && node tests/mascot.test.mjs && node tests/p
 HOME=/projects/sandbox/.chrome-tmp node tests/sprites.test.mjs
 ```
 
-Useful flags: `--only <regex>` (for example `--only '^pip_'` or `walk`), `--model <name>` or env `GEMINI_IMAGE_MODEL` (default: the first image model the key can see, normally `gemini-2.5-flash-image`), `--out <dir>` (raw files, default `docs/assets/mascots/generated/`), `--force` (overwrite raw files; without it existing files are never touched), `--no-process`.
+`--contact <path>` is one command: it generates the poses, runs the sprite step and writes the sheet to exactly that path. The sheet covers every raw file already in `generated/` that matches `--only` (so poses from an earlier run appear too, and a rerun with nothing new to generate still produces the sheet). With nothing to show it exits 1. At the end the script prints `contact sheet: <path>` and `poses: N generated, N skipped, N failed`. It exits non-zero when every pose failed or the API stopped the run. The sprite step also writes the new sprites into `docs/assets/mascots/art/` and `mascotRegistry.json`; review them with `git status` and `git checkout` them if you only wanted a look.
+
+Useful flags: `--only <regex>` (for example `--only '^pip_'` or `walk`), `--limit <n>` (generate at most n poses; poses that are skipped because a raw file exists do not count), `--model <name>` or env `GEMINI_IMAGE_MODEL` (default `gemini-3.1-flash-image`), `--out <dir>` (raw files, default `docs/assets/mascots/generated/`), `--force` (overwrite raw files; without it existing files are never touched), `--no-process`.
 
 **What happens:** raw images and a `<key>.json` sidecar (model, date, prompt) go to `generated/`. The sprite step is `tools/build_mascot_art.mjs`, reused instead of a second cropper. It now also reads `generated/*.json` as extra `ART` rows with `chroma: true`: `tools/chroma_key.mjs` removes the green (edge flood-fill, near-pure-green holes, un-mixing and despill of the 2 px edge) and the existing largest-island, bbox, 232x220 fit, Y=236 anchor, X=128 centering and WebP steps do the rest. Registry entries get `provenance: "ai-generated, <model>, <date>"`, and `<char>_walk` (frames `walk_1`, `walk_2`) is added when both walk frames are built together. Commit the accepted raw files in `generated/`: a full `build_mascot_art.mjs` run rebuilds the generated sprites from them (and from nothing else).
 
