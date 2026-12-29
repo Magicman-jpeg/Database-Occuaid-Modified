@@ -196,7 +196,7 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 /* ---- Typography ---- */
 .eyebrow {
   margin: 0 0 .8rem;
-  color: var(--blue-dark);
+  color: var(--muted);
   font-family: var(--font-mono);
   font-size: .75rem;
   font-weight: 500;
@@ -285,7 +285,6 @@ select.field-control:disabled { background-image: repeating-linear-gradient(135d
 .metric:nth-last-child(-n + 2) { border-bottom: 0; }
 .metric__top { display: flex; justify-content: space-between; gap: 1rem; }
 .metric__label { margin: 0; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
-.metric__index { color: var(--muted); font-family: var(--font-mono); font-size: .75rem; }
 .metric__value { margin: .5rem 0 0; color: var(--ink); font-size: clamp(2.5rem, 5vw, 3.75rem); font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.05em; line-height: 1; }
 .metric--blue .metric__value { color: var(--blue-dark); }
 .metric--green .metric__value { color: var(--green-dark); }

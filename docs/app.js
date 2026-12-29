@@ -1390,7 +1390,7 @@ VIEWS.home = (main, token) => {
       $$('.metric-card', box).forEach((card, i) => { const v = $('.metric__value', card); if (v) before[tiles[i] && tiles[i][1]] = v.firstChild && v.firstChild.nodeValue.trim(); });
       box.innerHTML = tiles.map(([label, key, tone], i) => `
         <div class="metric-card metric--${tone === 'amber' ? 'blue' : tone} ${tone === 'amber' ? 'metric-card--amber' : ''}">
-          <div class="metric__top"><p class="metric__label">${esc(label)}</p><span class="metric__index" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span></div>
+          <div class="metric__top"><p class="metric__label">${esc(label)}</p></div>
           <p class="metric__value">${esc(r.data[key])}${key === 'maintenance_rooms' ? ` <span class="metric__unit">${Number(r.data[key]) === 1 ? 'Room' : 'Rooms'}</span>` : ''}</p>
         </div>`).join('');
       fx((f) => {
