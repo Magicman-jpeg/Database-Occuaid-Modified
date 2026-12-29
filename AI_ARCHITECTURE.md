@@ -11,7 +11,7 @@ How AI agents work on this repo: who does what, how work is handed over, and wha
 | Verify, then claim | A feature is "completed" only after its tests pass. |
 | Small, targeted edits | Parallel agents share one working tree, so use `str_replace` style edits, never whole-file rewrites of shared files. |
 | Do not invent | No new art, no new numbers, no new API strings. |
-| Orchestrator publishes | Only the orchestrator commits, pushes and opens pull requests. |
+| Orchestrator publishes | Only the orchestrator pushes, opens pull requests and merges. Coders commit locally to the task branch and stop there (`AGENTS.md` under Publishing). |
 
 ## 2. Roles
 
@@ -19,7 +19,7 @@ How AI agents work on this repo: who does what, how work is handed over, and wha
 |---|---|---|---|---|
 | Orchestrator | Explores, owns `task.json`, delegates, integrates, runs final verification, runs the review loop, commits, pushes, opens the PR, bumps `?v=` cache strings in `docs/index.html` | User request, repo | `task.json`, commits, PR | Skip verification, push with failing tests |
 | Planner / architect | Splits the request into features with owned files and acceptance criteria; writes `context.json` | User request, repo, steering | `context.json`, `features/FEAT-NNN.json` (status `pending`) | Write product code |
-| Coder | Implements exactly one feature, runs its tests, updates its feature file | Feature file, `context.json`, steering | Code and tests in owned files, `status` and `findings` | Push, commit (in this task), open PRs, edit files it does not own, work on a second feature |
+| Coder | Implements exactly one feature, runs its tests, commits locally to the task branch, updates its feature file | Feature file, `context.json`, steering | Local commits in owned files, `status` and `findings` | Push, open or merge PRs, commit to `main`, edit files it does not own, work on a second feature |
 | Semantic reviewer | Reads the diff against the request and acceptance criteria; looks for wrong behavior, missed requirements, constraint breaks | Diff, feature files, steering | Findings list (blocking or not) | Edit code, approve with failing tests |
 | Security reviewer (optional) | Reviews auth, input handling and storage changes (for example the sign-in lockout) | Diff | Findings list | Edit code, change API or server strings |
 | HCI auditor (optional) | Checks `DESIGN.md` rules: contrast, 44px targets, focus rings, reduced motion | Running site, `DESIGN.md` | Defect list, minimal fixes (FEAT-007 only) | Redesign, add accents |
@@ -31,10 +31,10 @@ How AI agents work on this repo: who does what, how work is handed over, and wha
 | 1. Explore | Orchestrator | Read `HANDOFF.md`, steering, `DESIGN.md`, the files in play. |
 | 2. Plan | Planner | Write `task.json`, `context.json`, one `FEAT-NNN.json` per feature. First feature is environment and baseline. |
 | 3. Delegate | Orchestrator | Features whose owned files do not overlap run in parallel. Features that share a file run in order. |
-| 4. Implement | Coders | Each builds, tests and updates its feature file. No commits. |
+| 4. Implement | Coders | Each builds, tests, commits locally to the task branch and updates its feature file. No pushing. |
 | 5. Integrate | Orchestrator | Review the combined tree, bump `?v=` strings, resolve overlaps. |
 | 6. Final verification | Orchestrator | Run every gate in section 6. All must match the baseline or improve it. |
-| 7. Semantic review loop | Reviewer, coders | Review, fix, re-verify. Maximum 3 rounds. Anything left is reported, not hidden. |
+| 7. Semantic review loop | Reviewer, coders | Review, fix, re-verify. Maximum 3 rounds (2 in a workflow run). Anything left is reported, not hidden. |
 | 8. Publish | Orchestrator | Commit with a type prefix (`feat:`, `fix:`, `docs:`), push the session branch, open the PR. |
 
 Overlap rule for this iteration: FEAT-003 owns `docs/style.css` and `docs/mascots.js`, so FEAT-004 must not edit `docs/style.css`. FEAT-002, 003 and 005 all touch `docs/app.js` in different regions, so they use targeted edits only. FEAT-007 runs last because it may touch anything.
@@ -75,7 +75,7 @@ Status lifecycle:
 
 ## 5. Steering rules and hard constraints
 
-Always-on files: `.kiro/steering/occuaid-brand.md`, `.kiro/steering/occuaid-v8-final.md`. Full list: `HANDOFF.md` section 7.
+Always-on files: `.kiro/steering/occuaid-brand.md`, `.kiro/steering/occuaid-v8-final.md`, `.kiro/steering/agent-autonomy.md`, `.kiro/steering/agent-orchestration.md`, `.kiro/steering/agent-lessons.md`. `.kiro/steering/kit-design-system.md` loads only for `docs/**` work. The short contract every session reads is `AGENTS.md`. Full list of hard constraints: `HANDOFF.md` section 7.
 
 | Constraint | Detail |
 |---|---|
@@ -99,20 +99,22 @@ Set up first: `mkdir -p /projects/sandbox/.chrome-tmp`, then export `HOME` and `
 | `node tests/store.test.mjs` | 755 |
 | `node tests/shared.test.mjs` | 286 |
 | `node tests/audio.test.mjs` | 92 |
-| `node tests/mascot.test.mjs` | 119 |
+| `node tests/mascot.test.mjs` | 132 |
 | `node tests/fx.test.mjs` | 65 |
 | `node tests/layout.test.mjs` | 24 |
 | `node tests/signin-rule.test.mjs` | 14 |
 | `node tests/generate_poses.test.mjs` | 58 |
 | `node tests/landing.test.mjs` | 29 |
-| `node tests/pets.test.mjs` | 56 |
-| `node tests/sprites.test.mjs` (needs headless Chromium) | 106 |
-| `node tools/check_mascots.mjs` | 109 entries, 157 files, 0 missing |
+| `node tests/pets.test.mjs` | 67 |
+| `node tests/sprites.test.mjs` (needs headless Chromium and `PLAYWRIGHT_CORE`) | 197 |
+| `node tools/check_mascots.mjs` | 109 entries, 247 files, 0 missing |
+| `node tools/contrast.mjs` | 34 pairs checked, 0 failed, 1 watched (AA 4.5:1) |
+| `node tools/storage-keys.mjs` | 17 keys checked, 0 missing |
 | `python3 tools/build_erd.py --check` | 10 tables, 80 columns, 10 relationships, 90 CRUD statements |
 | `bash tests/run-php-tests.sh` | ALL SUITES PASSED |
 | `tests/e2e.browser.cjs` (`MODE=static`, `api`, `shared`) | 406, 411, 427 |
 
-Counts may grow when a feature adds tests. They must never shrink or fail. The first block (store through check_mascots) is the per-feature gate; PHP and E2E run at final verification.
+Counts may grow when a feature adds tests. They must never shrink or fail. `bash tools/check.sh` runs the first block as the per-feature gate: the ten Node suites plus `check_mascots`, `contrast` and `storage-keys`. `bash tools/check.sh --all` adds `tests/sprites`, the ERD check and the PHP suite, and is the final verification before handing a branch over. The browser E2E is not wired into `check.sh` and runs separately.
 
 ## 7. Owner requests mapped to roles (this iteration)
 
