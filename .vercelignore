@@ -5,6 +5,7 @@ node_modules
 .agents
 tests
 docs/paper
+docs/reference
 .scratch-*
 deploy
 php

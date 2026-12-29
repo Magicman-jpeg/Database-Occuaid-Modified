@@ -34,7 +34,7 @@ How AI agents work on this repo: who does what, how work is handed over, and wha
 | 4. Implement | Coders | Each builds, tests and updates its feature file. No commits. |
 | 5. Integrate | Orchestrator | Review the combined tree, bump `?v=` strings, resolve overlaps. |
 | 6. Final verification | Orchestrator | Run every gate in section 6. All must match the baseline or improve it. |
-| 7. Semantic review loop | Reviewer, coders | Review, fix, re-verify. Maximum 3 rounds. Anything left is reported, not hidden. |
+| 7. Semantic review loop | Reviewer, coders | Review, fix, re-verify. Maximum 3 rounds (2 in a workflow run). Anything left is reported, not hidden. |
 | 8. Publish | Orchestrator | Commit with a type prefix (`feat:`, `fix:`, `docs:`), push the session branch, open the PR. |
 
 Overlap rule for this iteration: FEAT-003 owns `docs/style.css` and `docs/mascots.js`, so FEAT-004 must not edit `docs/style.css`. FEAT-002, 003 and 005 all touch `docs/app.js` in different regions, so they use targeted edits only. FEAT-007 runs last because it may touch anything.
