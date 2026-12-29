@@ -71,6 +71,23 @@ Key folders and files:
 | `.agents/` | Planner notes per task. Some files are tracked, some are not. Working notes only. |
 | Root docs | `README.md` (full behavior and API), `DESIGN.md`, `SETUP_GUIDE.md`, `DOWNLOADS.md`, `DEFENSE_SCRIPT.md`, `PRESENTATION_SCRIPT_6MIN.md` |
 
+### Agent toolkit
+
+Installed from the kiro-kit. Read `AGENTS.md` first; it is the short contract and links to the rest.
+
+| Path | What it holds |
+|---|---|
+| `AGENTS.md` | The agent contract at the workspace root: scope, gate, publishing rules |
+| `.kiro/steering/agent-autonomy.md` | When to act, when to ask, and the secrets rule |
+| `.kiro/steering/agent-orchestration.md` | Planner and coder handoff, the OccuAid gates, the no-push ending |
+| `.kiro/steering/agent-lessons.md` | Lessons that earlier runs paid for |
+| `.kiro/steering/kit-design-system.md` | Design rules for `docs/**` work, plus the deferred design items |
+| `.kiro/skills/orchestrate-with-workflows/SKILL.md` | Running multi-step work as a workflow |
+| `.kiro/skills/occuaid-design/SKILL.md` | Applying the OccuAid design system to a screen |
+| `docs/reference/bryl-minimal-SKILL.md` | Upstream reference copy, MIT attribution intact, excluded from deploy |
+| `tools/check.sh` | The gate. `bash tools/check.sh` per commit, `bash tools/check.sh --all` before handover (section 5) |
+| `tools/contrast.mjs`, `tools/storage-keys.mjs` | Token contrast and storage-key checks that `check.sh` runs |
+
 ## 3. Front end modules (V6 to V8.1)
 
 All are plain scripts in `docs/`, loaded in this order by `docs/index.html`: `config.js`, `store.js`, `audio.js`, `mascots.js`, `fx.js`, `pets.js`, `layout.js`, `landing.js`, `app.js`. Each has a CommonJS guard so Node tests can load it.
@@ -158,7 +175,9 @@ Without `LD_LIBRARY_PATH`, PHP fails with "libgd.so.3: cannot open shared object
 | `node tests/signin-rule.test.mjs` | 14 |
 | `node tests/generate_poses.test.mjs` (offline, mocked fetch) | 58 |
 | `HOME=/projects/sandbox/.chrome-tmp node tests/sprites.test.mjs` (needs headless Chromium and `PLAYWRIGHT_CORE`) | 197 |
-| `node tools/check_mascots.mjs` | 109 entries, 157 files, 0 missing |
+| `node tools/check_mascots.mjs` | 109 entries, 247 files, 0 missing |
+| `node tools/contrast.mjs` | 34 pairs checked, 0 failed, 1 watched (AA 4.5:1) |
+| `node tools/storage-keys.mjs` | 17 keys checked, 0 missing |
 | `python3 tools/build_erd.py --check` | 10 tables, 80 columns, 10 relationships, 90 CRUD statements |
 
 Some of these scripts print "(SQLite)" in the summary line. That is a shared label, not a sign they used PHP.
@@ -193,7 +212,7 @@ Example: `PLAYWRIGHT_CORE=/inner_container/opt/toolchains/.nvm/versions/node/v24
 
 Static E2E comparison (real `playwright-core` from the mcp toolchain, `main` run in a temporary worktree, now removed): the S4 and S9 failures reproduce on `main`, so this branch did not cause them. The earlier 406 count is not reachable in this sandbox on either branch: each failed group throws and skips the rest of its checks (about 30 checks), and that is the 372 vs 406 gap. The api (411) and shared (427) numbers were not re-run. The cause of the `#login-submit` timeout in this sandbox is not diagnosed. See also `AI_ARCHITECTURE.md` for the agent workflow.
 
-**Playwright:** real `playwright-core` exists in the sandbox at `/inner_container/opt/toolchains/.nvm/versions/node/v24.24.0/lib/node_modules/@playwright/mcp/node_modules/playwright-core`; set `PLAYWRIGHT_CORE` to that folder (and `CHROME` if the browser is elsewhere). The old CDP shim at `/projects/sandbox/.pw/playwright-core` (outside the repo, not committed) is no longer needed. A new environment needs `npm i playwright-core`.
+**Playwright:** real `playwright-core` exists in the sandbox at `/inner_container/opt/toolchains/.nvm/versions/node/v24.24.0/lib/node_modules/@playwright/mcp/node_modules/playwright-core`; set `PLAYWRIGHT_CORE` to that folder (and `CHROME` if the browser is elsewhere). `tests/sprites.test.mjs` falls back to `/projects/sandbox/.pw/playwright-core`, which no longer exists, so `PLAYWRIGHT_CORE` must be set explicitly or the suite cannot launch a browser. The old CDP shim at `/projects/sandbox/.pw/playwright-core` (outside the repo, not committed) is no longer needed. A new environment needs `npm i playwright-core`.
 
 ## 6. Deploy and release flow
 

@@ -99,20 +99,22 @@ Set up first: `mkdir -p /projects/sandbox/.chrome-tmp`, then export `HOME` and `
 | `node tests/store.test.mjs` | 755 |
 | `node tests/shared.test.mjs` | 286 |
 | `node tests/audio.test.mjs` | 92 |
-| `node tests/mascot.test.mjs` | 119 |
+| `node tests/mascot.test.mjs` | 132 |
 | `node tests/fx.test.mjs` | 65 |
 | `node tests/layout.test.mjs` | 24 |
 | `node tests/signin-rule.test.mjs` | 14 |
 | `node tests/generate_poses.test.mjs` | 58 |
 | `node tests/landing.test.mjs` | 29 |
-| `node tests/pets.test.mjs` | 56 |
-| `node tests/sprites.test.mjs` (needs headless Chromium) | 106 |
-| `node tools/check_mascots.mjs` | 109 entries, 157 files, 0 missing |
+| `node tests/pets.test.mjs` | 67 |
+| `node tests/sprites.test.mjs` (needs headless Chromium and `PLAYWRIGHT_CORE`) | 197 |
+| `node tools/check_mascots.mjs` | 109 entries, 247 files, 0 missing |
+| `node tools/contrast.mjs` | 34 pairs checked, 0 failed, 1 watched (AA 4.5:1) |
+| `node tools/storage-keys.mjs` | 17 keys checked, 0 missing |
 | `python3 tools/build_erd.py --check` | 10 tables, 80 columns, 10 relationships, 90 CRUD statements |
 | `bash tests/run-php-tests.sh` | ALL SUITES PASSED |
 | `tests/e2e.browser.cjs` (`MODE=static`, `api`, `shared`) | 406, 411, 427 |
 
-Counts may grow when a feature adds tests. They must never shrink or fail. The first block (store through check_mascots) is the per-feature gate; PHP and E2E run at final verification.
+Counts may grow when a feature adds tests. They must never shrink or fail. `bash tools/check.sh` runs the first block as the per-feature gate: the ten Node suites plus `check_mascots`, `contrast` and `storage-keys`. `bash tools/check.sh --all` adds `tests/sprites`, the ERD check and the PHP suite, and is the final verification before handing a branch over. The browser E2E is not wired into `check.sh` and runs separately.
 
 ## 7. Owner requests mapped to roles (this iteration)
 
