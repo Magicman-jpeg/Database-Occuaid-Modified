@@ -11,7 +11,7 @@ How AI agents work on this repo: who does what, how work is handed over, and wha
 | Verify, then claim | A feature is "completed" only after its tests pass. |
 | Small, targeted edits | Parallel agents share one working tree, so use `str_replace` style edits, never whole-file rewrites of shared files. |
 | Do not invent | No new art, no new numbers, no new API strings. |
-| Orchestrator publishes | Only the orchestrator commits, pushes and opens pull requests. |
+| Orchestrator publishes | Only the orchestrator pushes, opens pull requests and merges. Coders commit locally to the task branch and stop there (`AGENTS.md` under Publishing). |
 
 ## 2. Roles
 
@@ -19,7 +19,7 @@ How AI agents work on this repo: who does what, how work is handed over, and wha
 |---|---|---|---|---|
 | Orchestrator | Explores, owns `task.json`, delegates, integrates, runs final verification, runs the review loop, commits, pushes, opens the PR, bumps `?v=` cache strings in `docs/index.html` | User request, repo | `task.json`, commits, PR | Skip verification, push with failing tests |
 | Planner / architect | Splits the request into features with owned files and acceptance criteria; writes `context.json` | User request, repo, steering | `context.json`, `features/FEAT-NNN.json` (status `pending`) | Write product code |
-| Coder | Implements exactly one feature, runs its tests, updates its feature file | Feature file, `context.json`, steering | Code and tests in owned files, `status` and `findings` | Push, commit (in this task), open PRs, edit files it does not own, work on a second feature |
+| Coder | Implements exactly one feature, runs its tests, commits locally to the task branch, updates its feature file | Feature file, `context.json`, steering | Local commits in owned files, `status` and `findings` | Push, open or merge PRs, commit to `main`, edit files it does not own, work on a second feature |
 | Semantic reviewer | Reads the diff against the request and acceptance criteria; looks for wrong behavior, missed requirements, constraint breaks | Diff, feature files, steering | Findings list (blocking or not) | Edit code, approve with failing tests |
 | Security reviewer (optional) | Reviews auth, input handling and storage changes (for example the sign-in lockout) | Diff | Findings list | Edit code, change API or server strings |
 | HCI auditor (optional) | Checks `DESIGN.md` rules: contrast, 44px targets, focus rings, reduced motion | Running site, `DESIGN.md` | Defect list, minimal fixes (FEAT-007 only) | Redesign, add accents |
@@ -31,7 +31,7 @@ How AI agents work on this repo: who does what, how work is handed over, and wha
 | 1. Explore | Orchestrator | Read `HANDOFF.md`, steering, `DESIGN.md`, the files in play. |
 | 2. Plan | Planner | Write `task.json`, `context.json`, one `FEAT-NNN.json` per feature. First feature is environment and baseline. |
 | 3. Delegate | Orchestrator | Features whose owned files do not overlap run in parallel. Features that share a file run in order. |
-| 4. Implement | Coders | Each builds, tests and updates its feature file. No commits. |
+| 4. Implement | Coders | Each builds, tests, commits locally to the task branch and updates its feature file. No pushing. |
 | 5. Integrate | Orchestrator | Review the combined tree, bump `?v=` strings, resolve overlaps. |
 | 6. Final verification | Orchestrator | Run every gate in section 6. All must match the baseline or improve it. |
 | 7. Semantic review loop | Reviewer, coders | Review, fix, re-verify. Maximum 3 rounds (2 in a workflow run). Anything left is reported, not hidden. |
@@ -75,7 +75,7 @@ Status lifecycle:
 
 ## 5. Steering rules and hard constraints
 
-Always-on files: `.kiro/steering/occuaid-brand.md`, `.kiro/steering/occuaid-v8-final.md`. Full list: `HANDOFF.md` section 7.
+Always-on files: `.kiro/steering/occuaid-brand.md`, `.kiro/steering/occuaid-v8-final.md`, `.kiro/steering/agent-autonomy.md`, `.kiro/steering/agent-orchestration.md`, `.kiro/steering/agent-lessons.md`. `.kiro/steering/kit-design-system.md` loads only for `docs/**` work. The short contract every session reads is `AGENTS.md`. Full list of hard constraints: `HANDOFF.md` section 7.
 
 | Constraint | Detail |
 |---|---|

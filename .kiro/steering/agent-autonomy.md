@@ -32,8 +32,8 @@ Everything else inside the worktree: proceed.
 ## Publishing
 
 Only the orchestrator publishes. Coders, fixers and reviewers commit locally to the task branch and
-stop there. The full wording is in `AGENTS.md` under Publishing, and the role boundaries are in
-`AI_ARCHITECTURE.md` section 1.
+stop there. The full wording is in `AGENTS.md` under Publishing, and the per-role boundaries are in
+`AI_ARCHITECTURE.md` section 2.
 
 ## Secrets
 
